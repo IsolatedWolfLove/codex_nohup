@@ -15,7 +15,8 @@ function fixture(type = 'normal', backend = 'conpty') {
     scrollTerminal: vi.fn().mockResolvedValue({ lines: 100, position: 90, rows: 24 }),
   };
   const fail = vi.fn();
-  const scroller = bindTerminalScrolling(instance as unknown as Terminal, surface as unknown as HTMLElement, backend, 'id', api, vi.fn(), fail, () => true);
+  const update = vi.fn();
+  const scroller = bindTerminalScrolling(instance as unknown as Terminal, surface as unknown as HTMLElement, backend, 'id', api, update, fail, () => true);
   const wheel = (deltaY: number, deltaMode = 0) => {
     const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY, deltaMode });
     surface.dispatchEvent(event); return event;
@@ -24,7 +25,7 @@ function fixture(type = 'normal', backend = 'conpty') {
     const event = Object.assign(new Event(type, { cancelable: true }), { touches: [{ clientY: y }] });
     surface.dispatchEvent(event); return event;
   };
-  return { scroller, instance, api, wheel, touch, fail };
+  return { scroller, instance, api, wheel, touch, fail, update };
 }
 
 describe('terminal scrolling', () => {
@@ -71,6 +72,17 @@ describe('terminal scrolling', () => {
       expect(f.touch('touchmove', 150).defaultPrevented).toBe(false);
     } finally { f.scroller.dispose(); }
   });
+  it('skips unchanged scrollbar updates during output', () => {
+    const f = fixture();
+    try {
+      f.scroller.setPosition(100);
+      expect(f.update).toHaveBeenCalledTimes(1);
+      f.instance.buffer.active.viewportY = 93;
+      f.scroller.setPosition(93);
+      expect(f.update).toHaveBeenCalledTimes(2);
+    } finally { f.scroller.dispose(); }
+  });
+
   it('scrolls local history and accumulates touchpad fractions', () => {
     const f = fixture();
     try {

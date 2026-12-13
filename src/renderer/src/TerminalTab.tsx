@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Trash2, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { createTabDrag } from './tab-drag';
 
-export function TerminalTab({ children, active, enabled, onDetach }: { children: ReactNode; active: boolean; enabled: boolean; onDetach: () => void }) {
+export function TerminalTab({ children, active, enabled, onDetach, onClose, onKill }: { children: ReactNode; active: boolean; enabled: boolean; onDetach: () => void; onClose: () => void; onKill: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const tabRef = useRef<HTMLDivElement>(null);
@@ -36,10 +37,10 @@ export function TerminalTab({ children, active, enabled, onDetach }: { children:
     if (import.meta.env.MODE === 'android') return;
     event.preventDefault(); event.stopPropagation();
     drag.current!.cancel();
-    setMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 216)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 64)) });
+    setMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 216)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 149)) });
   }} className={`terminal-tab ${active ? 'active' : ''}`}
     onPointerDown={event => {
-      if (!enabled || event.button !== 0 || (event.target as HTMLElement).closest('.tab-action')) return;
+      if (!enabled || event.pointerType === 'touch' || event.button !== 0 || (event.target as HTMLElement).closest('.tab-action')) return;
       const bounds = event.currentTarget.parentElement!.getBoundingClientRect();
       drag.current!.start(event.pointerId, event.clientX, event.clientY, bounds);
       event.currentTarget.querySelector('.tab-select')?.setPointerCapture(event.pointerId);
@@ -55,6 +56,8 @@ export function TerminalTab({ children, active, enabled, onDetach }: { children:
     onLostPointerCapture={() => drag.current!.cancel()}
     onClickCapture={event => { if (drag.current!.suppressClick() && !(event.target as HTMLElement).closest('.tab-action')) { event.preventDefault(); event.stopPropagation(); } }}
   >{children}</div>{menu && createPortal(<div ref={menuRef} className="tab-context-menu" role="menu" aria-label="标签操作" style={{ left: menu.x, top: menu.y }} onContextMenu={event => event.preventDefault()}>
-    <button type="button" role="menuitem" disabled={!enabled} onClick={() => { setMenu(null); onDetach(); }}>↗ 脱出为独立窗口</button>
+    <button type="button" role="menuitem" disabled={!enabled} onClick={() => { setMenu(null); onDetach(); }}><ArrowUpRight size={15}/>脱出为独立窗口</button>
+    <button type="button" role="menuitem" onClick={() => { setMenu(null); onClose(); }}><X size={15}/>关闭标签，保留会话</button>
+    <button type="button" role="menuitem" className="danger" onClick={() => { setMenu(null); onKill(); }}><Trash2 size={15}/>终止会话和进程…</button>
   </div>, document.body)}</>;
 }

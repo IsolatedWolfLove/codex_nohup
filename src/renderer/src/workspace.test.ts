@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readWorkspace, reconnectDelay, safeConnection } from './workspace';
+import { readWorkspace, reconnectDelay, safeConnection, suggestSessionName } from './workspace';
 import type { ConnectInput } from '../../shared/contracts';
 
 const input: ConnectInput = { connectionId: 'server-a', host: 'example.com', port: 22, username: 'user', authMethod: 'privateKey', privateKeyPath: '/keys/work', password: 'secret-password', passphrase: 'secret-passphrase' };
@@ -46,4 +46,9 @@ it('collapses duplicate restored session tabs but keeps different servers separa
  const saved = readWorkspace(JSON.stringify({ servers: [input, { ...input, connectionId: 'server-b' }], tabs: [tab, { ...tab, key: 'duplicate' }, { ...tab, key: 'other', connectionId: 'server-b' }], active: 'duplicate' }));
  expect(saved?.tabs.map(t => t.key)).toEqual(['one', 'other']);
  expect(saved?.active).toBe('one');
+});
+
+it('picks an unused session name even with gaps and duplicate entries', () => {
+  expect(suggestSessionName([])).toBe('nohop-work');
+  expect(suggestSessionName(['nohop-work', 'nohop-work-2', 'nohop-work-2', 'nohop-work-4'])).toBe('nohop-work-3');
 });

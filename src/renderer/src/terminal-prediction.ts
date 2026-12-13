@@ -67,6 +67,9 @@ export class TerminalPredictor {
     this.suspended = waitForOutput;
   }
 
+  // Once validation is lost, a new keystroke captures its own baseline.
+  get needsObservation() { return this.suspended || this.validated || this.pending.length > 0; }
+
   get timeoutMs() { return Math.max(1000, (Math.max(0, ...this.latencies)) * 3); }
   get deadline() { return this.pending.length ? this.pending[0].sentAt + this.timeoutMs : null; }
 
@@ -88,7 +91,7 @@ export class TerminalPredictor {
     this.actual = screen;
     let next = this.pending.at(-1)?.screen ?? screen;
     for (const char of chars) {
-      const cells = next.cells.map(cell => ({ ...cell }));
+      const cells = next.cells.slice();
       let x = next.x;
       if (char === '\x7f' || char === '\b') {
         // Only erase speculative text, never the prompt or confirmed text.
@@ -99,7 +102,7 @@ export class TerminalPredictor {
         while (x > start) cells[--x] = blank();
       } else {
         const width = predictableWidth(char)!;
-        if (x + width >= screen.cols || cells.slice(x).some(cell => cell.width !== 1 || cell.text !== ' ')) {
+        if (x + width >= screen.cols || cells.some((cell, column) => column >= x && (cell.width !== 1 || cell.text !== ' '))) {
           this.reset(true); return;
         }
         cells[x] = { text: char, width };
@@ -134,8 +137,8 @@ export class TerminalPredictor {
     this.latencies = this.latencies.slice(-12);
     const sorted = [...this.latencies].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
-    if (median >= 80) this.showing = true;
-    else if (median < 40) this.showing = false;
+    if (median >= 50) this.showing = true;
+    else if (median < 25) this.showing = false;
     this.pending.splice(0, matched + 1);
     this.validated = true;
     this.actual = screen;
@@ -158,6 +161,9 @@ export class TerminalPredictor {
 // Wails may invoke concurrent calls on different Go goroutines. Preserve input
 // order by waiting only for PTY write acceptance, never for its remote echo.
 export function terminalInputWriter(send: (data: string) => Promise<void>, fail: (error: unknown) => void) {
+  // Only batch printable text already waiting behind an in-flight write.
+  // Never delay the first key, merge control sequences or split a paste.
+  const printable = /^[^\x00-\x1f\x7f-\x9f]+$/;
   let queue: string[] = [];
   let running = false;
   let disposed = false;
@@ -172,7 +178,14 @@ export function terminalInputWriter(send: (data: string) => Promise<void>, fail:
     } finally { running = false; }
   };
   return {
-    write(data: string) { if (!disposed) { queue.push(data); void pump(); } },
+    write(data: string) {
+      if (disposed) return;
+      const last = queue.at(-1);
+      if (last && last.length + data.length <= 256 && printable.test(last) && printable.test(data)) {
+        queue[queue.length - 1] = last + data;
+      } else queue.push(data);
+      if (!running) void pump();
+    },
     dispose() { disposed = true; queue = []; },
   };
 }

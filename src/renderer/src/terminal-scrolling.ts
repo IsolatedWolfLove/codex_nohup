@@ -16,25 +16,31 @@ export function bindTerminalScrolling(
   let pendingPosition: number | null = null;
   let remainder = 0;
   let lastRemote: TerminalScrollState = { lines: 0, position: 0, rows: instance.rows };
+  let reported: TerminalScrollState | undefined;
+  const report = (state: TerminalScrollState) => {
+    if (state.lines === reported?.lines && state.position === reported.position && state.rows === reported.rows) return;
+    reported = state;
+    update(state);
+  };
   const remote = () => backend === 'tmux' && instance.buffer.active.type === 'alternate';
   // Read on each event: full-screen applications enable/disable this at runtime.
   const applicationMouse = () => ['vt200', 'drag', 'any'].includes(instance.modes.mouseTrackingMode);
   const applyRemote = (state: TerminalScrollState) => {
     lastRemote = state;
-    update(state);
+    report(state);
   };
   const optimisticRemote = (value: number, relative: boolean) => {
     if (lastRemote.lines <= 0) return;
     const next = Math.max(0, Math.min(lastRemote.lines, relative ? lastRemote.position + value : value));
     if (next !== lastRemote.position) {
       lastRemote = { ...lastRemote, position: next };
-      update(lastRemote);
+      report(lastRemote);
     }
   };
   const localState = () => {
     if (!disposed) {
       if (remote()) { remoteDirty = true; return; }
-      update({ lines: instance.buffer.active.baseY, position: instance.buffer.active.viewportY, rows: instance.rows });
+      report({ lines: instance.buffer.active.baseY, position: instance.buffer.active.viewportY, rows: instance.rows });
     }
   };
   const pump = async () => {

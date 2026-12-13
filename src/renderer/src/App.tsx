@@ -1,3 +1,7 @@
+import { ConnectionCenter } from './ConnectionCenter';
+import { SessionSwitcher } from './SessionSwitcher';
+import { Dialog, TerminalTools } from './TerminalTools';
+import { suggestSessionName } from './workspace';
 import { TerminalTab } from './TerminalTab';
 import { detachTerminal, syncDetached } from './native-runtime';
 import { RemotePathInput } from './RemotePathInput';
@@ -41,11 +45,11 @@ function hardwareAcceleratedWebgl(): boolean {
 }
 
 const baseTerminalTheme = {
-  foreground: '#eee6fa', cursor: '#f5b4d5', cursorAccent: '#151221', selectionBackground: '#c4a7e74d',
+  foreground: '#e1e9f2', cursor: '#65e1cc', cursorAccent: '#0b121a', selectionBackground: '#6094cb68',
   black: '#282234', red: '#f38ba8', green: '#a6e3a1', yellow: '#f9e2af', blue: '#89b4fa', magenta: '#cba6f7', cyan: '#94e2d5', white: '#ddd6ee',
   brightBlack: '#9385a8', brightRed: '#ffadc1', brightGreen: '#c2f0b6', brightYellow: '#ffedc4', brightBlue: '#b4d2ff', brightMagenta: '#e0c2ff', brightCyan: '#b2f0e6', brightWhite: '#ffffff',
 };
-import { ChevronRight, Copy, FilePenLine, KeyRound, LogOut, ClipboardPaste, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, PanelLeft, Search, KeyRound, LogOut, ClipboardPaste, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
 import type { RemoteDirectory, AuthMethod, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalScrollState } from '../../shared/contracts';
 
 
@@ -53,7 +57,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TerminalView({ item, active, focused, lowLatency = false, predictionEnabled, onFocus }: { item: OpenTerminal; active: boolean; focused: boolean; lowLatency?: boolean; predictionEnabled: boolean; onFocus: () => void }) {
+export function TerminalView({ item, active, focused, fontSize = 14, lowLatency = true, predictionEnabled, onFocus }: { item: OpenTerminal; active: boolean; focused: boolean; fontSize?: number; lowLatency?: boolean; predictionEnabled: boolean; onFocus: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
@@ -143,10 +147,10 @@ export function TerminalView({ item, active, focused, lowLatency = false, predic
       cursorBlink: !lowLatency,
       convertEol: false,
       fontFamily: 'JetBrains Mono, Cascadia Code, monospace',
-      fontSize: 14,
+      fontSize,
       lineHeight: 1.12,
       allowTransparency: !lowLatency,
-      theme: { ...baseTerminalTheme, background: lowLatency ? '#151221' : '#00000000' },
+      theme: { ...baseTerminalTheme, background: lowLatency ? '#0b121a' : '#00000000' },
     });
     const addon = new FitAddon();
     instance.loadAddon(addon); instance.open(surface.current);
@@ -259,8 +263,15 @@ export function TerminalView({ item, active, focused, lowLatency = false, predic
     if (!instance) return;
     instance.options.cursorBlink = !lowLatency;
     instance.options.allowTransparency = !lowLatency;
-    instance.options.theme = { ...baseTerminalTheme, background: lowLatency ? '#151221' : '#00000000' };
+    instance.options.theme = { ...baseTerminalTheme, background: lowLatency ? '#0b121a' : '#00000000' };
   }, [lowLatency]);
+
+  useEffect(() => {
+    if (!terminal.current || terminal.current.options.fontSize === fontSize) return;
+    prediction.current?.reset();
+    terminal.current.options.fontSize = fontSize;
+    fit.current?.();
+  }, [fontSize]);
 
   useEffect(() => {
     if (active) fit.current?.();
@@ -296,12 +307,14 @@ export function App() {
   useEffect(() => window.runtime.EventsOn('terminal:docked', (key: string) => {
     setDetached(current => { const next = new Set(current); next.delete(key); return next; });
     setActiveId(key);
+    const tab = tabsRef.current.find(item => item.key === key);
+    if (tab) setSelected(tab.connectionId);
   }), []);
   async function detach(item: OpenTerminal) {
     if (detaching.current.has(item.key) || !item.id) return;
     detaching.current.add(item.key);
     setDetached(current => new Set(current).add(item.key));
-    try { await detachTerminal(JSON.stringify({ ...item, predictionEnabled: predictionAllowed(item) })); }
+    try { await detachTerminal(JSON.stringify({ ...item, fontSize, lowLatency, wallpaperShade, predictionEnabled: predictionAllowed(item) })); }
     catch (error) { setDetached(current => { const next = new Set(current); next.delete(item.key); return next; }); setMessage(errorMessage(error)); }
     finally { detaching.current.delete(item.key); }
   }
@@ -310,12 +323,25 @@ export function App() {
   const [forwardServer, setForwardServer] = useState<{ id: string; name: string } | null>(null);
   const [fileServer, setFileServer] = useState<{ id: string; name: string } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [fontSize, setFontSize] = useState(() => {
+    try {
+      const size = Number(localStorage.getItem('nohop.fontSize'));
+      if (Number.isInteger(size) && size >= 10 && size <= 26) return size;
+    } catch { /* device storage unavailable */ }
+    return 14;
+  });
+  useEffect(() => {
+    try { localStorage.setItem('nohop.fontSize', String(fontSize)); } catch { /* device storage unavailable */ }
+  }, [fontSize]);
   const [wallpaperShade, setWallpaperShade] = useState(() => {
     try { const saved = localStorage.getItem('nohop.wallpaperShade'); const value = saved === null ? 45 : Number(saved); return Number.isFinite(value) ? Math.min(90, Math.max(15, value)) : 45; } catch { return 45; }
   });
   useEffect(() => { try { localStorage.setItem('nohop.wallpaperShade', String(wallpaperShade)); } catch { /* Storage may be unavailable in a webview. */ } }, [wallpaperShade]);
   const [lowLatency, setLowLatency] = useState(() => {
-    try { return localStorage.getItem('nohop.lowLatency') === '1'; } catch { return false; }
+    try { return localStorage.getItem('nohop.lowLatency') !== '0'; } catch { return true; }
   });
   useEffect(() => {
     try { localStorage.setItem('nohop.lowLatency', lowLatency ? '1' : '0'); } catch { /* Storage may be unavailable in a webview. */ }
@@ -346,11 +372,17 @@ export function App() {
   useEffect(() => {
     detached.forEach(key => {
       const item = terminals.find(t => t.key === key);
-      void syncDetached(JSON.stringify(item ? { ...item, predictionEnabled: predictionAllowed(item) } : { key, closed: true })).catch(error => setMessage(errorMessage(error)));
+      void syncDetached(JSON.stringify(item ? { ...item, fontSize, lowLatency, wallpaperShade, predictionEnabled: predictionAllowed(item) } : { key, closed: true })).catch(error => setMessage(errorMessage(error)));
     });
-  }, [terminals, detached, servers, predictionMode]);
+  }, [terminals, detached, servers, predictionMode, fontSize, lowLatency, wallpaperShade]);
   const server = servers.find(s => s.input.connectionId === selected);
   const connected = server?.info ?? null;
+  const tabsRef = useRef(terminals);
+  tabsRef.current = terminals;
+  const active = terminals.find(t => t.key === activeId && t.connectionId === selected) ?? terminals.find(t => t.connectionId === selected);
+  const activeKeyRef = useRef(active?.key);
+  activeKeyRef.current = active?.key;
+  const [refreshing, setRefreshing] = useState(false);
   const [sessions, setSessions] = useState<PersistentSession[]>([]);
   const [showConnections, setShowConnections] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -417,10 +449,20 @@ export function App() {
   }, []);
 
   const selectedRef = useRef(selected); selectedRef.current = selected;
+  const refreshId = useRef(0);
   const refresh = useCallback(async () => {
-    if (!connected) { setSessions([]); return; }
-    try { const items = await desktop.listSessions(selected!); if (selectedRef.current === selected) { setSessions(items); setMessage(''); } }
-    catch (error) { setMessage(errorMessage(error)); }
+    if (selected !== selectedRef.current) return;
+    const id = ++refreshId.current;
+    if (!connected) { setSessions([]); setRefreshing(false); return; }
+    setRefreshing(true);
+    try {
+      const items = await desktop.listSessions(selected!);
+      if (id === refreshId.current && selectedRef.current === selected) setSessions(items);
+    } catch (error) {
+      if (id === refreshId.current && selectedRef.current === selected) setMessage(errorMessage(error));
+    } finally {
+      if (id === refreshId.current) setRefreshing(false);
+    }
   }, [connected, selected]);
 
   useEffect(() => { setSessions([]); void refresh(); }, [refresh]);
@@ -429,7 +471,7 @@ export function App() {
     event.preventDefault(); setBusy(true); setMessage('正在连接…');
     try {
       const info = await addServer({ connectionId: crypto.randomUUID(), host, port, username, authMethod, password, privateKeyPath, passphrase });
-      if (!info) return; setShowConnections(false); setPassword(''); setPassphrase(''); setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '已连接');
+      if (!info) return; setShowConnections(false); setShowManual(false); setPassword(''); setPassphrase(''); setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '已连接');
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
   }
@@ -437,7 +479,7 @@ export function App() {
   async function connectLocal() {
     if (busy) return;
     const existing = servers.find(item => item.input.local);
-    if (existing) { setSelected(existing.input.connectionId); setShowConnections(false); return; }
+    if (existing) { selectServer(existing.input.connectionId); setShowConnections(false); focusTerminal(); return; }
     setBusy(true); setMessage('正在打开本机…');
     try {
       const connectionId = crypto.randomUUID();
@@ -563,11 +605,67 @@ export function App() {
     setCredentials(current => current.slice(1)); setCredentialValue('');
   }
 
+  const canCreate = !!connected && connected.backend !== 'none' && !busy;
+  function focusTerminal() {
+    requestAnimationFrame(() => {
+      if (document.querySelector('dialog[open], .modal-backdrop, .connection-overlay')) return;
+      stackRef.current?.querySelector<HTMLTextAreaElement>('.focused .xterm-helper-textarea')?.focus({ preventScroll: true });
+    });
+  }
+  function selectServer(id: string) {
+    setSelected(id);
+    setActiveId(current => terminals.find(t => t.connectionId === id && t.key === current)?.key
+      ?? terminals.find(t => t.connectionId === id)?.key ?? null);
+    setMessage('');
+  }
+  function activate(item: OpenTerminal) {
+    setSelected(item.connectionId);
+    setActiveId(item.key);
+    setSidebarOpen(false);
+    if (detached.has(item.key)) void detach(item);
+    else focusTerminal();
+  }
+  function startSession() {
+    if (!canCreate) return;
+    setNewName(suggestSessionName([...sessions, ...terminals.filter(t => t.connectionId === selected)].map(t => t.name)));
+    setMessage('');
+    setSidebarOpen(false); setCreating(true);
+  }
+  function cancelSession() {
+    setCreating(false); setMessage(''); focusTerminal();
+  }
+  useEffect(() => {
+    if (fileServer || forwardServer || showConnections || !servers.length) return;
+    const shortcuts = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      const dismiss = sidebarOpen && event.key === 'Escape';
+      if (!dismiss && (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey)) return;
+      if (document.querySelector('dialog[open], .modal-backdrop, .tab-context-menu, .terminal-context-menu')) return;
+      if (dismiss) {
+        event.preventDefault(); event.stopPropagation(); setSidebarOpen(false); focusTerminal(); return;
+      }
+      if (event.code === 'KeyT' && canCreate) startSession();
+      else if (event.code === 'KeyP') { setSidebarOpen(false); setSwitching(true); }
+      else return;
+      event.preventDefault(); event.stopPropagation();
+    };
+    window.addEventListener('keydown', shortcuts, true);
+    return () => window.removeEventListener('keydown', shortcuts, true);
+  });
+  useEffect(() => {
+    const tab = stackRef.current?.closest('.terminal-area')?.querySelector('.terminal-tab.active');
+    if (!tab?.parentElement) return;
+    const reveal = () => tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tab.parentElement);
+    return () => observer.disconnect();
+  }, [active?.key]);
+
   async function open(name: string, create = false) {
-    if (terminals.some((terminal) => terminal.name === name && terminal.connectionId === selected)) {
-      const existing = terminals.find(terminal => terminal.name === name && terminal.connectionId === selected)!;
-      setActiveId(existing.key);
-      if (detached.has(existing.key)) void detach(existing);
+    if (!connected || !selected) return;
+    const existing = terminals.find(t => t.name === name && t.connectionId === selected);
+    if (existing) {
+      setCreating(false); activate(existing);
       return;
     }
     const openingKey = JSON.stringify([selected, name]);
@@ -586,7 +684,9 @@ export function App() {
       const grid = estimateGrid();
       const result = await desktop.openSession({ connectionId: selected!, name, cwd: workingDirectory, cols: grid?.cols, rows: grid?.rows });
       const item = { key: crypto.randomUUID(), connectionId: selected!, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
-      setTerminals((current) => [...current, item]); setActiveId(item.key); setMessage('');
+      setTerminals(current => [...current, item]);
+      setCreating(false);
+      if (selectedRef.current === selected) { activate(item); setMessage(''); }
       window.setTimeout(() => void refresh(), 500);
     } catch (error) { setMessage(errorMessage(error)); }
     finally { opening.current.delete(openingKey); setBusy(false); }
@@ -598,9 +698,13 @@ export function App() {
       await desktop.killSession(connectionId, name);
       const closed = terminals.filter((item) => item.name === name && item.connectionId === connectionId);
       await Promise.all(closed.map((item) => desktop.closeTerminal(item.id).catch(() => undefined)));
-      const remaining = terminals.filter((item) => item.name !== name || item.connectionId !== connectionId);
-      setTerminals(remaining);
-      setActiveId((current) => closed.some((item) => item.key === current) ? remaining[0]?.key ?? null : current);
+      const closedKeys = new Set(closed.map(t => t.key));
+      setTerminals(current => current.filter(t => !closedKeys.has(t.key)));
+      if (activeKeyRef.current && closedKeys.has(activeKeyRef.current)) {
+        const next = tabsRef.current.find(t => !closedKeys.has(t.key) && t.connectionId === connectionId)
+          ?? tabsRef.current.find(t => !closedKeys.has(t.key));
+        if (next) activate(next); else setActiveId(null);
+      }
       await refresh();
     }
     catch (error) { setMessage(errorMessage(error)); }
@@ -610,18 +714,32 @@ export function App() {
     const id = terminals.find(t => t.key === key)?.id;
     if (id) await desktop.closeTerminal(id).catch(() => undefined);
     setTerminals((current) => current.filter((item) => item.key !== key));
-    if (activeId === key) setActiveId(terminals.find((item) => item.key !== key)?.key ?? null);
+    if (activeKeyRef.current === key) {
+      const tabs = tabsRef.current;
+      const index = tabs.findIndex(item => item.key === key);
+      const next = tabs[index + 1] ?? tabs[index - 1];
+      if (next) activate(next); else setActiveId(null);
+    }
     void refresh();
   }
 
   async function disconnect() {
-    if (selected) await removeServer(selected); setSessions([]); setMessage(server?.input.local ? (connected?.backend === 'local' ? '已断开本机，本地控制台已结束。' : '已断开本机，tmux / screen 会话继续运行。') : '已断开；持久会话仍在服务器运行。');
+    if (!selected) return;
+    setSidebarOpen(false);
+    try {
+      await removeServer(selected);
+    } catch (error) { setMessage(errorMessage(error)); return; }
+    setMessage(server?.input.local ? (connected?.backend === 'local' ? '已断开本机，本地控制台已结束。' : '已断开本机，tmux / screen 会话继续运行。') : '已断开；持久会话仍在服务器运行。');
   }
 
   const login = <main className={`login-shell ${servers.length ? 'connection-overlay' : ''}`}>
-    {servers.length > 0 && <button className="close-connections" onClick={() => setShowConnections(false)}>返回工作区</button>}
-    <section className="brand-panel"><div className="brand-mark"><img src="./appicon.png" alt="" /></div><h1>Nohop Codex</h1><p>关掉电脑，任务继续跑。回来后点击原来的会话，立即接着工作。</p><div className="feature"><SquareTerminal size={18} /><span>Linux：tmux / screen</span></div><div className="feature"><Server size={18} /><span>Windows：原生 ConPTY</span></div></section>
-    <section className="connect-card"><button className="host-card local-connection" disabled={busy} onClick={() => void connectLocal()}><SquareTerminal size={21} /><span><strong>连接到本机</strong><small>直接管理本机终端与会话，无需 SSH</small></span><ChevronRight size={17} /></button><div className="connect-title"><div><h2>Remote SSH</h2><small>选择 ~/.ssh/config 中的主机</small></div><div className="connect-actions">{isAndroid && <button type="button" className="key-store-button" title="管理应用本机保存的 SSH 密钥" onClick={() => void openKeyManager()}><KeyRound size={15} /><span>密钥{sshKeys.length > 0 ? ` (${sshKeys.length})` : ''}</span></button>}<button className="icon" title="编辑 SSH config" onClick={() => void editConfig()}><FilePenLine size={18} /></button></div></div><button className="primary add-host-button" disabled={busy} onClick={() => { setAddError(''); setAddHostKeyPath(''); setShowAddHost(true); }}><Plus size={17} />添加 SSH 主机</button><div className="host-list">{hosts.map((item) => <button className="host-card" key={item.alias} disabled={busy} onClick={() => void connectHost(item.alias)}><Server size={18} /><span><strong>{item.alias}</strong><small>{item.user ? `${item.user}@` : ''}{item.host}:{item.port}</small></span><ChevronRight size={17} /></button>)}{hosts.length === 0 && <div className="hosts-empty">SSH config 中还没有主机<br/><button disabled={busy} onClick={() => { setAddError(''); setAddHostKeyPath(''); setShowAddHost(true); }}>输入 SSH 命令添加</button></div>}</div><button className="manual-toggle" onClick={() => setShowManual((value) => !value)}>{showManual ? '收起手动连接' : '手动连接…'}</button>{showManual && <form className="manual-form" onSubmit={connect}><label>主机<input value={host} onChange={(e) => setHost(e.target.value)} placeholder="server.example.com" required /></label><div className="row"><label>用户名<input value={username} onChange={(e) => setUsername(e.target.value)} required /></label><label className="port">端口<input type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} /></label></div><label>认证方式<select value={authMethod} onChange={(e) => setAuthMethod(e.target.value as AuthMethod)}>{isAndroid && <option value="auto">自动（本机密钥 / 密码）</option>}<option value="password">密码</option><option value="privateKey">私钥</option><option value="agent">SSH Agent</option></select></label>{authMethod === 'password' && <label>密码（留空则连接时弹窗）<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>}{authMethod === 'privateKey' && <>{isAndroid && sshKeys.length > 0 && <label>选用本机保存的密钥<select value={sshKeys.some(k => k.path === privateKeyPath) ? privateKeyPath : ''} onChange={(e) => { if (e.target.value) setPrivateKeyPath(e.target.value); }}><option value="">手动输入或从文件选择…</option>{sshKeys.map(k => <option key={k.name} value={k.path}>{k.name}{k.algorithm ? ` (${k.algorithm})` : ''}</option>)}</select></label>}<label>私钥<div className="file-field"><input value={privateKeyPath} onChange={(e) => setPrivateKeyPath(e.target.value)} placeholder={isAndroid ? '~/.ssh/id_ed25519' : ''} /><button type="button" onClick={async () => { const value = await desktop.choosePrivateKey(); if (value) { setPrivateKeyPath(value); if (isAndroid) void loadKeys(); } }}><KeyRound size={16} /></button></div></label><label>私钥口令（可选）<input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></label></>}<button className="primary" disabled={busy}>{busy ? '连接中…' : '连接'}</button></form>}{message && <p className="message">{message}</p>}</section>
+    <ConnectionCenter hosts={hosts} busy={busy} message={message} onBack={servers.length ? () => { setShowConnections(false); focusTerminal(); } : undefined}
+      onLocal={connectLocal} onManual={() => { setMessage(''); setShowManual(true); }} onHost={connectHost}
+      onKeys={isAndroid ? openKeyManager : undefined} onEdit={editConfig}
+      onAdd={() => { setAddError(''); setAddHostKeyPath(''); setShowAddHost(true); }}/>
+    {showManual && <Dialog title="快速连接" busy={busy} close={() => { setShowManual(false); setPassword(''); setPassphrase(''); setMessage(''); }}>
+      <form className="manual-form" onSubmit={connect}><label>主机<input value={host} onChange={(e) => setHost(e.target.value)} placeholder="server.example.com" required /></label><div className="row"><label>用户名<input value={username} onChange={(e) => setUsername(e.target.value)} required /></label><label className="port">端口<input required type="number" min="1" max="65535" value={port} onChange={(e) => setPort(Number(e.target.value))} /></label></div><label>认证方式<select value={authMethod} onChange={(e) => setAuthMethod(e.target.value as AuthMethod)}>{isAndroid && <option value="auto">自动（本机密钥 / 密码）</option>}<option value="password">密码</option><option value="privateKey">私钥</option><option value="agent">SSH Agent</option></select></label>{authMethod === 'password' && <label>密码（留空则连接时弹窗）<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>}{authMethod === 'privateKey' && <>{isAndroid && sshKeys.length > 0 && <label>选用本机保存的密钥<select value={sshKeys.some(k => k.path === privateKeyPath) ? privateKeyPath : ''} onChange={(e) => { if (e.target.value) setPrivateKeyPath(e.target.value); }}><option value="">手动输入或从文件选择…</option>{sshKeys.map(k => <option key={k.name} value={k.path}>{k.name}{k.algorithm ? ` (${k.algorithm})` : ''}</option>)}</select></label>}<label>私钥<div className="file-field"><input value={privateKeyPath} onChange={(e) => setPrivateKeyPath(e.target.value)} placeholder={isAndroid ? '~/.ssh/id_ed25519' : ''} /><button type="button" aria-label="选择私钥文件" onClick={async () => { const value = await desktop.choosePrivateKey(); if (value) { setPrivateKeyPath(value); if (isAndroid) void loadKeys(); } }}><KeyRound size={16} /></button></div></label><label>私钥口令（可选）<input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></label></>}{message && <p className="message" role="status">{message}</p>}<button className="primary" disabled={busy}>{busy ? '连接中…' : '连接'}</button></form>
+    </Dialog>}
     {showAddHost && <div className="modal-backdrop"><form className="credential-modal add-host-modal" onSubmit={addHost}>
       <h3>添加 SSH 主机</h3>
       <p>输入平时使用的 SSH 命令，保存后立即连接。支持密码、私钥和 SSH Agent；需要密码或口令时会弹窗。</p>
@@ -674,14 +792,124 @@ export function App() {
           <label>口令（如有加密可填，用于校验）<input type="password" disabled={keyBusy} value={importKeyPassphrase} onChange={(e) => setImportKeyPassphrase(e.target.value)} placeholder="可选" /></label>
         </div>
         <label>私钥内容<textarea rows={4} required disabled={keyBusy} value={importKeyContent} onChange={(e) => setImportKeyContent(e.target.value)} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----" /></label>
-        <button type="submit" disabled={keyBusy}>保存粘贴的私钥</button>
+        <button className="secondary" type="submit" disabled={keyBusy}>保存粘贴的私钥</button>
       </form>
     </section></div>}
     {configText !== null && <div className="modal-backdrop"><section className="config-modal"><header><div><h2>SSH config</h2><small>~/.ssh/config</small></div><button className="icon" onClick={() => setConfigText(null)}><X size={18}/></button></header><textarea value={configText} onChange={(event) => setConfigText(event.target.value)} spellCheck={false} placeholder={'Host my-server\n  HostName 192.168.1.10\n  User ubuntu\n  IdentityFile ~/.ssh/id_ed25519'} /><footer><button onClick={() => setConfigText(null)}>取消</button><button className="primary" onClick={() => void saveConfig()}>保存配置</button></footer></section></div>}
 
   </main>;
 
-  const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties} className={`workspace ${sidebarOpen ? 'sidebar-open' : ''}`}><button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)} /><aside><div className="server-list"><button className="primary" onClick={() => setShowConnections(true)}><Plus size={16}/>连接其他服务器</button>{servers.map(s => <div className={`server-row ${selected === s.input.connectionId ? 'selected' : ''}`} key={s.input.connectionId}><button onClick={() => setSelected(s.input.connectionId)}><strong>{s.input.alias || s.input.host}</strong><small>{s.status}</small></button>{s.status !== '已连接' && <button title="重试连接" onClick={() => recover(s.input)}><RefreshCw size={14}/></button>}</div>)}</div><header><div><span className="eyebrow">{server?.status}</span><strong>{server?.input.alias || server?.input.host}</strong><small>{connected?.platform ?? '恢复连接中'} · {connected?.backend ?? ''}</small></div><button className="icon" title="断开连接" onClick={() => void disconnect()}><LogOut size={18} /></button></header><section className="new-session"><label>会话名称<input value={newName} onChange={(e) => setNewName(e.target.value)} /></label><label onFocusCapture={ensureHomeDirectory}>工作目录{server?.input.local ? <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~" /> : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={homeDirectory} home={homeDirectory?.path} value={cwd} onChange={setCwd} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>{connected?.backend === 'none' && <p className="backend-warning">{server?.input.local ? '本机' : '远端'}未安装 tmux 或 screen，无法创建持久会话。请安装 tmux 后重新连接。</p>}<button className="primary" disabled={busy || (!connected || connected.backend === 'none')} title={!connected ? '正在恢复连接' : connected.backend === 'none' ? '远端需要安装 tmux 或 screen' : undefined} onClick={() => { setSidebarOpen(false); void open(newName, true); }}><Plus size={17} /> {!connected ? '等待恢复连接' : connected.backend === 'none' ? '需要安装 tmux / screen' : busy ? '正在进入…' : '新建并进入'}</button></section>{server?.input.local && connected?.backend === 'local' && <p className="local-session-note">本机控制台关闭标签后继续运行；断开本机连接或退出应用会结束会话。</p>}<div className="session-heading"><span>{server?.input.local ? '本机会话' : '远端会话'}</span><button className="icon" onClick={() => void refresh()}><RefreshCw size={16} /></button></div><div className="session-list">{sessions.map((session) => <div className="session-card" key={session.name} onClick={() => { setSidebarOpen(false); void open(session.name); }}><SquareTerminal size={18} /><div><strong>{session.name}</strong><small>{session.attached ? '已连接' : '等待重新进入'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small></div><button className="delete" title="终止远端会话和其中的进程" onClick={(event) => { event.stopPropagation(); void kill(session.name); }}><Trash2 size={15} /></button></div>)}{sessions.length === 0 && <p className="empty">还没有持久会话</p>}</div></aside><section className="terminal-area"><nav>{terminals.map((item) => <TerminalTab key={item.key} active={activeId === item.key} enabled={import.meta.env.MODE !== 'android' && !!item.id} onDetach={() => void detach(item)}><button className="tab-select" onClick={() => { setActiveId(item.key); setSelected(item.connectionId); if (detached.has(item.key)) void detach(item); }}><span>{servers.find(s => s.input.connectionId === item.connectionId)?.input.alias || servers.find(s => s.input.connectionId === item.connectionId)?.input.host} · {item.name}</span></button>{import.meta.env.MODE !== 'android' && <button className="tab-action" title="拖出为独立窗口" disabled={!item.id} onClick={() => void detach(item)}>↗</button>}<button className="tab-action terminate" title="终止远端会话和其中的进程" onClick={() => void kill(item.name, item.connectionId)}><Trash2 size={13}/></button><button className="tab-action" title="关闭标签（会话继续运行）" onClick={() => void closeTerminal(item.key)}><X size={14}/></button></TerminalTab>)}</nav><div className="layout-toolbar"><button className="mobile-menu" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(value => !value)}>服务器 / 会话</button><button disabled={!connected || server?.input.local} onClick={() => { if (selected && server) setFileServer({ id: selected, name: server.input.alias || server.input.host }); }}>SFTP 文件</button><button disabled={!connected || server?.input.local} onClick={() => { if (selected && server) setForwardServer({ id: selected, name: server.input.alias || server.input.host }); }}>端口转发</button><label className="wallpaper-control">背景遮罩<input aria-label="背景遮罩浓度" type="range" min="15" max="90" value={wallpaperShade} onChange={event => setWallpaperShade(Number(event.target.value))} /><output>{wallpaperShade}%</output></label><button type="button" aria-pressed={lowLatency} title="关闭透明、背景图与高斯模糊以获得最低绘制延迟" onClick={() => setLowLatency(v => !v)}>极速纯色</button>{!isAndroid && <label className="prediction-setting">输入预测<select aria-label="输入预测" value={predictionMode} onChange={event => changePredictionMode(event.target.value as PredictionMode)}><option value="auto">自动</option><option value="off">关闭</option></select></label>}<span>终端布局</span>{([['single', '单屏'], ['columns', '左右分屏'], ['rows', '上下分屏'], ['grid', '网格']] as const).map(([value, label]) => <button key={value} aria-pressed={layout === value} onClick={() => setLayout(value)}>{label}</button>)}</div><div ref={stackRef} className={`terminal-stack layout-${layout}`}>{terminals.map((item) => <div key={item.key} className={`terminal-pane ${(layout !== 'single' || activeId === item.key || (!terminals.some(t => t.key === activeId) && item.key === terminals[0]?.key)) ? 'visible' : ''} ${activeId === item.key ? 'focused' : ''}`}><div className="pane-title">{servers.find(s => s.input.connectionId === item.connectionId)?.input.alias || servers.find(s => s.input.connectionId === item.connectionId)?.input.host} · {item.name}</div>{detached.has(item.key) ? <div className="terminal-empty"><h2>{item.name}</h2><p>已在独立窗口中打开</p><button onClick={() => void detach(item)}>显示窗口</button></div> : item.id ? <TerminalView item={item} focused={activeId === item.key} active={layout !== 'single' || activeId === item.key || (!terminals.some(t => t.key === activeId) && item.key === terminals[0]?.key)} lowLatency={lowLatency} predictionEnabled={predictionAllowed(item)} onFocus={() => { setActiveId(item.key); setSelected(item.connectionId); }} /> : <div className="terminal-empty">等待恢复远端会话…</div>}</div>)}{terminals.length === 0 && <div className="terminal-empty"><SquareTerminal size={48} /><h2>选择一个会话</h2><p>点击左侧会话即可进入；关闭标签不会结束会话任务。使用垃圾桶可终止会话。</p></div>}</div><div className="status">{message || '截图粘贴：Ctrl+Shift+V / Shift+Insert / 右键粘贴 · 图片上传到当前服务器后插入路径'} </div></section></main>;
-  return <>{forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name} onBack={() => setForwardServer(null)} />}{fileServer && <FileBrowser key={fileServer.id} connectionId={fileServer.id} serverName={fileServer.name} onBack={() => setFileServer(null)} />}<div style={{ display: fileServer || forwardServer ? 'none' : 'contents' }}>{servers.length > 0 && workspace}{(servers.length === 0 || showConnections) && login}</div>    {credential && <div className="modal-backdrop credential-layer"><form className="credential-modal" onSubmit={(event) => { event.preventDefault(); answerCredential(false); }}><KeyRound size={24}/><h3>{credential.kind === 'hostkey' ? '首次连接服务器' : credential.kind === 'passphrase' ? 'SSH 私钥口令' : 'SSH 认证'}</h3><p>{credential.prompt}</p>{credential.kind !== 'hostkey' && <input autoFocus type={credential.secret ? 'password' : 'text'} value={credentialValue} onChange={(event) => setCredentialValue(event.target.value)} />}<div><button type="button" onClick={() => answerCredential(true)}>取消</button><button className="primary">{credential.kind === 'hostkey' ? '信任并连接' : '确认'}</button></div></form></div>}
+  const remote = !!server && !!connected && !server.input.local;
+  const serverName = server?.input.alias || server?.input.host || '';
+  const serverLabel = (id: string) => {
+    const input = servers.find(s => s.input.connectionId === id)?.input;
+    return input?.alias || input?.host || '';
+  };
+  const choices = [
+    ...terminals.map(item => ({ server: serverLabel(item.connectionId), name: item.name, opened: true, select: () => activate(item) })),
+    ...sessions.filter(session => !terminals.some(t => t.connectionId === selected && t.name === session.name))
+      .map(session => ({ server: serverName, name: session.name, opened: false, select: () => void open(session.name) })),
+  ];
+  const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
+    className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
+    <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
+    <aside inert={showConnections || undefined}>
+      <header className="side-heading">
+        <h2>服务器</h2>
+        <button className="secondary" onClick={() => { setSidebarOpen(false); setMessage(''); setShowConnections(true); }}><Plus size={15}/>连接</button>
+        <button className="icon mobile-menu" aria-label="收起侧栏" onClick={() => setSidebarOpen(false)}><X size={17}/></button>
+      </header>
+      <div className="server-list">{servers.map(s => {
+        const current = selected === s.input.connectionId;
+        return <div className={`server-row ${current ? 'selected' : ''}`} key={s.input.connectionId}>
+          <button className="row-main" aria-pressed={current} onClick={() => selectServer(s.input.connectionId)}>
+            <span className="server-icon">{s.input.local ? <SquareTerminal size={18}/> : <Server size={18}/>}<i className={s.info ? 'online' : ''}/></span>
+            <span><strong>{s.input.alias || s.input.host}</strong><small>{s.info ? `${s.info.platform === 'linux' ? 'Linux' : 'Windows'} · ${s.info.backend}` : s.status}</small></span>
+          </button>
+          {!s.info && <button className="icon" title="重试连接" onClick={() => recover(s.input)}><RefreshCw size={15}/></button>}
+          {current && <button className="icon danger" title="断开连接" aria-label="断开连接" onClick={() => void disconnect()}><LogOut size={16}/></button>}
+        </div>;
+      })}</div>
+      <div className="session-heading">
+        <h2>{server?.input.local ? '本机会话' : '远端会话'} <span className="count">{sessions.length}</span></h2>
+        <button className="icon" title="刷新会话" aria-label="刷新会话" disabled={!connected || refreshing} onClick={() => void refresh()}><RefreshCw className={refreshing ? 'spin' : ''} size={15}/></button>
+      </div>
+      {connected?.backend === 'none' && <p className="backend-warning">未安装 tmux 或 screen，请安装后重新连接。</p>}
+      <div className="session-list">{sessions.map(session => {
+        const current = active?.name === session.name;
+        return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>
+          <button className="row-main" aria-current={current} onClick={() => { setSidebarOpen(false); void open(session.name); }}>
+            <SquareTerminal size={17}/><span><strong>{session.name}</strong><small>{session.attached ? '已连接' : '可恢复'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small></span>
+          </button>
+          <button className="icon danger" title="终止会话和其中的进程" aria-label={`终止会话 ${session.name}`} onClick={() => void kill(session.name)}><Trash2 size={15}/></button>
+        </div>;
+      })}{!sessions.length && <p className="empty">{refreshing ? '正在读取会话…' : '还没有持久会话'}</p>}</div>
+      <footer>
+        {server?.input.local && connected?.backend === 'local' && <p className="local-session-note">关闭标签后继续运行。断开本机或退出应用会结束会话。</p>}
+        <button className="primary" disabled={!canCreate} title="Ctrl+Shift+T" onClick={startSession}><Plus size={17}/>新建会话</button>
+      </footer>
+    </aside>
+    <section className="terminal-area" inert={showConnections || undefined}>
+      <div className="tab-bar">
+        <button className="icon desktop-toggle" aria-label="切换侧栏" title="切换侧栏" aria-expanded={!collapsed} onClick={() => { setCollapsed(!collapsed); focusTerminal(); }}><PanelLeft size={17}/></button>
+        <button className="icon mobile-menu" aria-label="服务器和会话" aria-expanded={sidebarOpen} onClick={() => { stackRef.current?.querySelector<HTMLTextAreaElement>('.focused textarea')?.blur(); setSidebarOpen(true); }}><PanelLeft size={18}/></button>
+        <nav aria-label="终端标签">{terminals.map(item => {
+          const title = `${serverLabel(item.connectionId)} · ${item.name}`;
+          return <TerminalTab key={item.key} active={active?.key === item.key} enabled={!isAndroid && !!item.id} onDetach={() => void detach(item)}
+            onClose={() => void closeTerminal(item.key)} onKill={() => void kill(item.name, item.connectionId)}>
+            <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)}>
+              <SquareTerminal size={15}/><span><span className="tab-server">{serverLabel(item.connectionId)} · </span>{item.name}</span>
+            </button>
+            {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
+            <button className="tab-action" title="关闭标签，会话继续运行" aria-label={`关闭标签 ${item.name}`} onClick={() => void closeTerminal(item.key)}><X size={15}/></button>
+          </TerminalTab>;
+        })}</nav>
+        <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={startSession}><Plus size={18}/></button>
+        <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching(true)}><Search size={16}/><kbd>Ctrl ⇧ P</kbd></button>
+      </div>
+      <TerminalTools remote={remote} layout={layout} setLayout={setLayout} onReturn={focusTerminal}
+        files={() => setFileServer({ id: selected!, name: serverName })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
+        fontSize={fontSize} setFontSize={setFontSize} shade={wallpaperShade} setShade={setWallpaperShade}
+        lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
+      <div ref={stackRef} className={`terminal-stack layout-${layout}`}>
+        {terminals.map(item => {
+          const focused = active?.key === item.key;
+          const visible = layout !== 'single' || focused;
+          return <div key={item.key} className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''}`}>
+            <div className="pane-title" onClick={() => activate(item)}>{serverLabel(item.connectionId)} · {item.name}</div>
+            {detached.has(item.key) ? <div className="terminal-empty"><h2>{item.name}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
+              : item.id ? <TerminalView item={item} focused={focused} active={visible} lowLatency={lowLatency} fontSize={fontSize}
+                predictionEnabled={predictionAllowed(item)} onFocus={() => { setActiveId(item.key); setSelected(item.connectionId); }}/>
+                : <div className="terminal-empty">等待恢复远端会话…</div>}
+          </div>;
+        })}
+        {(!terminals.length || (!active && layout === 'single')) && <div className="terminal-empty welcome">
+          <span className="entry-icon"><SquareTerminal size={26}/></span>
+          <h2>{serverName}</h2>
+          <p>{!connected ? server?.status : connected.backend === 'none' ? '请安装 tmux 或 screen 后重新连接。'
+            : sessions.length ? '选择已有会话继续工作，或新建一个会话。' : '新建会话，打开第一个终端。'}</p>
+          <div>{!!sessions.length && <button className="secondary" onClick={() => setSwitching(true)}><Search size={16}/>选择会话</button>}
+            <button className="primary" disabled={!canCreate} onClick={startSession}><Plus size={17}/>新建会话</button></div>
+        </div>}
+      </div>
+      <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${server?.status}`}</span>
+        <small>复制 Ctrl+Shift+C　 粘贴 Ctrl+Shift+V</small>
+      </div>
+    </section>
+    {creating && <Dialog title="新建会话" busy={busy} close={cancelSession}>
+      <form onSubmit={event => { event.preventDefault(); if (canCreate && newName.trim()) void open(newName.trim(), true); }}>
+        <p>{serverName} · {connected?.backend}</p>
+        <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
+        <label onFocusCapture={ensureHomeDirectory}>工作目录{server?.input.local
+          ? <input value={cwd} onChange={e => setCwd(e.target.value)} placeholder="~" />
+          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={homeDirectory} home={homeDirectory?.path} value={cwd} onChange={setCwd} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>
+        {message && <p className="message" role="status">{message}</p>}
+        <footer><button className="secondary" type="button" disabled={busy} onClick={cancelSession}>取消</button>
+          <button className="primary" disabled={!canCreate || !newName.trim()}>{busy ? '正在进入…' : '创建并进入'}</button></footer>
+      </form>
+    </Dialog>}
+    {switching && <SessionSwitcher choices={choices} close={() => { setSwitching(false); focusTerminal(); }}/>}
+  </main>;
+  return <>{forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name} onBack={() => { setForwardServer(null); focusTerminal(); }} />}{fileServer && <FileBrowser key={fileServer.id} connectionId={fileServer.id} serverName={fileServer.name} onBack={() => { setFileServer(null); focusTerminal(); }} />}<div style={{ display: fileServer || forwardServer ? 'none' : 'contents' }}>{servers.length > 0 && workspace}{(servers.length === 0 || showConnections) && login}</div>    {credential && <Dialog key={credential.id} title={credential.kind === 'hostkey' ? '首次连接服务器' : credential.kind === 'passphrase' ? 'SSH 私钥口令' : 'SSH 认证'} close={() => answerCredential(true)}><form className="auth-form" onSubmit={(event) => { event.preventDefault(); answerCredential(false); }}><p>{credential.prompt}</p>{credential.kind !== 'hostkey' && <input autoFocus type={credential.secret ? 'password' : 'text'} value={credentialValue} onChange={(event) => setCredentialValue(event.target.value)} />}<footer><button type="button" className="secondary" onClick={() => answerCredential(true)}>取消</button><button className="primary">{credential.kind === 'hostkey' ? '信任并连接' : '确认'}</button></footer></form></Dialog>}
   </>;
 }

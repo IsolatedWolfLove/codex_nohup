@@ -7,11 +7,11 @@ import { useEffect, useState } from 'react';
 import type { OpenTerminal } from './use-workspace';
 import { installNativeRuntime, closeNativeWindow } from './native-runtime';
 
-type DetachedTerminal = OpenTerminal & { predictionEnabled?: boolean };
+type DetachedTerminal = OpenTerminal & { predictionEnabled?: boolean; lowLatency?: boolean; fontSize?: number; wallpaperShade?: number };
 function Detached({ initial }: { initial: DetachedTerminal }) {
  const [item, setItem] = useState(initial);
  useEffect(() => window.runtime.EventsOn('terminal:updated', (payload: string) => { const next = JSON.parse(payload); if (next.key === initial.key) { if (next.closed) void closeNativeWindow(); else setItem(next); } }), [initial.key]);
- return <div className="detached-terminal"><div className="detached-heading"><strong>{item.name}</strong><button onClick={() => void closeNativeWindow()}>放回主窗口</button></div>{item.id ? <TerminalView item={item} predictionEnabled={item.predictionEnabled === true} active focused onFocus={() => {}} /> : <div className="terminal-empty">正在恢复连接…</div>}</div>;
+ return <div className={`detached-terminal ${item.lowLatency === false ? "with-wallpaper" : ""}`} style={{ "--terminal-shade": (item.wallpaperShade ?? 45) / 100 } as React.CSSProperties}><div className="detached-heading"><strong>{item.name}</strong><button onClick={() => void closeNativeWindow()}>放回主窗口</button></div>{item.id ? <TerminalView item={item} fontSize={item.fontSize} lowLatency={item.lowLatency} predictionEnabled={item.predictionEnabled === true} active focused onFocus={() => {}} /> : <div className="terminal-empty">正在恢复连接…</div>}</div>;
 }
 
 async function start() {
@@ -28,6 +28,6 @@ async function start() {
   const native = window.runtime as unknown as { WindowMinimise?: () => void; WindowToggleMaximise?: () => void; Quit?: () => void };
   const framed = import.meta.env.MODE !== 'android' && !!native?.WindowMinimise;
   if (framed) document.body.classList.add('custom-frame');
-  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><>{framed && <div className="window-controls" onDoubleClick={() => native.WindowToggleMaximise?.()}><span>Nohop Codex</span><button aria-label="最小化" onClick={() => native.WindowMinimise?.()}>—</button><button aria-label="最大化或还原" onClick={() => native.WindowToggleMaximise?.()}>□</button><button aria-label="关闭窗口" onClick={() => native.Quit?.()}>×</button></div>}{detached ? <Detached initial={detached} /> : <App />}</></React.StrictMode>);
+  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><>{framed && <div className="window-controls" onDoubleClick={() => native.WindowToggleMaximise?.()}><span><img src="./appicon.png" alt="" />Nohop Codex</span><button aria-label="最小化" onClick={() => native.WindowMinimise?.()}>—</button><button aria-label="最大化或还原" onClick={() => native.WindowToggleMaximise?.()}>□</button><button aria-label="关闭窗口" onClick={() => native.Quit?.()}>×</button></div>}{detached ? <Detached initial={detached} /> : <App />}</></React.StrictMode>);
 }
 void start();

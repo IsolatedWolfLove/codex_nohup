@@ -1,0 +1,73 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Columns2, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
+import type { PredictionMode } from './terminal-prediction';
+import type { Layout } from './workspace';
+
+export function Dialog({ title, children, close, busy }: { title: string; children: ReactNode; close: () => void; busy?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    const input = dialog.querySelector('input:not([type=range])');
+    if (input instanceof HTMLInputElement) { input.focus(); input.select(); }
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} className="app-dialog" aria-label={title} onCancel={event => {
+    event.preventDefault();
+    if (!busy) close();
+  }}>
+    <header><h2>{title}</h2><button className="icon" disabled={busy} aria-label="关闭" onClick={close}><X size={18}/></button></header>
+    {children}
+  </dialog>;
+}
+
+interface Tools {
+  remote: boolean;
+  files: () => void;
+  forwards: () => void;
+  layout: Layout;
+  setLayout: (layout: Layout) => void;
+  lowLatency: boolean;
+  setLowLatency: (value: boolean) => void;
+  shade: number;
+  setShade: (value: number) => void;
+  fontSize: number;
+  setFontSize: (size: number) => void;
+  mode: PredictionMode;
+  setMode: (mode: PredictionMode) => void;
+  onReturn: () => void;
+}
+
+const layouts = [
+  ['single', '单屏', Square], ['columns', '左右分屏', Columns2], ['rows', '上下分屏', Rows2], ['grid', '网格', Grid2X2],
+] as const;
+
+export function TerminalTools(props: Tools) {
+  const [settings, setSettings] = useState(false);
+  return <div className="layout-toolbar">
+    <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span></button>
+    <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span></button>
+    <div className="segments" role="group" aria-label="终端布局">
+      {layouts.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label} aria-pressed={props.layout === value}
+        onClick={() => { props.setLayout(value); props.onReturn(); }}><Icon size={15}/></button>)}
+    </div>
+    <button aria-label="终端设置" title="终端设置" onClick={() => setSettings(true)}><Settings2 size={17}/><span>终端设置</span></button>
+    {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
+      <div className="settings">
+        <div>终端字号<span className="stepper">
+          <button className="icon" disabled={props.fontSize <= 10} aria-label="缩小字号" onClick={() => props.setFontSize(props.fontSize - 1)}><Minus size={15}/></button>
+          <output>{props.fontSize} px</output>
+          <button className="icon" disabled={props.fontSize >= 26} aria-label="放大字号" onClick={() => props.setFontSize(props.fontSize + 1)}><Plus size={15}/></button>
+        </span></div>
+        {import.meta.env.MODE !== 'android' && <label>远程输入预测<select aria-label="输入预测" value={props.mode} onChange={event => props.setMode(event.target.value as PredictionMode)}>
+          <option value="auto">自动</option><option value="off">关闭</option>
+        </select></label>}
+        <label>终端背景<select value={props.lowLatency ? 'solid' : 'image'} onChange={event => props.setLowLatency(event.target.value === 'solid')}>
+          <option value="solid">极速纯色</option><option value="image">晚霞壁纸</option>
+        </select></label>
+        {!props.lowLatency && <label>背景遮罩<input type="range" min="15" max="90" value={props.shade} onChange={event => props.setShade(Number(event.target.value))}/><output>{props.shade}%</output></label>}
+        <small>设置自动保存在当前设备。</small>
+      </div>
+    </Dialog>}
+  </div>;
+}

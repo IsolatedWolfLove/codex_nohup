@@ -29,15 +29,28 @@ window.runPredictionTests = async () => {
       keyCode, which: keyCode, shiftKey, bubbles: true, cancelable: true }));
     terminal.textarea!.dispatchEvent(new KeyboardEvent('keyup', { key: name, keyCode, bubbles: true }));
   };
-  const compose = async (text: string) => {
-    const textarea = terminal.textarea!;
-    textarea.value = '';
+  const textarea = terminal.textarea!;
+  const insertText = (data: string) => textarea.dispatchEvent(new InputEvent('input', {
+    inputType: 'insertText', data, bubbles: true, composed: true,
+  }));
+  const imeKey = (text: string, inputType = 'insertText') => {
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, bubbles: true }));
+    textarea.value = inputType === 'deleteContentBackward' ? textarea.value.slice(0, -1) : textarea.value + text;
+    textarea.dispatchEvent(new InputEvent('input', { inputType, data: text || null, bubbles: true, composed: true }));
+    textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Process', keyCode: 229, bubbles: true }));
+  };
+  const imeStart = (text: string) => {
     textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     textarea.dispatchEvent(new CompositionEvent('compositionupdate', { data: text, bubbles: true }));
-    textarea.value = text;
-    await wait(1);
-    textarea.dispatchEvent(new CompositionEvent('compositionend', { data: text, bubbles: true }));
-    await wait(5); // xterm finalizes composition in a timer, after the DOM event.
+    textarea.value += text;
+    textarea.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', data: text,
+      isComposing: true, bubbles: true, composed: true }));
+  };
+  const imeEnd = (text: string) => textarea.dispatchEvent(new CompositionEvent('compositionend', { data: text, bubbles: true }));
+  const compose = async (text: string) => {
+    imeStart(text);
+    imeEnd(text);
+    await wait(5);
   };
   const scenarios: string[] = [];
   await output('$ ');
@@ -58,7 +71,7 @@ window.runPredictionTests = async () => {
   check(!predicted(), 'Confirmed echo must remove the overlay');
   scenarios.push('300 ms echo delay; immediate display; authoritative buffer and selection unchanged');
 
-  // Confirmed Chinese commits use actual xterm CompositionHelper dispatch.
+  // Confirmed Chinese text must reach xterm and the predictor together.
   await compose('中文');
   check(sent.at(-1) === '中文', 'Chinese commit must be sent once');
   check(predicted() === '中文', 'Chinese commit must predict after prior validation');
@@ -156,6 +169,54 @@ window.runPredictionTests = async () => {
   scroller.dispose();
   scenarios.push('Immediate cleanup before tmux history scrolling consumes wheel events');
 
+  // Keep the textarea between keystrokes, as a native IME does. Check the
+  // actual writes, including any delayed xterm callbacks after the next key.
+  for (const enabled of [false, true]) {
+    binding.setEnabled(enabled);
+    const before = sent.length;
+    imeStart('个bug，');
+    await wait(5);
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, isComposing: true, bubbles: true }));
+    imeEnd('个bug，');
+    textarea.dispatchEvent(new InputEvent('input', { inputType: 'insertLineBreak', bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, bubbles: true }));
+    await wait(5);
+    imeKey('“'); imeKey('”');
+    await wait(5);
+    imeStart('面的'); imeEnd('面的');
+    key('Enter', 13);
+    await wait(5);
+    const actual = sent.slice(before).join('');
+    check(actual === '个bug，“”面的\r', `IME confirmation, punctuation and Enter sent ${JSON.stringify(actual)}`);
+  }
+  scenarios.push('IME confirmation, rapid punctuation and immediate Enter with prediction off and on');
+
+  const beforeCandidates = sent.length;
+  imeStart('面的“”');
+  await wait(5);
+  check(surface.querySelector('.composition-view.active')?.textContent === '面的“”', 'Preedit should remain visible');
+  key('ArrowDown', 40);
+  check(sent.length === beforeCandidates, 'Navigating IME candidates must not send the preedit or an arrow');
+  imeEnd('面的“”');
+  insertText('面的“”'); // Same DOM edit reported again after compositionend.
+  check(!surface.querySelector('.composition-view.active'), 'Commit should close the preedit');
+  imeStart('取消');
+  textarea.value = textarea.value.slice(0, -2);
+  imeEnd('');
+  imeStart('面的“”'); imeEnd('面的“”');
+  imeKey('，'); imeKey('，');
+  key('Enter', 13);
+  await wait(5);
+  const candidates = sent.slice(beforeCandidates).join('');
+  check(candidates === '面的“”面的“”，，\r', `Intentional repeats and cancellation sent ${JSON.stringify(candidates)}`);
+  scenarios.push('IME candidate navigation, trailing input event, cancellation and intentional repeats');
+
+  const beforeSoftKeys = sent.length;
+  imeKey('，'); imeKey('', 'deleteContentBackward'); imeKey('。'); imeKey('', 'insertLineBreak');
+  await wait(5);
+  check(sent.slice(beforeSoftKeys).join('') === '，\x7f。\r', 'Soft keyboard edits must preserve order and send a single Enter');
+  scenarios.push('Soft keyboard punctuation, backspace and Enter');
+
   // Real PTY captures: input was typed into the named CLI versions; no network
   // request or account is needed to replay these deterministic render traces.
   terminal.resize(80, 24);
@@ -199,6 +260,25 @@ window.runPredictionTests = async () => {
   check(extraSends === 1 && !extraSurface.querySelector('.terminal-prediction'), 'Disposal must remove input listeners and the overlay');
   extraTerminal.dispose(); extraSurface.remove();
   scenarios.push('Transport failure, queued input discard and disposal with late events');
+
+  // Verify that continuing a burst doesn't rebuild the first glyph or force
+  // another screen measurement, including when xterm redraws its cursor.
+  binding.reset(); await output('\r\x1b[K> ');
+  key('a', 65); await wait(100); await output('a');
+  const bounds = surface.getBoundingClientRect.bind(surface);
+  let measurements = 0;
+  surface.getBoundingClientRect = () => { measurements++; return bounds(); };
+  key('b', 66);
+  const firstTile = surface.querySelector('.terminal-predicted-cell');
+  for (const char of 'cdefghijklmnop') key(char, char.toUpperCase().charCodeAt(0));
+  await wait(30);
+  surface.getBoundingClientRect = bounds;
+  check(predicted() === 'bcdefghijklmnop' && surface.querySelector('.terminal-predicted-cell') === firstTile,
+    'Burst typing should retain the original preview cell');
+  check(measurements === 1, `Expected a single preview measurement per burst, got ${measurements}`);
+  await output('bcdefghijklmnop');
+  check(!predicted(), 'The batched echo must clear the entire preview');
+  scenarios.push('15 pending characters reuse cells with one layout measurement');
 
   // Leave a representative Chinese overlay visible for screenshot inspection.
   binding.reset(); await output('\r\x1b[K> ');

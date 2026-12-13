@@ -1,0 +1,83 @@
+.login-shell {
+  display: flex; height: var(--content-height); overflow-y: auto; padding: clamp(16px, 4vh, 48px) 5vw;
+  background: radial-gradient(ellipse at 60% 5%, #13334670, transparent 68%), radial-gradient(#27415550 .85px, transparent 1px) 0 0 / 23px 23px, var(--canvas);
+}
+.login-shell.connection-overlay { position: fixed; z-index: 40; inset: var(--frame) 0 0; }
+.connect-card { width: min(920px, 100%); margin: auto; min-width: 0; background: var(--surface); border: 1px solid #2a4051; border-radius: 18px; box-shadow: 0 28px 80px #01050a66; overflow: hidden; }
+.scenery {
+  position: relative; display: flex; flex-direction: column; justify-content: center; padding: 24px 4%;
+  background: #0e1a27 url('./assets/night-lake.svg') center center / cover; aspect-ratio: 960 / 202;
+}
+.scenery h1 { display: flex; align-items: center; gap: 14px; margin: 0; color: #f4f9ff; font: 700 clamp(30px, 3.3vw, 42px)/1.2 system-ui, sans-serif; letter-spacing: -.045em; }
+.scenery img { width: 1.35em; height: 1.35em; }
+.scenery p { color: #aec2d4; font-size: 14px; margin: 13px 0 0 2px; }
+.scenery .back { position: absolute; left: 4%; top: 10%; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.scenery .back:hover { color: var(--accent); }
+.connections { padding: 28px 4% 34px; }
+.entry-points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.entry-points > button {
+  display: flex; align-items: center; gap: 14px; text-align: left; padding: 18px 20px; border: 1px solid #2b4052; border-radius: 11px;
+  background: linear-gradient(110deg, #1a2b39, #172331); transition: border-color .16s;
+}
+.entry-points > button:hover:not(:disabled) { border-color: #4eb5ac; }
+.entry-points > button > svg { margin-left: auto; color: var(--muted); }
+.entry-points > button:hover > svg { color: var(--accent); }
+.entry-icon { display: grid; place-items: center; width: 44px; height: 44px; background: #1a4145; color: var(--accent); border-radius: 11px; flex-shrink: 0; }
+.entry-icon.blue { color: #8fb9ff; background: #223958; }
+.entry-points strong, .entry-points small { display: block; }
+.entry-points strong { font-size: 16px; }
+.entry-points small { color: var(--muted); margin-top: 4px; font-size: 12px; }
+.connect-title { display: flex; gap: 10px; align-items: center; margin: 30px 0 15px; }
+.connect-title h2 { margin-right: auto; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.connect-title .search-field { width: 233px; }
+.host-list { border-radius: 10px; border: 1px solid var(--line); max-height: clamp(160px, calc(var(--content-height) - 470px), 380px); overflow: auto; }
+.host-card { display: grid; grid-template-columns: 22px minmax(110px, .8fr) minmax(0, 1.2fr) 20px; gap: 12px; width: 100%; align-items: center; text-align: left; padding: 15px 18px; }
+.host-card + .host-card { border-top: 1px solid var(--line); }
+.host-card > svg:first-child { color: #6dcbbf; }
+.host-card > svg:last-child { color: #788ba0; }
+.host-card small, .host-card strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host-card strong { font-weight: 550; }
+.host-card small { font: 13px ui-monospace, "Cascadia Mono", monospace; color: var(--muted); }
+.host-card:hover { background: var(--raised); }
+.host-card:hover > svg:last-child { color: var(--accent); }
+.hosts-empty { display: grid; text-align: center; justify-items: center; gap: 6px; padding: 24px 12px; color: var(--muted); font-size: 13px; }
+.hosts-empty strong { color: #c8d5e5; font-size: 14px; }
+.hosts-empty svg { color: #6d869e; margin-bottom: 5px; }
+.hosts-empty button { color: var(--accent); }
+@media (max-height: 670px) and (min-width: 721px) {
+  .login-shell { padding: 12px 4vw; }
+  .scenery { aspect-ratio: auto; min-height: 134px; background-position-y: 58%; }
+  .scenery:has(.back) { padding-top: 40px; }
+  .scenery h1 { font-size: 28px; }
+  .connections { padding-block: 16px; }
+  .entry-points > button { padding: 12px; }
+  .connect-title { margin: 16px 0 10px; }
+}
+@media (max-width: 720px) {
+  .login-shell { padding: 0; background: var(--surface); }
+  .connect-card { border: 0; box-shadow: none; border-radius: 0; overflow: visible; margin: 0 auto auto; }
+  .scenery {
+    padding: 40px 18px 24px; min-height: 157px; aspect-ratio: auto;
+    background-image: linear-gradient(90deg,#081525df 0%,#08152590 43%,transparent 85%), url('./assets/night-lake.svg');
+    background-position: 80% 50%;
+  }
+  .scenery h1 { font-size: 27px; gap: 8px; }
+  .scenery p { font-size: 12px; color: #d2e1ee; text-shadow: 0 1px 6px #081525; }
+  .connections { padding: 18px 16px; }
+  .entry-points { gap: 10px; }
+  .entry-points > button { padding: 14px; position: relative; display: grid; gap: 9px; }
+  .entry-points > button > svg { position: absolute; top: 15px; right: 12px; }
+  .entry-points strong { font-size: 14px; }
+  .entry-points small { font-size: 11px; }
+  .entry-points .entry-icon { width: 36px; height: 36px; }
+  .entry-icon svg { width: 20px; }
+  .connect-title { flex-wrap: wrap; gap: 8px; margin: 24px 0 12px; }
+  .connect-title h2 { font-size: 15px; gap: 6px; }
+  .connect-title button { padding: 10px; font-size: 12px; gap: 4px; }
+  .connect-title .search-field { order: 1; width: 100%; }
+  .host-list { max-height: none; }
+  .host-card { grid-template-columns: 20px 1fr 18px; gap: 4px 12px; padding: 12px; }
+  .host-card svg { grid-row: 1 / 3; }
+  .host-card svg:last-child { grid-column: 3; }
+  .host-card small { grid-column: 2; font-size: 12px; }
+}

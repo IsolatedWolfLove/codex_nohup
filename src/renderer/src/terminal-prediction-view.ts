@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm';
+import { bindTerminalInput } from './terminal-input';
 import { TerminalPredictor, terminalInputWriter, type EchoScreen } from './terminal-prediction';
 
 export function captureEchoScreen(terminal: Terminal): EchoScreen {
@@ -37,62 +38,68 @@ export function bindTerminalPrediction(
   let stopped = false;
   let enabled = false;
   let userInput = false;
-  let composing = false;
-  let compositionCommit = '';
   let parsing = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
+  const screen = surface.querySelector<HTMLElement>('.xterm-screen');
+  const cursor = document.createElement('span');
+  cursor.className = 'terminal-predicted-cursor';
+  const mask = document.createElement('span');
+  mask.className = 'terminal-prediction-mask';
+  const tiles: HTMLSpanElement[] = [];
   const paint = () => {
     if (disposed) return;
-    const overlay = enabled && !composing && isVisible() ? predictor.overlay() : null;
-    const screen = surface.querySelector<HTMLElement>('.xterm-screen');
-    layer.replaceChildren();
-    surface.classList.toggle('has-prediction', !!overlay && !!screen);
-    if (!overlay || !screen) return;
-    const bounds = screen.getBoundingClientRect();
-    const parent = surface.getBoundingClientRect();
-    const width = bounds.width / terminal.cols;
-    const height = bounds.height / terminal.rows;
-    Object.assign(layer.style, {
-      left: `${bounds.left - parent.left}px`, top: `${bounds.top - parent.top}px`,
-      width: `${bounds.width}px`, height: `${bounds.height}px`,
-      fontFamily: terminal.options.fontFamily, fontSize: `${terminal.options.fontSize}px`,
-      fontWeight: String(terminal.options.fontWeight),
-    });
-    // Opaque preview tiles also cover software cursors and pending deletions
-    // when the authoritative terminal is transparent over a wallpaper.
-    const background = terminal.options.allowTransparency ? '#151221' : terminal.options.theme?.background ?? '#080b10';
-    for (const cell of overlay.cells) {
-      const span = document.createElement('span');
-      span.className = 'terminal-predicted-cell';
-      span.textContent = cell.text;
-      Object.assign(span.style, {
-        left: `${cell.x * width}px`, top: `${overlay.y * height}px`,
-        width: `${cell.width * width}px`, height: `${height}px`, lineHeight: `${height}px`, background,
-      });
-      layer.append(span);
+    const overlay = enabled && !ime.composing && isVisible() ? predictor.overlay() : null;
+    if (!overlay || !screen) {
+      if (layer.firstChild) {
+        layer.replaceChildren();
+        tiles.length = 0;
+        surface.classList.remove('has-prediction');
+      }
+      return;
     }
-    // Some TUIs hide DECTCEM and paint their own inverse-space cursor. When a
-    // pending backspace moves left, mask that old blank cursor as well.
+    // Measure once per burst. xterm resizes clear the prediction. Position tiles
+    // relative to the screen so appending another glyph needs no layout read.
+    if (!layer.firstChild) {
+      const bounds = screen.getBoundingClientRect();
+      const parent = surface.getBoundingClientRect();
+      Object.assign(layer.style, {
+        left: `${bounds.left - parent.left}px`, top: `${bounds.top - parent.top}px`,
+        width: `${bounds.width}px`, height: `${bounds.height}px`,
+        fontFamily: terminal.options.fontFamily, fontSize: `${terminal.options.fontSize}px`,
+        fontWeight: String(terminal.options.fontWeight),
+        lineHeight: `${bounds.height / terminal.rows}px`,
+      });
+      layer.style.setProperty('--cell-bg', terminal.options.allowTransparency ? '#0b121a' : terminal.options.theme?.background ?? '#0b121a');
+      layer.append(mask, cursor);
+      surface.classList.add('has-prediction');
+    }
+    const place = (node: HTMLElement, x: number, width = 1) => {
+      node.style.left = `${100 * x / terminal.cols}%`;
+      node.style.top = `${100 * overlay.y / terminal.rows}%`;
+      node.style.width = `${100 * width / terminal.cols}%`;
+      node.style.height = `${100 / terminal.rows}%`;
+    };
+    while (tiles.length > overlay.cells.length) tiles.pop()!.remove();
+    overlay.cells.forEach((cell, index) => {
+      if (!tiles[index]) {
+        const tile = document.createElement('span');
+        tile.className = 'terminal-predicted-cell';
+        tiles.push(tile);
+        layer.append(tile);
+      }
+      const tile = tiles[index];
+      if (tile.textContent !== cell.text) tile.textContent = cell.text;
+      place(tile, cell.x, cell.width);
+    });
+    // Mask a TUI's inverse-space cursor after a speculative backspace.
     const actual = terminal.buffer.active;
     const cursorCell = actual.getLine(actual.baseY + actual.cursorY)?.getCell(actual.cursorX);
-    if (actual.cursorX !== overlay.x && actual.cursorX < terminal.cols &&
-        (!cursorCell?.getChars() || cursorCell.getChars() === ' ') &&
-        !overlay.cells.some(cell => actual.cursorX >= cell.x && actual.cursorX < cell.x + cell.width)) {
-      const mask = document.createElement('span');
-      mask.className = 'terminal-prediction-mask';
-      Object.assign(mask.style, {
-        left: `${actual.cursorX * width}px`, top: `${overlay.y * height}px`,
-        width: `${width}px`, height: `${height}px`, background,
-      });
-      layer.append(mask);
-    }
-    const cursor = document.createElement('span');
-    cursor.className = 'terminal-predicted-cursor';
-    Object.assign(cursor.style, {
-      left: `${overlay.x * width}px`, top: `${overlay.y * height}px`, width: `${width}px`, height: `${height}px`,
-    });
-    layer.append(cursor);
+    mask.hidden = actual.cursorX === overlay.x || actual.cursorX >= terminal.cols ||
+      !!cursorCell?.getChars().trim() ||
+      overlay.cells.some(cell => actual.cursorX >= cell.x && actual.cursorX < cell.x + cell.width);
+    if (!mask.hidden) place(mask, actual.cursorX);
+    place(cursor, overlay.x);
   };
   const armTimeout = () => {
     clearTimeout(timeout);
@@ -110,30 +117,17 @@ export function bindTerminalPrediction(
     queueMicrotask(() => { userInput = false; });
   };
   const keydown = (event: KeyboardEvent) => {
-    if (event.isComposing || composing) return;
-    compositionCommit = '';
     markUserInput();
     if (event.ctrlKey || event.altKey || event.metaKey ||
         (event.key.length !== 1 && !['Backspace', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key))) reset(true);
   };
-  const textInput = (event: Event) => {
-    const input = event as InputEvent;
-    if (composing || input.isComposing) return;
-    if (input.inputType === 'insertFromPaste') { reset(true); return; }
+  const textInput = (inputType: string) => {
+    if (inputType === 'insertFromPaste') { reset(true); return; }
     markUserInput();
   };
-  const compositionStart = () => { composing = true; compositionCommit = ''; paint(); };
-  const compositionEnd = (event: CompositionEvent) => {
-    composing = false;
-    compositionCommit = event.data;
-    markUserInput();
-  };
-  const paste = () => { compositionCommit = ''; reset(true); };
-  const leave = () => { compositionCommit = ''; reset(); };
-  surface.addEventListener('keydown', keydown, true);
-  surface.addEventListener('input', textInput, true);
-  surface.addEventListener('compositionstart', compositionStart, true);
-  surface.addEventListener('compositionend', compositionEnd, true);
+  const paste = () => reset(true);
+  const leave = () => reset();
+  const ime = bindTerminalInput(terminal, surface, { keydown, textInput, repaint: paint });
   surface.addEventListener('paste', paste, true);
   surface.addEventListener('wheel', paste, true);
   surface.addEventListener('touchstart', paste, true);
@@ -144,18 +138,16 @@ export function bindTerminalPrediction(
   const input = terminal.onData(data => {
     // DSR and device replies also use onData. They must be sent, but must not
     // enter the predictor or establish that a program echoes user input.
-    const fromUser = userInput || (!!compositionCommit && data === compositionCommit);
-    userInput = false;
-    if (fromUser) {
-      compositionCommit = '';
-      if (enabled && !composing && !parsing && isVisible()) predictor.input(data, captureEchoScreen(terminal), performance.now());
+    // Start the PTY write before reading cells or updating the preview.
+    writer.write(data);
+    if (userInput && enabled) {
+      userInput = false;
+      if (!ime.composing && !parsing && isVisible()) predictor.input(data, captureEchoScreen(terminal), performance.now());
       else predictor.reset(true);
       paint(); armTimeout();
     }
-    writer.write(data);
   });
   const key = terminal.onKey(markUserInput);
-  const render = terminal.onRender(paint);
   const resize = terminal.onResize(() => reset());
   const scroll = terminal.onScroll(() => reset());
   const buffer = terminal.buffer.onBufferChange(() => reset());
@@ -175,18 +167,17 @@ export function bindTerminalPrediction(
       terminal.write(data, () => {
         if (disposed) return;
         parsing--;
-        if (enabled) predictor.observe(captureEchoScreen(terminal), performance.now());
-        paint(); armTimeout();
+        if (enabled && predictor.needsObservation) {
+          predictor.observe(captureEchoScreen(terminal), performance.now());
+          paint(); armTimeout();
+        }
       });
     },
     dispose() {
       disposed = true;
       clearTimeout(timeout); writer.dispose(); predictor.reset();
-      input.dispose(); key.dispose(); render.dispose(); resize.dispose(); scroll.dispose(); buffer.dispose();
-      surface.removeEventListener('keydown', keydown, true);
-      surface.removeEventListener('input', textInput, true);
-      surface.removeEventListener('compositionstart', compositionStart, true);
-      surface.removeEventListener('compositionend', compositionEnd, true);
+      input.dispose(); key.dispose(); resize.dispose(); scroll.dispose(); buffer.dispose();
+      ime.dispose();
       surface.removeEventListener('paste', paste, true);
       surface.removeEventListener('wheel', paste, true);
       surface.removeEventListener('touchstart', paste, true);

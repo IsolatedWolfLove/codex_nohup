@@ -21,10 +21,10 @@ function warm(latency = 300, buffer: EchoScreen['buffer'] = 'normal') {
 }
 
 describe('display-only terminal prediction', () => {
-  it.each([0, 100, 300, 600])('uses observed echo latency (%i ms), not PTY write acceptance', latency => {
+  it.each([0, 49, 50, 100, 300, 600])('uses observed echo latency (%i ms), not PTY write acceptance', latency => {
     const predictor = warm(latency);
     predictor.input('b', screen('$ a'), latency + 10);
-    if (latency >= 80) expect(predictor.overlay()?.cells).toEqual([{ text: 'b', width: 1, x: 3 }]);
+    if (latency >= 50) expect(predictor.overlay()?.cells).toEqual([{ text: 'b', width: 1, x: 3 }]);
     else expect(predictor.overlay()).toBeNull();
   });
 
@@ -162,7 +162,7 @@ describe('display-only terminal prediction', () => {
     const predictor = warm(300);
     let text = '$ a';
     let now = 310;
-    for (const latency of [...Array<number>(13).fill(50), ...Array<number>(13).fill(20)]) {
+    for (const latency of [...Array<number>(13).fill(30), ...Array<number>(13).fill(20)]) {
       predictor.input('a', screen(text), now);
       expect(predictor.overlay() !== null).toBe(now < 310 + 13 * 100 + 7 * 100);
       text += 'a';
@@ -185,6 +185,22 @@ describe('terminal input transport', () => {
     expect(received).toEqual(['中']);
     for (let i = 0; i < input.length; i++) { releases[i](); await Promise.resolve(); }
     expect(received).toEqual(input);
+    writer.dispose();
+  });
+
+  it('sends the first key immediately and batches queued text without crossing control keys', async () => {
+    const received: string[] = [];
+    let release!: () => void;
+    const writer = terminalInputWriter(async data => {
+      received.push(data);
+      if (received.length === 1) await new Promise<void>(done => { release = done; });
+    }, vi.fn());
+    const input = ['a', ...'个bug，，“”', '\x7f', 'x', 'x', '\t', '\r'];
+    input.forEach(data => writer.write(data));
+    expect(received).toEqual(['a']);
+    release();
+    await vi.waitFor(() => expect(received.join('')).toBe(input.join('')));
+    expect(received).toEqual(['a', '个bug，，“”', '\x7f', 'xx', '\t', '\r']);
     writer.dispose();
   });
 

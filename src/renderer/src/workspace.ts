@@ -36,3 +36,10 @@ export function readWorkspace(raw: string | null): SavedWorkspace | null {
   } catch { return null; }
 }
 export const reconnectDelay = (attempt: number) => Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
+
+export function suggestSessionName(names: string[]) {
+  const taken = new Set(names);
+  let name = 'nohop-work';
+  for (let i = 2; taken.has(name); i++) name = `nohop-work-${i}`;
+  return name;
+}
