@@ -17,6 +17,11 @@ import (
 
 func testSFTPClient(t *testing.T) (*Client, string) {
 	t.Helper()
+	return testSFTPWithExec(t, nil)
+}
+
+func testSFTPWithExec(t *testing.T, output func(root, command string) string) (*Client, string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("checks POSIX remote paths and permissions")
 	}
@@ -53,7 +58,13 @@ func testSFTPClient(t *testing.T) (*Client, string) {
 					switch req.Type {
 					case "exec":
 						req.Reply(true, nil)
-						io.WriteString(channel, dir)
+						result := dir
+						if output != nil {
+							var payload struct{ Command string }
+							_ = ssh.Unmarshal(req.Payload, &payload)
+							result = output(dir, payload.Command)
+						}
+						io.WriteString(channel, result)
 						channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 						return
 					case "subsystem":

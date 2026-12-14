@@ -1,11 +1,11 @@
 import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ClipboardList, Columns2, Copy, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
+import { Activity, ClipboardList, Columns2, Copy, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
 import type { PredictionMode } from './terminal-prediction';
 import type { Layout } from './workspace';
 
-export function Dialog({ title, children, close, busy }: { title: string; children: ReactNode; close: () => void; busy?: boolean }) {
+export function Dialog({ title, children, close, busy, className = '' }: { title: string; children: ReactNode; close: () => void; busy?: boolean; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -14,7 +14,7 @@ export function Dialog({ title, children, close, busy }: { title: string; childr
     if (input instanceof HTMLInputElement) { input.focus(); input.select(); }
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} className="app-dialog" aria-label={title} onCancel={event => {
+  return <dialog ref={ref} className={`app-dialog ${className}`} aria-label={title} onCancel={event => {
     event.preventDefault();
     if (!busy) close();
   }}>
@@ -31,6 +31,7 @@ interface Tools {
   remote: boolean;
   files: () => void;
   forwards: () => void;
+  monitor: () => void;
   layout: Layout;
   setLayout: (layout: Layout) => void;
   lowLatency: boolean;
@@ -50,13 +51,21 @@ const layouts = [
 
 export function TerminalTools(props: Tools) {
   const [settings, setSettings] = useState(false);
+  const [choosingLayout, setChoosingLayout] = useState(false);
+  const LayoutIcon = layouts.find(([value]) => value === props.layout)![2];
   return <div className="layout-toolbar">
     <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span></button>
     <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span></button>
+    <button title="资源监控" aria-label="资源监控" disabled={!props.remote} onClick={props.monitor}><Activity size={17}/><span>资源监控</span></button>
     <button title="复制模式 (Ctrl+Shift+Space)" aria-label="复制模式" disabled={!props.terminalId} onClick={() => openCopyMode(props.terminalId!)}><Copy size={16}/><span>复制模式</span></button>
     <button title="剪贴板历史 (Ctrl+Shift+H)" aria-label="剪贴板历史" disabled={!props.terminalId}
       onClick={() => window.dispatchEvent(new CustomEvent('nohop:history', { detail: props.terminalId }))}><ClipboardList size={16}/></button>
     {props.activity}
+    <button className="layout-picker" title="终端布局" aria-label="终端布局" onClick={() => setChoosingLayout(true)}><LayoutIcon size={16}/></button>
+    {choosingLayout && <Dialog title="终端布局" close={() => setChoosingLayout(false)}>
+      <div className="layout-options">{layouts.map(([value, label, Icon]) => <button className="secondary" key={value} aria-pressed={props.layout === value}
+        onClick={() => { setChoosingLayout(false); props.setLayout(value); props.onReturn(); }}><Icon size={16}/>{label}</button>)}</div>
+    </Dialog>}
     <div className="segments" role="group" aria-label="终端布局">
       {layouts.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label} aria-pressed={props.layout === value}
         onClick={() => { props.setLayout(value); props.onReturn(); }}><Icon size={15}/></button>)}

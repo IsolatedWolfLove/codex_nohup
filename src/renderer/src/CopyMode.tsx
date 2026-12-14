@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, FolderOpen, Search, X } from 'lucide-react';
 import { desktop } from './desktop-api';
+import { selectedPath, type FileAction } from './remote-paths';
 import { codeBlock, lineSpan, singleLine, textStats, wordSpan, type CopyOptions, type Span } from './terminal-copy';
 
 const maxQuery = 2048;
@@ -9,11 +10,13 @@ export type Snapshot = {
   text: string;
   offset: number;
   touch?: boolean;
+  screenFirst?: boolean;
   query?: string;
   join: boolean;
 };
 
 interface Props {
+  onFile?: FileAction;
   snapshot: Snapshot;
   title: string;
   tmuxId?: string;
@@ -41,7 +44,7 @@ function caretAt(node: Text, x: number, y: number) {
   if (range?.startContainer === node) return range.startOffset;
 }
 
-export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close }: Props) {
+export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close, onFile }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const view = useRef<HTMLPreElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -49,7 +52,7 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
   const right = useRef<HTMLButtonElement>(null);
   const [history, setHistory] = useState<string>();
   const [error, setError] = useState('');
-  const [local, setLocal] = useState(!tmuxId || !!snapshot.touch);
+  const [local, setLocal] = useState(!tmuxId || !!snapshot.touch || !!snapshot.screenFirst);
   const loading = !local && history === undefined && !error;
   const text = local ? snapshot.text : history ?? '';
   const [query, setQuery] = useState(snapshot.query?.slice(0, maxQuery) ?? '');
@@ -126,6 +129,9 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
   }, [text, local]);
   useLayoutEffect(positionHandles, [span, touch]);
   useEffect(() => {
+    // Touch has its own handles. WebView may collapse native selection as
+    // the IME closes or when the finger is lifted over the new dialog.
+    if (touch) return;
     const change = () => {
       const selection = window.getSelection();
       const node = view.current?.firstChild;
@@ -138,7 +144,7 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
     };
     document.addEventListener('selectionchange', change);
     return () => document.removeEventListener('selectionchange', change);
-  }, []);
+  }, [touch]);
   useEffect(() => {
     const results: Span[] = [];
     if (query && text) {
@@ -189,6 +195,7 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
     frame.current = requestAnimationFrame(adjust);
   }
   const contents = span ? text.slice(span.start, span.end) : '';
+  const path = onFile && selectedPath(contents);
   const stats = useMemo(() => textStats(contents), [contents]);
   const status = contents ? '已选 ' + stats.chars + ' 字符 · ' + stats.lines + ' 行' : error || (touch ? '点按选词，拖动手柄调整选区' : '拖动选择文字');
   return <dialog ref={dialog} className="copy-mode" aria-label="复制模式" onCancel={e => { e.preventDefault(); close(); }}
@@ -243,7 +250,12 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
           cancelAnimationFrame(frame.current); adjust();
         }}
         onLostPointerCapture={() => { drag.current = null; cancelAnimationFrame(frame.current); }}/>)}
-    <div className="copy-info" role="status">{notice || hint || status}<span>{local ? '本地快照' : 'tmux 历史'} · 终端继续运行</span></div>
+    <div className="copy-info">
+      <output>{notice || hint || status}</output>
+      {path && <button title={path} onPointerDown={e => e.preventDefault()} onClick={() => { close(); onFile?.(path, false); }}>
+        <FolderOpen size={14}/>SFTP 打开</button>}
+      <span>{local ? '本地快照' : 'tmux 历史'} · 终端继续运行</span>
+    </div>
     <footer onPointerDown={e => e.preventDefault()}>
       <button disabled={!text} onClick={() => select({ start: 0, end: text.length })}>全选</button>
       <button disabled={!text} onClick={() => select(lineSpan(text, span?.start ?? (local ? snapshot.offset : text.length)))}>选中此行</button>

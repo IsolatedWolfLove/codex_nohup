@@ -13,6 +13,7 @@ function check(value: unknown, message: string) { if (!value) throw Error(messag
 
 export async function runCopyTests(surface: HTMLElement) {
   const scenarios: string[] = [], sent: string[] = [], copies: string[] = [];
+  const files: { path: string; download: boolean }[] = [];
   const original = desktop.clipboardSetText;
   const runtime = window.runtime;
   let drop: ((data: Drop) => void) | undefined;
@@ -31,7 +32,8 @@ export async function runCopyTests(surface: HTMLElement) {
   let binding: ReturnType<ReturnType<typeof useTerminalClipboard>['bind']>;
   function Fixture({ focused = true }: { focused?: boolean }) {
     const ref = useRef<Terminal | null>(t);
-    const clipboard = useTerminalClipboard(item, 'Example', 'test', focused, ref, () => {}, async () => {});
+    const clipboard = useTerminalClipboard(item, 'Example', 'test', focused, ref, () => {}, async () => {},
+      (path, download) => { files.push({ path, download }); });
     useLayoutEffect(() => {
       binding = clipboard.bind(t, surface);
       return () => binding.dispose();
@@ -149,8 +151,79 @@ export async function runCopyTests(surface: HTMLElement) {
     await frame();
     scenarios.push('Touch long press opens a word selection with two handles');
 
+    const moved = new Touch({ identifier: 1, target: screen, clientX: touch.clientX, clientY: touch.clientY + 52 });
+    screen.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
+    screen.dispatchEvent(new TouchEvent('touchmove', { touches: [moved], bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 470));
+    screen.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true }));
+    await frame();
+    check(!mount.querySelector('.copy-mode[open]'), 'Scrolling must cancel long press');
+    await output('\x1b[H\x1b[2K/work/config.yaml:12:3');
+    screen.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', pointerId: 9, isPrimary: true,
+      clientX: touch.clientX, clientY: touch.clientY, bubbles: true }));
+    screen.dispatchEvent(new PointerEvent('contextmenu', { pointerType: 'touch', bubbles: true, cancelable: true }));
+    screen.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', pointerId: 9, bubbles: true }));
+    await frame();
+    const fileButton = mount.querySelector<HTMLButtonElement>('.copy-mode .copy-info button');
+    check(fileButton?.title === '/work/config.yaml', 'A selected filename must offer the file without line and column');
+    fileButton!.click();
+    await frame();
+    check(files.length === 1 && !files[0].download && files[0].path === '/work/config.yaml' && !mount.querySelector('.copy-mode[open]'),
+      'Using SFTP on touch must dismiss the snapshot and route precisely once');
+    await output('\x1b[H\x1b[2Knew output');
+    scenarios.push('Touch scrolling cancels long press and Android contextmenu opens a single actionable path');
+
+    copies.length = sent.length = 0;
+    await output('\x1b[?1049h\x1b[Hbefore redraw\x1b[?1002h\x1b[?1006h');
+    screen.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
+    for (let n = 0; n < 10; n++) {
+      await output('\x1b[Hafter redraw ' + n + '\x1b[?1002h');
+      await new Promise(resolve => setTimeout(resolve, 48));
+    }
+    screen.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true }));
+    await frame();
+    const touchMode = mount.querySelector<HTMLDialogElement>('.copy-mode[open]')!;
+    check(touchMode.querySelector('pre')?.textContent?.startsWith('before'), 'A touch uses the frame at press, never a later redraw');
+    window.getSelection()?.collapse(touchMode.querySelector('pre')!.firstChild!, 0);
+    await frame();
+    touchMode.querySelector<HTMLButtonElement>('footer .primary')!.click();
+    await frame();
+    check(copies.join('') === 'before' && !sent.length, 'IME dismissal or native selection collapse must not discard a touch selection');
+    touchMode.querySelector<HTMLButtonElement>('header .icon')!.click();
+    await frame();
+    scenarios.push('Long press freezes the touched word despite alternate-screen mouse reporting and continuous redraw');
+
+    copies.length = sent.length = 0;
+    await output('\x1b[Hstart redraw');
+    mouse('mousedown', 0); mouse('mousemove', 2);
+    await output('\x1b[Hlater redraw\x1b[?1002h');
+    mouse('mousemove', 5); mouse('mouseup', 5);
+    await output('\x1b[?1002l\x1b[?1002h\x1b[Hfinal redraw');
+    await frame();
+    key('c', 'KeyC', 67);
+    await frame();
+    check(copies.join(',') === 'start,start' && !sent.length, 'Direct drag must keep press-time text through repaint and mouse protocol switches');
+    key('Escape', 'Escape', 27);
+    mouse('mousedown', 3); mouse('mouseup', 3);
+    check(sent.join('').includes('\x1b[<0;4;1M') && sent.join('').includes('\x1b[<0;4;1m'), 'A plain TUI click must still deliver press and release');
+    sent.length = 0;
+    await output('\x1b[?1002l\x1b[?1049l');
+    scenarios.push('Direct desktop drag across a repaint preserves original text and forwards ordinary TUI clicks');
+
     copies.length = 0;
     await output('\x1b[?1000l\x1b[?1006l');
+    await output('\x1b[H云端A is working');
+    mouse('mousedown', 0); mouse('mousemove', 2);
+    await output('\x1b[Hlater response');
+    mouse('mousemove', 5); mouse('mouseup', 5);
+    await frame();
+    key('c', 'KeyC', 67);
+    await frame();
+    check(copies.join(',') === '云端A,云端A' && !sent.length, 'A repaint during a native xterm drag must preserve the original wide cells');
+    key('Escape', 'Escape', 27);
+    scenarios.push('Plain terminal selection survives a redraw during a drag, including wide characters');
+    copies.length = 0;
+    await output('\x1b[Hnew output');
     localStorage.setItem('nohop.copy.v1', JSON.stringify({ autoCopy: false, clearAfterCopy: true }));
     window.dispatchEvent(new Event('nohop:copy-changed'));
     await frame();

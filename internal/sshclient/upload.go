@@ -66,7 +66,10 @@ func (c *Client) UploadImage(data string) (string, error) {
 	if dir == "" || strings.ContainsAny(dir, "\r\n") {
 		return "", errors.New("无法确定截图目录")
 	}
-	path := strings.TrimRight(strings.ReplaceAll(dir, `\`, "/"), "/") + "/" + uuid.NewString() + ext
+	key := uuid.NewString()
+	c.writingTemp.Store(key, true)
+	defer c.writingTemp.Delete(key)
+	path := strings.TrimRight(strings.ReplaceAll(dir, `\`, "/"), "/") + "/" + key + ext
 	ftp, err := sftp.NewClient(conn.client)
 	if err != nil {
 		return "", err

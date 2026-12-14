@@ -3,6 +3,8 @@
 @import './clipboard.css';
 @import './activity.css';
 @import './workspace-tools.css';
+@import './files.css';
+@import './resources.css';
 
 :root {
   color-scheme: dark;
@@ -287,5 +289,6 @@ input:focus, select:focus, .search-field:focus-within { border-color: var(--acce
   .files-path button, .files-direct button { padding: 10px; }
   .files-path { flex-wrap: nowrap; }
 }
+.tab-context-menu { max-height: calc(var(--app-height, 100dvh) - 12px); overflow: auto; }
 .tab-context-menu button { display: flex; align-items: center; gap: 9px; }
 .app-dialog .path-completions { top: auto; bottom: calc(100% + 4px); max-height: min(160px, 32vh); }

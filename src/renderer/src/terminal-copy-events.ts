@@ -1,6 +1,8 @@
 import type { Terminal } from '@xterm/xterm';
 import { bufferPoint, bufferSnapshot, lineSpan, remoteCopyText, selectionText, type CopyOptions } from './terminal-copy';
 import type { Snapshot } from './CopyMode';
+import { screenDrag } from './terminal-drag';
+import { bindLongPress } from './terminal-long-press';
 
 export interface MenuState { x: number; y: number; selected: string; snapshot: Snapshot; line: string }
 interface Handlers {
@@ -26,6 +28,9 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
   let pinned = false;
   let frame = 0;
   let dragging = false;
+  let appDrag: ReturnType<typeof screenDrag> | undefined;
+  let nativeSelection: ReturnType<typeof screenDrag>['originalSelection'] | undefined;
+  let replayingClick = false;
   let column = false;
   let holdingCopy = false;
   let replay = false;
@@ -43,9 +48,16 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
     const text = read();
     if (frozen?.text !== text) frozen = t.hasSelection() ? { text } : null;
   };
+  const pin = () => {
+    if (!frozen?.text || pinned) return;
+    pinned = true;
+    handlers.pinned(frozen.text.slice(0, 64));
+    t.clearSelection();
+  };
   const change = t.onSelectionChange(() => {
-    if (!t.hasSelection()) { if (!pinned) frozen = null; }
-    else if (!dragging) { if (pinned) unpin(); remember(); }
+    if (dragging || pinned) return;
+    if (t.hasSelection()) remember();
+    else if (frozen?.text) pin(); // xterm clears selections on resize or mouse-mode changes
   });
   // Don't highlight unrelated characters when an application redraws the selected cells.
   const parsed = t.onWriteParsed(() => {
@@ -53,13 +65,11 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (!dragging && frozen?.text && frozen.text !== read()) {
-        pinned = true;
-        handlers.pinned(frozen.text.slice(0, 64));
-        t.clearSelection();
+        pin();
       }
     });
   });
-  const key = t.onKey(() => { if (pinned) unpin(); });
+  const key = t.onKey(unpin);
   const copy = (value = current()) => {
     const saved = frozen;
     void handlers.copy(value).then(ok => {
@@ -69,7 +79,8 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
   const snapshot = (point?: { col: number; row: number }): Snapshot => {
     const join = handlers.options().joinWrapped;
     const b = t.buffer.active;
-    return { ...bufferSnapshot(t, join, point ?? { col: b.cursorX, row: b.baseY + b.cursorY }), join };
+    return { ...bufferSnapshot(t, join, point ?? { col: b.cursorX, row: b.baseY + b.cursorY }), join,
+      screenFirst: t.modes.mouseTrackingMode !== 'none' || b.type === 'alternate' };
   };
   const open = () => handlers.open(snapshot());
   const ctrlC = () => {
@@ -92,26 +103,71 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
   t.attachCustomKeyEventHandler(keyHandler);
 
   surface.addEventListener('mousedown', e => {
+    if (replayingClick) return;
     if (e.button === 2) {
       // Stop xterm from forwarding the right click and clearing a forced selection.
       e.stopImmediatePropagation(); e.preventDefault(); return;
     }
     if (e.button !== 0) return;
     unpin();
-    if (t.modes.mouseTrackingMode !== 'none' && !e.shiftKey) {
+    nativeSelection = undefined;
+    const mouseApp = t.modes.mouseTrackingMode !== 'none';
+    if (mouseApp && !e.altKey && !e.ctrlKey && !e.metaKey && e.detail <= 1 &&
+        (e.shiftKey || handlers.options().dragInApps)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      dragging = true; column = false;
+      appDrag = screenDrag(t, e, handlers.options().joinWrapped);
+      t.clearSelection(); t.focus();
+      return;
+    }
+    if (mouseApp && !e.shiftKey) {
       if (performance.now() - lastHint > 15000) {
         handlers.hint('按住 Shift 拖动可选择终端文字'); lastHint = performance.now();
       }
       return;
     }
     dragging = true; column = e.altKey;
+    if (!column && !e.shiftKey && e.detail <= 1) {
+      nativeSelection = screenDrag(t, e, handlers.options().joinWrapped).originalSelection;
+    }
+  }, capture);
+  window.addEventListener('mousemove', e => {
+    if (!appDrag) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    appDrag.select(e);
   }, capture);
   window.addEventListener('mouseup', e => {
     if (!dragging || e.button !== 0) return;
-    dragging = false; remember();
+    if (appDrag) {
+      const { down, select } = appDrag;
+      const text = select(e);
+      appDrag = undefined;
+      dragging = false;
+      // A click still belongs to the TUI. Replay only its press, before
+      // the original release reaches xterm's document mouseup handler.
+      if (text === undefined && !down.shiftKey && t.modes.mouseTrackingMode !== 'none') {
+        replayingClick = true;
+        try {
+          t.element?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true,
+            button: 0, buttons: 1, clientX: down.clientX, clientY: down.clientY, detail: down.detail }));
+        } finally { replayingClick = false; }
+        return;
+      }
+      e.preventDefault(); e.stopImmediatePropagation();
+      frozen = text ? { text } : null;
+      if (text && text !== read()) pin();
+    } else {
+      const original = nativeSelection?.();
+      nativeSelection = undefined;
+      dragging = false;
+      if (original && original !== read()) { frozen = { text: original }; pin(); }
+      else remember();
+    }
     if (current() && handlers.options().autoCopy) copy();
   }, capture);
-  window.addEventListener('blur', () => { dragging = false; holdingCopy = false; }, { signal: controller.signal });
+  window.addEventListener('blur', () => {
+    appDrag = undefined; nativeSelection = undefined; dragging = false; holdingCopy = false;
+  }, { signal: controller.signal });
   surface.addEventListener('copy', e => {
     if (!current()) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -128,32 +184,10 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
     else handlers.pasteText(text);
   }, capture);
 
-  let touch: { x: number; y: number } | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let longPress = false;
-  const cancelTouch = () => { clearTimeout(timer); touch = null; };
-  surface.addEventListener('touchstart', e => {
-    cancelTouch(); longPress = false;
-    if (e.touches.length !== 1) return;
-    const { clientX: x, clientY: y } = e.touches[0];
-    touch = { x, y };
-    timer = setTimeout(() => {
-      touch = null; longPress = true;
-      handlers.open({ ...snapshot(bufferPoint(t, x, y)), touch: true });
-    }, 480);
-  }, { ...capture, passive: true });
-  surface.addEventListener('touchmove', e => {
-    if (longPress) { e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (touch && (e.touches.length !== 1 || Math.hypot(touch.x - e.touches[0].clientX, touch.y - e.touches[0].clientY) > 8)) cancelTouch();
-  }, { ...capture, passive: false });
-  surface.addEventListener('touchend', e => {
-    if (longPress) e.preventDefault();
-    cancelTouch(); longPress = false;
-  }, { ...capture, passive: false });
-  surface.addEventListener('touchcancel', () => { cancelTouch(); longPress = false; }, capture);
+  const touchMenu = bindLongPress(surface, controller.signal, (x, y) => snapshot(bufferPoint(t, x, y)), handlers.open);
   surface.addEventListener('contextmenu', e => {
     e.preventDefault(); e.stopImmediatePropagation();
-    if (touch || longPress || (e as PointerEvent).pointerType === 'touch') return;
+    if (touchMenu(e)) return;
     const selected = current(), mode = handlers.options().rightClick;
     if (!e.shiftKey && mode === 'putty') { handlers.paste(); return; }
     if (!e.shiftKey && mode === 'smart' && selected) { copy(selected); t.focus(); return; }
@@ -174,7 +208,7 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
     finishReplay() { replay = false; },
     stop() { stopped = true; },
     dispose() {
-      controller.abort(); cancelTouch(); cancelAnimationFrame(frame);
+      controller.abort(); cancelAnimationFrame(frame);
       osc.dispose(); change.dispose(); parsed.dispose(); key.dispose();
     },
   };

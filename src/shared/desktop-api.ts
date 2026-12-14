@@ -1,5 +1,5 @@
 import type { DownloadProgress, RemoteDirectory, PortForward, PortForwardInput, ConnectInput, ConnectionInfo, CreateSessionInput, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalOpened, TerminalScrollState } from './contracts';
-import type { FilePreview, AIIntegration, AITool, UpdateInfo } from './contracts';
+import type { FilePreview, AIIntegration, AITool, UpdateInfo, TemporaryFile, UploadChoice, RemoteFile, ResourceSample } from './contracts';
 
 export interface DesktopApi {
   appVersion(): Promise<string>;
@@ -18,11 +18,23 @@ export interface DesktopApi {
   readyTerminal(id: string): Promise<void>;
   getTerminalScrollState(id: string): Promise<TerminalScrollState>;
   terminalSnapshot(id: string, joinWrapped: boolean): Promise<string>;
+  terminalDirectory(id: string): Promise<string>;
+  sampleResources(id: string, key: string): Promise<ResourceSample>;
+  stopResources(id: string, key: string): Promise<void>;
   scrollTerminal(id: string, value: number, relative: boolean): Promise<TerminalScrollState>;
   listPortForwards(connectionId: string): Promise<PortForward[]>;
   startPortForward(connectionId: string, input: PortForwardInput): Promise<PortForward>;
   stopPortForward(connectionId: string, id: string): Promise<void>;
   listFiles(connectionId: string, path: string): Promise<RemoteDirectory>;
+  fileMetadata(connectionId: string, path: string): Promise<RemoteFile>;
+  saveTextFile(connectionId: string, path: string, version: string, text: string): Promise<string>;
+  listTemporaryFiles(connectionId: string): Promise<TemporaryFile[]>;
+  cleanTemporaryFiles(connectionId: string, files: TemporaryFile[]): Promise<void>;
+  selectUploads(connectionId: string, dir: string): Promise<UploadChoice[]>;
+  resumeUpload(connectionId: string, requestId: string): Promise<string>;
+  forgetUpload(connectionId: string, requestId: string, removePartial: boolean): Promise<void>;
+  stageDownload(connectionId: string, path: string, requestId: string, folder: boolean): Promise<void>;
+  saveDownload(requestId: string): Promise<string>;
   uploadFile(connectionId: string, path: string, requestId: string): Promise<string>;
   deleteFile(connectionId: string, path: string): Promise<void>;
   downloadFile(connectionId: string, path: string, requestId: string): Promise<string>;

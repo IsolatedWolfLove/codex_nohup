@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { X } from 'lucide-react';
+import { Download, Pencil, Save, X } from 'lucide-react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { FilePreview as Preview } from '../../shared/contracts';
+import { Dialog } from './TerminalTools';
 import { desktop, decodeTerminalData } from './desktop-api';
 
 function PdfPreview({ data }: { data: string }) {
@@ -74,7 +75,14 @@ export function MarkdownPreview({ text }: { text: string }) {
   }}>{text}</Markdown></article>;
 }
 
-export function FilePreview({ connectionId, path, onClose }: { connectionId: string; path: string; onClose: () => void }) {
+export function FilePreview({ connectionId, path, onClose, onSaved, onDownload }: {
+  connectionId: string; path: string; onClose: () => void; onSaved?: () => void; onDownload?: () => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [confirm, setConfirm] = useState<'close' | 'cancel' | 'reload'>();
+  const [reload, setReload] = useState(0);
+  const [status, setStatus] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState('');
   const [image, setImage] = useState('');
@@ -86,7 +94,7 @@ export function FilePreview({ connectionId, path, onClose }: { connectionId: str
       if (!disposed) setPreview(result);
     }).catch(error => { if (!disposed) setError(error instanceof Error ? error.message : String(error)); });
     return () => { disposed = true; void desktop.cancelDownload(request).catch(() => {}); };
-  }, [connectionId, path]);
+  }, [connectionId, path, reload]);
   useEffect(() => {
     if (preview?.kind !== 'image') { setImage(''); return; }
     const bytes = decodeTerminalData(preview.data);
@@ -94,20 +102,74 @@ export function FilePreview({ connectionId, path, onClose }: { connectionId: str
     setImage(url);
     return () => URL.revokeObjectURL(url);
   }, [preview]);
+  const original = preview?.data.replace(/\r\n?/g, '\n');
+  const dirty = draft !== undefined && draft !== original;
+  function leave(action: 'close' | 'cancel' | 'reload', discard = false) {
+    if (saving) return;
+    if (dirty && !discard) { setConfirm(action); return; }
+    setDraft(undefined); setConfirm(undefined); setStatus('');
+    if (action === 'reload') setReload(n => n + 1);
+    if (action === 'close') onClose();
+  }
+  async function save() {
+    if (!preview?.version || draft === undefined || !dirty || saving) return;
+    const data = preview.data.includes('\r\n') ? draft.replace(/\n/g, '\r\n') : draft;
+    if (new TextEncoder().encode(data).length > 1024 * 1024) {
+      setStatus('保存失败，文本不能超过 1 MiB');
+      return;
+    }
+    setSaving(true); setStatus('');
+    try {
+      const version = await desktop.saveTextFile(connectionId, path, preview.version, data);
+      setPreview({ ...preview, data, version });
+      setDraft(undefined); setStatus('已保存到远端'); onSaved?.();
+    } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
+    finally { setSaving(false); }
+  }
   useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [onClose]);
+    const key = (event: KeyboardEvent) => {
+      if (confirm || event.isComposing) return;
+      if (event.key === 'Escape') { event.stopPropagation(); leave('close'); }
+      if (draft !== undefined && (event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
+        event.preventDefault(); void save();
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
   return <div className="modal-backdrop file-preview-backdrop"><section className="file-preview-modal" role="dialog" aria-modal="true" aria-label="文件预览">
-    <header><div><h2>{preview?.name ?? path.split('/').pop()}</h2><small>文件预览</small></div><button autoFocus aria-label="关闭预览" onClick={onClose}><X size={20} /></button></header>
+    <header><div><h2>{preview?.name ?? path.split('/').pop()}{dirty ? ' *' : ''}</h2>
+      <small title={path}>{draft !== undefined ? '编辑 · UTF-8' : '文件预览'}</small></div>
+      <div className="preview-actions">
+        {draft === undefined ? <>
+          {onSaved && preview?.version && !preview.truncated && <button onClick={() => { setStatus(''); setDraft(original); }}><Pencil size={14}/>编辑</button>}
+          {onDownload && <button onClick={onDownload}><Download size={14}/>下载</button>}
+        </> : <>
+          <button disabled={saving} onClick={() => leave('cancel')}>取消编辑</button>
+          <button className="primary" disabled={saving || !dirty} onClick={() => void save()}><Save size={14}/>{saving ? '保存中' : '保存'}</button>
+        </>}
+        <button autoFocus aria-label="关闭预览" disabled={saving} onClick={() => leave('close')}><X size={18}/></button>
+      </div>
+    </header>
+    {status && <div className="preview-feedback" role="status">{status}
+      {draft !== undefined && <button disabled={saving} onClick={() => leave('reload')}>重新加载</button>}
+    </div>}
+    {draft !== undefined ? <textarea className="text-editor" aria-label="远程文本编辑器" autoFocus spellCheck={false} autoCorrect="off" autoCapitalize="off"
+      value={draft} readOnly={saving} onChange={event => setDraft(event.target.value)}/> :
     <div className="file-preview-body">
       {!preview && !error && <p role="status">正在读取文件…</p>}{error && <p className="message" role="alert">{error}</p>}
-      {preview?.truncated && <p className="preview-notice">文件较大，仅显示前 1 MiB；下载可查看完整内容。</p>}
+      {preview?.truncated && <p className="preview-notice">文件较大，仅显示前 1 MiB。下载可查看完整内容。</p>}
       {preview?.kind === 'text' && <pre className="text-preview">{preview.data}</pre>}
       {preview?.kind === 'markdown' && <MarkdownPreview text={preview.data} />}
       {preview?.kind === 'image' && image && <img className="image-preview" src={image} alt={preview.name} onError={() => setError('图片无法解码，请下载后查看')} />}
       {preview?.kind === 'pdf' && <PdfPreview data={preview.data} />}
-    </div>
+    </div>}
+    {confirm && <Dialog title="放弃未保存的修改？" close={() => setConfirm(undefined)}>
+      <p>{path}</p>
+      <footer>
+        <button className="secondary" onClick={() => setConfirm(undefined)}>继续编辑</button>
+        <button className="secondary danger" onClick={() => leave(confirm, true)}>放弃修改</button>
+      </footer>
+    </Dialog>}
   </section></div>;
 }

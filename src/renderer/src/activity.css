@@ -36,8 +36,6 @@
 .terminal-surface.file-drop-target-active::after { content: attr(data-drop-label); position: absolute; inset: 3px; pointer-events: none; display: grid; place-content: center; z-index: 5; border-radius: 10px; background: #112a32ec; border: 2px dashed var(--accent); padding: 20px; overflow-wrap: anywhere; color: var(--accent); }
 .drop-queue { position: absolute; top: 12px; left: 8px; right: 32px; z-index: 11; max-height: 68%; overflow-y: auto; }
 .drop-queue > div { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; gap: 8px; font-size: 13px; background: #192f3b; border-radius: 8px; overflow-wrap: anywhere; }
-@media (max-width: 960px) { .layout-toolbar > button span { display: none; } }
 @media (max-width: 425px) {
-  .layout-toolbar > button:not(.activity-toast), .segments button { width: calc((100vw - 40px) / 10); padding-inline: 3px; }
   .layout-toolbar > button.activity-toast { bottom: 58px; }
 }

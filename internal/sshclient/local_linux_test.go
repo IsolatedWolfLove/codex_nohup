@@ -79,6 +79,16 @@ func TestNativeLocalTmux(t *testing.T) {
 		t.Fatalf("status bar should be hidden: %s %v", status, err)
 	}
 	wait(cwd)
+	if got, err := c.TerminalDirectory(opened.TerminalID); err != nil || got != cwd {
+		t.Fatalf("active pane directory: %q %v", got, err)
+	}
+	if err := c.WriteTerminal(opened.TerminalID, "cd .. && printf 'DIRECTORY_%s\\n' 'CHANGED'\r"); err != nil {
+		t.Fatal(err)
+	}
+	wait("DIRECTORY_CHANGED")
+	if got, err := c.TerminalDirectory(opened.TerminalID); err != nil || got != filepath.Dir(cwd) {
+		t.Fatalf("live directory after cd: %q %v", got, err)
+	}
 	if err := c.ResizeTerminal(opened.TerminalID, 101, 37); err != nil {
 		t.Fatal(err)
 	}

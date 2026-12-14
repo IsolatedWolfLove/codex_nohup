@@ -45,9 +45,10 @@ export function CopySettings({ scope, server }: { scope: string; server: string 
   const { options, change, access, grant, error } = useCopyOptions(scope);
   return <details className="copy-settings">
     <summary>复制与粘贴</summary>
-    {([['history', '保留本窗口复制历史'], ['autoCopy', '鼠标选中自动复制'], ['smartCtrlC', '有选区时 Ctrl+C 复制'], ['feedback', '复制成功提示'],
+    {([['history', '保留本窗口复制历史'], ['autoCopy', '鼠标选中自动复制'], ['dragInApps', '程序接管鼠标时也可直接拖选'], ['smartCtrlC', '有选区时 Ctrl+C 复制'], ['feedback', '复制成功提示'],
       ['clearAfterCopy', '复制后清除选区'], ['joinWrapped', '合并自动折行'], ['confirmPaste', '多行粘贴前确认']] as const).map(([key, label]) =>
       <label key={key}>{label}<input type="checkbox" checked={options[key]} onChange={e => change({ [key]: e.target.checked })}/></label>)}
+    <small>需要在远程程序中拖动时可关闭直接拖选，或按住 Ctrl 拖动。Shift 拖动始终可以选字。</small>
     <label>右键行为<select value={options.rightClick} onChange={e => change({ rightClick: e.target.value as CopyOptions['rightClick'] })}>
       <option value="smart">有选区时复制</option><option value="menu">始终显示菜单</option><option value="putty">PuTTY 粘贴</option>
     </select></label>

@@ -15,7 +15,11 @@ import { detachTerminal, syncDetached } from './native-runtime';
 import { RemotePathInput } from './RemotePathInput';
 import { sessionDirectory } from './path-completion';
 import { PortForwards } from './PortForwards';
-import { FileBrowser } from './FileBrowser';
+import { ResourceMonitor } from './ResourceMonitor';
+import { FileBrowser, type FileLocation } from './FileBrowser';
+import { TransferButton, TransferCenter, transferServer, useTransfers } from './TransferCenter';
+import { absoluteRemote, joinRemote, parentRemote, workingDirectory, type FileAction } from './remote-paths';
+import { canPreview } from './file-preview';
 import { MobileKeys } from './MobileKeys';
 import { desktop, decodeTerminalData } from './desktop-api';
 import { useWorkspace, type OpenTerminal } from './use-workspace';
@@ -65,7 +69,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TerminalView({ item, server, scope, active, focused, fontSize = 14, lowLatency = true, predictionEnabled, onFocus }: { item: OpenTerminal; server: string; scope: string; active: boolean; focused: boolean; fontSize?: number; lowLatency?: boolean; predictionEnabled: boolean; onFocus: () => void }) {
+export function TerminalView({ item, server, scope, active, focused, fontSize = 14, lowLatency = true, predictionEnabled, onFocus, onFile }: { onFile?: FileAction; item: OpenTerminal; server: string; scope: string; active: boolean; focused: boolean; fontSize?: number; lowLatency?: boolean; predictionEnabled: boolean; onFocus: () => void }) {
   const surface = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<(() => void) | null>(null);
@@ -90,7 +94,7 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
     finally { uploading.current = false; }
   }, [item.id, item.backend]);
 
-  const clipboard = useTerminalClipboard(item, server, scope, focused, terminal, () => prediction.current?.reset(true), uploadImage);
+  const clipboard = useTerminalClipboard(item, server, scope, focused, terminal, () => prediction.current?.reset(true), uploadImage, onFile);
 
   useEffect(() => {
     if (!surface.current) return;
@@ -260,7 +264,10 @@ export function App() {
   const opening = useRef(new Set<string>());
 
   const [forwardServer, setForwardServer] = useState<{ id: string; name: string } | null>(null);
-  const [fileServer, setFileServer] = useState<{ id: string; name: string } | null>(null);
+  const [fileServer, setFileServer] = useState<FileLocation | null>(null);
+  const [transfersOpen, setTransfersOpen] = useState(false);
+  const [monitorId, setMonitorId] = useState<string>();
+  const showTransfers = () => setTransfersOpen(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -301,6 +308,7 @@ export function App() {
   const [message, setMessage] = useState('');
   const { servers, terminals, setTerminals, selected, setSelected, activeId, setActiveId, layout, setLayout,
     latencies, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
+  const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
   const editing = terminals.find(tab => tab.key === editingTab);
   const updates = useUpdates(focusTerminal);
@@ -339,11 +347,16 @@ export function App() {
   const [host, setHost] = useState(''); const [port, setPort] = useState(22); const [username, setUsername] = useState('');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('password'); const [password, setPassword] = useState('');
   const [privateKeyPath, setPrivateKeyPath] = useState(''); const [passphrase, setPassphrase] = useState('');
+  const directoryRequest = useRef(0);
+  const [readingDirectory, setReadingDirectory] = useState(false);
+  function editDirectory(value: string) {
+    directoryRequest.current++; setReadingDirectory(false); setCwd(value);
+  }
   const [newName, setNewName] = useState('nohop-work'); const [cwd, setCwd] = useState('~');
   const [homeDirectory, setHomeDirectory] = useState<RemoteDirectory | null>(null);
   const homeFetchedFor = useRef<string | null>(null);
   useEffect(() => {
-    setCwd('~'); setHomeDirectory(null); homeFetchedFor.current = null;
+    editDirectory('~'); setHomeDirectory(null); homeFetchedFor.current = null;
   }, [selected, connected, server?.input.local]);
   const ensureHomeDirectory = useCallback(() => {
     if (!selected || !connected || server?.input.local || homeFetchedFor.current === selected) return;
@@ -575,13 +588,23 @@ export function App() {
     if (detached.has(item.key)) void detach(item);
     else focusTerminal();
   }
-  function startSession() {
+  function startSession(directory?: string) {
     if (!canCreate) return;
+    setFileServer(null);
+    editDirectory(directory || active?.cwd || '~');
+    if (!directory && active?.id && active.backend === 'tmux') {
+      const request = directoryRequest.current;
+      setReadingDirectory(true);
+      void workingDirectory(active).then(value => {
+        if (directoryRequest.current === request && selectedRef.current === selected) editDirectory(value || '~');
+      });
+    }
     setNewName(suggestSessionName([...sessions, ...terminals.filter(t => t.connectionId === selected)].map(t => t.name)));
     setMessage('');
     setSidebarOpen(false); setCreating(true);
   }
   function cancelSession() {
+    directoryRequest.current++; setReadingDirectory(false);
     setCreating(false); setMessage(''); focusTerminal();
   }
   useEffect(() => {
@@ -683,7 +706,7 @@ export function App() {
   }
 
   const login = <main className={`login-shell ${servers.length ? 'connection-overlay' : ''}`}>
-    <ConnectionCenter updateButton={updates.button} hosts={hosts} busy={busy} message={message} onBack={servers.length ? () => { setShowConnections(false); focusTerminal(); } : undefined}
+    <ConnectionCenter updateButton={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>} hosts={hosts} busy={busy} message={message} onBack={servers.length ? () => { setShowConnections(false); focusTerminal(); } : undefined}
       onLocal={connectLocal} onManual={() => { setMessage(''); setShowManual(true); }} onHost={connectHost}
       onKeys={isAndroid ? openKeyManager : undefined} onEdit={editConfig}
       onAdd={() => { setAddError(''); setAddHostKeyPath(''); setShowAddHost(true); }}/>
@@ -750,11 +773,37 @@ export function App() {
   </main>;
 
   const remote = !!server && !!connected && !server.input.local;
+  const monitoring = remote && monitorId === selected && !showConnections && !fileServer && !forwardServer;
+  useEffect(() => { if (!monitoring) setMonitorId(undefined); }, [monitoring]);
   const serverName = server?.input.alias || server?.input.host || '';
   const serverLabel = (id: string) => {
     const input = servers.find(s => s.input.connectionId === id)?.input;
     return input?.alias || input?.host || '';
   };
+  async function terminalFile(tab: OpenTerminal, path: string, download: boolean) {
+    const source = servers.find(s => s.input.connectionId === tab.connectionId);
+    if (!source?.info || source.input.local) return;
+    const target = transferServer(source);
+    try {
+      const fromHome = /^~(?:[\\/]|$)/.test(path);
+      const base = fromHome || absoluteRemote(path) ? '' : await workingDirectory(tab);
+      let home = source === server ? homeDirectory?.path : undefined;
+      if (!home && (fromHome || (!base && !absoluteRemote(path)))) home = (await desktop.listFiles(target.id, '')).path;
+      const resolved = joinRemote(path, base, home || '');
+      const file = await desktop.fileMetadata(target.id, resolved);
+      if (!tabsRef.current.some(t => t.id === tab.id)) return;
+      if (download) {
+        queue.download(target, [file]);
+        setMessage('已添加到传输中心 · ' + file.name);
+        return;
+      }
+      if (activeKeyRef.current !== tab.key) return;
+      // Preserve the selected path for preview. A symlink can be read but
+      // must not become editable merely because metadata resolved its target.
+      setFileServer({ server: target, tab, home, path: file.isDir ? file.path : parentRemote(resolved),
+        preview: !file.isDir && canPreview(resolved) ? resolved : undefined });
+    } catch (error) { setMessage('SFTP · ' + errorMessage(error)); }
+  }
   const choices = [
     ...terminals.map(item => ({ server: serverLabel(item.connectionId), name: tabDescription(item), opened: true, select: () => activate(item) })),
     ...sessions.filter(session => !terminals.some(t => t.connectionId === selected && t.name === session.name))
@@ -798,7 +847,7 @@ export function App() {
       })}{!sessions.length && <p className="empty">{refreshing ? '正在读取会话…' : '还没有持久会话'}</p>}</div>
       <footer>
         {server?.input.local && connected?.backend === 'local' && <p className="local-session-note">关闭标签后继续运行。断开本机或退出应用会结束会话。</p>}
-        <button className="primary" disabled={!canCreate} title="Ctrl+Shift+T" onClick={startSession}><Plus size={17}/>新建会话</button>
+        <button className="primary" disabled={!canCreate} title="Ctrl+Shift+T" onClick={() => startSession()}><Plus size={17}/>新建会话</button>
       </footer>
     </aside>
     <section className="terminal-area" inert={showConnections || undefined}>
@@ -828,13 +877,14 @@ export function App() {
             })}
           </Fragment>;
         })}</nav>
-        <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={startSession}><Plus size={18}/></button>
+        <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
         <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching(true)}><Search size={16}/><kbd>Ctrl ⇧ P</kbd></button>
       </div>
       <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !detached.has(active.key) ? active.id : undefined}
         activity={<ActivityPanel feed={activity} server={server} active={active} onReturn={focusTerminal}/>}
+        monitor={() => setMonitorId(selected!)}
         remote={remote} layout={layout} setLayout={setLayout} onReturn={focusTerminal}
-        files={() => setFileServer({ id: selected!, name: serverName })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
+        files={() => setFileServer({ server: transferServer(server!), tab: active, home: homeDirectory?.path })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
         fontSize={fontSize} setFontSize={setFontSize} shade={wallpaperShade} setShade={setWallpaperShade}
         lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
       <div ref={stackRef} className={`terminal-stack layout-${layout}`}>
@@ -845,7 +895,8 @@ export function App() {
             <div className="pane-title" onClick={() => activate(item)}>{serverLabel(item.connectionId)} · {tabDescription(item)}{activity.signals[item.id] && ' · ' + activityLabel(activity.signals[item.id])}</div>
             {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
               : item.id ? <TerminalView key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused} active={visible} lowLatency={lowLatency} fontSize={fontSize}
-                predictionEnabled={predictionAllowed(item)} onFocus={() => { setActiveId(item.key); setSelected(item.connectionId); }}/>
+                predictionEnabled={predictionAllowed(item)}
+                onFile={item.local ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => { setActiveId(item.key); setSelected(item.connectionId); }}/>
                 : <div className="terminal-empty">等待恢复远端会话…</div>}
           </div>;
         })}
@@ -855,12 +906,13 @@ export function App() {
           <p>{!connected ? server?.status : connected.backend === 'none' ? '请安装 tmux 或 screen 后重新连接。'
             : sessions.length ? '选择已有会话继续工作，或新建一个会话。' : '新建会话，打开第一个终端。'}</p>
           <div>{!!sessions.length && <button className="secondary" onClick={() => setSwitching(true)}><Search size={16}/>选择会话</button>}
-            <button className="primary" disabled={!canCreate} onClick={startSession}><Plus size={17}/>新建会话</button></div>
+            <button className="primary" disabled={!canCreate} onClick={() => startSession()}><Plus size={17}/>新建会话</button></div>
         </div>}
       </div>
       <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${server?.status}` + (active && activity.signals[active.id] ? ' · ' + activityLabel(activity.signals[active.id]) : '')}</span>
         {remote && selected && <Latency ms={latencies[selected]}/>}
-        <small title="程序接管鼠标时按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>
+        <TransferButton queue={queue} open={showTransfers}/>
+        <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>
         {updates.button}
       </div>
     </section>
@@ -871,20 +923,31 @@ export function App() {
         closeEditor();
       }}/>}
     {creating && <Dialog title="新建会话" busy={busy} close={cancelSession}>
-      <form onSubmit={event => { event.preventDefault(); if (canCreate && newName.trim()) void open(newName.trim(), true); }}>
+      <form onSubmit={event => { event.preventDefault(); if (canCreate && !readingDirectory && newName.trim()) void open(newName.trim(), true); }}>
         <p>{serverName} · {connected?.backend}</p>
         <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
-        <label onFocusCapture={ensureHomeDirectory}>工作目录{server?.input.local
-          ? <input value={cwd} onChange={e => setCwd(e.target.value)} placeholder="~" />
-          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={homeDirectory} home={homeDirectory?.path} value={cwd} onChange={setCwd} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>
+        <label onFocusCapture={ensureHomeDirectory}>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
+          ? <input value={cwd} onChange={e => editDirectory(e.target.value)} placeholder="~" />
+          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={homeDirectory} home={homeDirectory?.path} value={cwd} onChange={editDirectory} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>
         {message && <p className="message" role="status">{message}</p>}
         <footer><button className="secondary" type="button" disabled={busy} onClick={cancelSession}>取消</button>
-          <button className="primary" disabled={!canCreate || !newName.trim()}>{busy ? '正在进入…' : '创建并进入'}</button></footer>
+          <button className="primary" disabled={!canCreate || readingDirectory || !newName.trim()}>{busy ? '正在进入…' : '创建并进入'}</button></footer>
       </form>
     </Dialog>}
     {switching && <SessionSwitcher choices={choices} close={() => { setSwitching(false); focusTerminal(); }}/>}
   </main>;
-  return <>{forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name} onBack={() => { setForwardServer(null); focusTerminal(); }} />}{fileServer && <FileBrowser key={fileServer.id} connectionId={fileServer.id} serverName={fileServer.name} onBack={() => { setFileServer(null); focusTerminal(); }} />}<div style={{ display: fileServer || forwardServer ? 'none' : 'contents' }}>{servers.length > 0 && workspace}{(servers.length === 0 || showConnections) && login}</div>    {credential && <Dialog key={credential.id} title={credential.kind === 'hostkey' ? '首次连接服务器' : credential.kind === 'passphrase' ? 'SSH 私钥口令' : 'SSH 认证'} close={() => answerCredential(true)}><form className="auth-form" onSubmit={(event) => { event.preventDefault(); answerCredential(false); }}><p>{credential.prompt}</p>{credential.kind !== 'hostkey' && <input autoFocus type={credential.secret ? 'password' : 'text'} value={credentialValue} onChange={(event) => setCredentialValue(event.target.value)} />}<footer><button type="button" className="secondary" onClick={() => answerCredential(true)}>取消</button><button className="primary">{credential.kind === 'hostkey' ? '信任并连接' : '确认'}</button></footer></form></Dialog>}
+  return <>
+    {forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name}
+      onBack={() => { setForwardServer(null); focusTerminal(); }}/>}
+    {fileServer && <FileBrowser key={fileServer.server.id} location={fileServer} queue={queue} showTransfers={showTransfers}
+      createHere={canCreate && selected === fileServer.server.id ? startSession : undefined}
+      onBack={() => { setFileServer(null); focusTerminal(); }}/>}
+    <div style={{ display: fileServer || forwardServer ? 'none' : 'contents' }}>
+      {servers.length > 0 && workspace}{(servers.length === 0 || showConnections) && login}
+    </div>
+    {transfersOpen && <TransferCenter queue={queue} close={() => { setTransfersOpen(false); if (!fileServer) focusTerminal(); }}/>}
+    {monitoring && <ResourceMonitor id={monitorId} name={serverName} close={() => { setMonitorId(undefined); focusTerminal(); }}/>}
+    {credential && <Dialog key={credential.id} title={credential.kind === 'hostkey' ? '首次连接服务器' : credential.kind === 'passphrase' ? 'SSH 私钥口令' : 'SSH 认证'} close={() => answerCredential(true)}><form className="auth-form" onSubmit={(event) => { event.preventDefault(); answerCredential(false); }}><p>{credential.prompt}</p>{credential.kind !== 'hostkey' && <input autoFocus type={credential.secret ? 'password' : 'text'} value={credentialValue} onChange={(event) => setCredentialValue(event.target.value)} />}<footer><button type="button" className="secondary" onClick={() => answerCredential(true)}>取消</button><button className="primary">{credential.kind === 'hostkey' ? '信任并连接' : '确认'}</button></footer></form></Dialog>}
     {updates.dialog}
   </>;
 }

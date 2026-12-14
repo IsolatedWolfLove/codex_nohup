@@ -4,7 +4,25 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"nohop-codex/internal/sshclient"
 )
+
+func (a *App) ListTemporaryFiles(id string) ([]sshclient.TemporaryFile, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return nil, err
+	}
+	return c.ListTemporaryFiles(a.ctx)
+}
+
+func (a *App) CleanTemporaryFiles(id string, files []sshclient.TemporaryFile) error {
+	c, err := a.client(id)
+	if err != nil {
+		return err
+	}
+	return c.CleanTemporaryFiles(a.ctx, files)
+}
 
 func (a *App) UploadFile(id, dir, requestID string) (string, error) {
 	c, err := a.client(id)

@@ -8,13 +8,17 @@ declare global {
 
 // Keep file bytes native: Go stages the file and Java streams it to a document URI.
 export async function downloadAndroidFile(connectionId: string, remote: string, requestId: string = crypto.randomUUID()): Promise<string> {
-  return exportAndroidDownload('DownloadFile', connectionId, remote, requestId);
+  return exportAndroidDownload(requestId, 'DownloadFile', connectionId, remote, requestId);
 }
 export async function downloadAndroidFolder(connectionId: string, remote: string, requestId: string): Promise<string> {
-  return exportAndroidDownload('DownloadFolder', connectionId, remote, requestId);
+  return exportAndroidDownload(requestId, 'DownloadFolder', connectionId, remote, requestId);
 }
 
-async function exportAndroidDownload(method: string, connectionId: string, remote: string, requestId: string): Promise<string> {
+export function saveAndroidDownload(requestId: string): Promise<string> {
+  return exportAndroidDownload(requestId, 'SaveDownload', requestId);
+}
+
+async function exportAndroidDownload(requestId: string, method: string, ...args: string[]): Promise<string> {
   const native = window.nohopDownloads;
   if (!native) throw new Error('文件导出组件不可用，请更新 Android 安装包');
   let cancelled = false;
@@ -25,7 +29,7 @@ async function exportAndroidDownload(method: string, connectionId: string, remot
   };
   window.addEventListener('nohop:download-cancel', cancel);
   try {
-    const staged = await Call.ByName(`main.App.${method}`, connectionId, remote, requestId) as string;
+    const staged = await Call.ByName(`main.App.${method}`, ...args) as string;
     if (cancelled) throw new Error('已取消下载，进度已保留');
     const id = requestId;
     return await new Promise<string>((resolve, reject) => {

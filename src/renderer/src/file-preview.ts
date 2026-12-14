@@ -1,5 +1,7 @@
 export function canPreview(path: string) {
-  return /\.(md|markdown|txt|log|pdf|png|jpe?g|gif|webp|bmp)$/i.test(path);
+  const name = path.split(/[\\/]/).pop() || '';
+  return /^(?:\.env(?:\..*)?|dockerfile|makefile|\.gitignore)$/i.test(name) ||
+    /\.(md|markdown|txt|log|pdf|png|jpe?g|gif|webp|bmp|py|ya?ml|jsonl?|toml|ini|cfg|conf|sh|bash|zsh|tsx?|jsx?|go|rs|c|cpp|h|css|csv|env)$/i.test(name);
 }
 
 export interface DownloadTask { id: string; path: string; folder: boolean }

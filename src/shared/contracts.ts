@@ -110,6 +110,31 @@ export interface FilePreview {
  mime: string;
  data: string;
  truncated: boolean;
+ version?: string;
+}
+
+export interface TemporaryFile {
+  kind: 'images' | 'uploads';
+  path: string;
+  size: number;
+  modified: number;
+}
+export interface UploadChoice { id: string; name: string; size: number }
+
+export interface ResourceSample {
+  cpu: number | null;
+  cores: number;
+  uptime: number;
+  load: number[];
+  memory: number;
+  available: number;
+  swap: number;
+  swapFree: number;
+  disks: { name: string; total: number; used: number; free: number }[];
+  gpus: { name: string; utilization: number | null; used: number; total: number; temperature: number | null; power: number | null }[];
+  network: { name: string; received: number; sent: number; rx: number | null; tx: number | null }[];
+  read: number | null;
+  write: number | null;
 }
 
 export interface PortForwardInput {

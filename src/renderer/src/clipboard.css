@@ -4,7 +4,6 @@
 .settings .copy-settings label { padding: 9px 0; font-size: 13px; }
 .copy-settings small { display: block; margin: 0 0 12px; overflow-wrap: anywhere; }
 .copy-pinned { position: absolute; top: 6px; right: 30px; max-width: 70%; z-index: 4; padding: 5px 9px; border: 1px solid #275553; background: #142f35; border-radius: 6px; color: var(--accent); font-size: 12px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-@media (pointer: coarse) { .layout-toolbar > button span { display: none; } }
 .copy-toast { z-index: 12; pointer-events: none; position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90%; padding: 7px 14px; border-radius: 8px; background: #142f35; border: 1px solid #275553; color: #aef7e8; font-size: 13px; box-shadow: 0 3px 20px #0004; overflow-wrap: anywhere; }
 .terminal-context-menu { position: fixed; z-index: 60; width: 212px; max-height: calc(100dvh - 12px); overflow: auto; padding: 5px; border: 1px solid var(--edge); border-radius: 9px; background: var(--raised); box-shadow: 0 12px 32px #000a; }
 .terminal-context-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; font-size: 13px; cursor: pointer; }
@@ -27,8 +26,9 @@
 .copy-mode pre { margin: 0; padding: 14px 20px; background: var(--terminal); border-block: 1px solid var(--line); overflow: auto; overscroll-behavior: contain; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55 'JetBrains Mono', 'Cascadia Code', monospace; color: #e1e9f2; tab-size: 4; cursor: text; user-select: text; -webkit-user-select: text; }
 .copy-mode pre::selection { background: #276667; color: white; }
 .copy-mode pre.touch-select { touch-action: pan-y; -webkit-touch-callout: none; }
-.copy-info { color: var(--accent); font-size: 12px; justify-content: space-between; overflow-wrap: anywhere; padding-block: 8px 0; }
-.copy-info span { color: var(--muted); }
+.copy-info { color: var(--accent); font-size: 12px; justify-content: space-between; overflow-wrap: anywhere; padding-block: 4px 0; min-height: 36px; }
+.copy-info span { color: var(--muted); margin-left: auto; }
+.copy-info button { display: flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: 6px; min-height: 32px; flex: none; color: var(--accent); background: var(--selected); }
 .copy-mode footer { justify-content: end; flex-wrap: wrap; }
 .copy-mode footer button { flex-shrink: 0; font-size: 13px; padding: 7px 12px; border-radius: 6px; }
 .copy-mode footer button:not(.primary):hover { background: var(--raised); }
@@ -46,8 +46,6 @@
   .copy-mode .secondary { font-size: 12px; padding: 7px 10px; }
 }
 @media (max-width: 340px) {
-  .layout-toolbar > button { width: 33px; padding-inline: 4px; }
-  .segments button { width: 30px; }
   .copy-mode footer button { padding-inline: 3px; }
 }
 @media (max-height: 420px) {

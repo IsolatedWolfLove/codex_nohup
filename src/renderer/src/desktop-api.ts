@@ -12,9 +12,15 @@ type Backend = {
   ReadyTerminal: DesktopApi['readyTerminal']; ChoosePrivateKey: DesktopApi['choosePrivateKey'];
   GetTerminalScrollState: DesktopApi['getTerminalScrollState']; ScrollTerminal: DesktopApi['scrollTerminal'];
   TerminalSnapshot: DesktopApi['terminalSnapshot'];
+  TerminalDirectory: DesktopApi['terminalDirectory'];
+  SampleResources: DesktopApi['sampleResources']; StopResources: DesktopApi['stopResources'];
   ListPortForwards: DesktopApi['listPortForwards']; StartPortForward: DesktopApi['startPortForward'];
   StopPortForward: DesktopApi['stopPortForward'];
   ListFiles: DesktopApi['listFiles']; DownloadFile: DesktopApi['downloadFile'];
+  FileMetadata: DesktopApi['fileMetadata']; SaveTextFile: DesktopApi['saveTextFile'];
+  ListTemporaryFiles: DesktopApi['listTemporaryFiles']; CleanTemporaryFiles: DesktopApi['cleanTemporaryFiles'];
+  SelectUploads: DesktopApi['selectUploads']; ResumeUpload: DesktopApi['resumeUpload']; ForgetUpload: DesktopApi['forgetUpload'];
+  StageDownload: DesktopApi['stageDownload']; SaveDownload: DesktopApi['saveDownload'];
   DownloadFolder: DesktopApi['downloadFolder']; CancelDownload: DesktopApi['cancelDownload'];
   ForgetDownload: DesktopApi['forgetDownload']; PreviewFile: DesktopApi['previewFile'];
   UploadImage: DesktopApi['uploadImage'];
@@ -51,11 +57,23 @@ export const desktop: DesktopApi = {
   readyTerminal: (id) => window.go.main.App.ReadyTerminal(id),
   getTerminalScrollState: (id) => window.go.main.App.GetTerminalScrollState(id),
   terminalSnapshot: (id, joinWrapped) => window.go.main.App.TerminalSnapshot(id, joinWrapped),
+  terminalDirectory: id => window.go.main.App.TerminalDirectory(id),
+  sampleResources: (id, key) => window.go.main.App.SampleResources(id, key),
+  stopResources: (id, key) => window.go.main.App.StopResources(id, key),
   scrollTerminal: (id, value, relative) => window.go.main.App.ScrollTerminal(id, value, relative),
   listPortForwards: (id) => window.go.main.App.ListPortForwards(id),
   startPortForward: (id, input) => window.go.main.App.StartPortForward(id, input),
   stopPortForward: (connectionId, id) => window.go.main.App.StopPortForward(connectionId, id),
   listFiles: (id, path) => window.go.main.App.ListFiles(id, path),
+  fileMetadata: (id, path) => window.go.main.App.FileMetadata(id, path),
+  saveTextFile: (id, path, version, text) => window.go.main.App.SaveTextFile(id, path, version, text),
+  listTemporaryFiles: id => window.go.main.App.ListTemporaryFiles(id),
+  cleanTemporaryFiles: (id, files) => window.go.main.App.CleanTemporaryFiles(id, files),
+  selectUploads: (id, dir) => window.go.main.App.SelectUploads(id, dir),
+  resumeUpload: (id, requestId) => window.go.main.App.ResumeUpload(id, requestId),
+  forgetUpload: (id, requestId, removePartial) => window.go.main.App.ForgetUpload(id, requestId, removePartial),
+  stageDownload: (id, path, requestId, folder) => window.go.main.App.StageDownload(id, path, requestId, folder),
+  saveDownload: requestId => window.go.main.App.SaveDownload(requestId),
   uploadFile: (id, path, requestId) => window.go.main.App.UploadFile(id, path, requestId),
   deleteFile: (id, path) => window.go.main.App.DeleteFile(id, path),
   downloadFile: (id, path, requestId) => window.go.main.App.DownloadFile(id, path, requestId),

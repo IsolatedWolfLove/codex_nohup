@@ -172,6 +172,8 @@ type connection struct {
 	aiCancel     func()
 	aiGeneration uint64
 	sftp         *sftp.Client
+	resourceMu   sync.Mutex
+	resources    *resourceChannel
 	done         chan struct{}
 }
 type Client struct {
@@ -181,6 +183,7 @@ type Client struct {
 	conn        *connection
 	forwards    map[string]*portForward
 	terminals   map[string]*terminal
+	writingTemp sync.Map // UUIDs of screenshots and dropped files still being written.
 	emit        func(TerminalEvent)
 	agentBinary []byte
 	hostKey     ssh.HostKeyCallback
@@ -417,6 +420,7 @@ func (c *Client) openURLs(message string) {
 }
 func (c *Client) monitor(conn *connection) {
 	_ = conn.client.Wait()
+	conn.closeResources("", nil)
 	conn.closeSFTP()
 	if conn.proxy != nil {
 		_ = conn.proxy.Close()
@@ -490,6 +494,7 @@ func (c *Client) disconnect() {
 		close(conn.done)
 	}
 	if conn != nil && !conn.local {
+		conn.closeResources("", nil)
 		conn.closeSFTP()
 		_ = conn.client.Close()
 		if conn.proxy != nil {

@@ -3,6 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 export interface CopyOptions {
   history: boolean;
   autoCopy: boolean;
+  dragInApps: boolean;
   smartCtrlC: boolean;
   feedback: boolean;
   clearAfterCopy: boolean;
@@ -13,7 +14,7 @@ export interface CopyOptions {
 }
 export const copyDefaults: CopyOptions = {
   history: true,
-  autoCopy: true, smartCtrlC: true, feedback: true, clearAfterCopy: false,
+  autoCopy: true, dragInApps: true, smartCtrlC: true, feedback: true, clearAfterCopy: false,
   rightClick: 'smart', word: 'smart', joinWrapped: true, confirmPaste: true,
 };
 export function parseCopyOptions(raw: string | null): CopyOptions {
@@ -21,7 +22,7 @@ export function parseCopyOptions(raw: string | null): CopyOptions {
   try {
     const value = JSON.parse(raw || 'null');
     if (value) {
-      for (const key of ['history', 'autoCopy', 'smartCtrlC', 'feedback', 'clearAfterCopy', 'joinWrapped', 'confirmPaste'] as const) {
+      for (const key of ['history', 'autoCopy', 'dragInApps', 'smartCtrlC', 'feedback', 'clearAfterCopy', 'joinWrapped', 'confirmPaste'] as const) {
         if (typeof value[key] === 'boolean') result[key] = value[key];
       }
       if (['smart', 'menu', 'putty'].includes(value.rightClick)) result.rightClick = value.rightClick;

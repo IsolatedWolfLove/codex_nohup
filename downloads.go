@@ -77,7 +77,15 @@ func prepareDownload(ctx context.Context, root, requestID string, source downloa
 	state, partial, ready := downloadPaths(root, requestID)
 	if data, err := os.ReadFile(state); err == nil {
 		var previous downloadSource
-		if json.Unmarshal(data, &previous) != nil || previous != source {
+		if err := json.Unmarshal(data, &previous); err != nil {
+			return "", errors.New("下载记录无效，请移除记录后重新下载")
+		}
+		// Manual reconnection assigns a new UI ID. Still require the same
+		// authenticated server, account, canonical path, size and mtime.
+		if source.Server != "" && source.Server == previous.Server {
+			previous.ConnectionID = source.ConnectionID
+		}
+		if previous != source {
 			return "", errors.New("远端文件或下载来源已变化，请移除下载记录后重新下载")
 		}
 	} else if !os.IsNotExist(err) {
@@ -183,6 +191,68 @@ func (a *App) download(id, remote, requestID string, folder bool) (string, error
 		return "", err
 	}
 	defer finish()
+	staged, err := a.stageDownload(ctx, id, remote, requestID, folder)
+	if err != nil {
+		return "", err
+	}
+	return a.saveStaged(ctx, requestID, staged)
+}
+
+// Separate transfer and export to avoid opening a system picker over a
+// terminal when a background transfer finishes. Only Go sees the cache path.
+func (a *App) StageDownload(id, remote, requestID string, folder bool) error {
+	ctx, finish, err := a.beginFileOperation(requestID)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	_, err = a.stageDownload(ctx, id, remote, requestID, folder)
+	return err
+}
+
+// Completed downloads can be exported offline, including after a restart.
+func (a *App) SaveDownload(requestID string) (string, error) {
+	ctx, finish, err := a.beginFileOperation(requestID)
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	root, err := a.downloadRoot()
+	if err != nil {
+		return "", err
+	}
+	staged, err := completedDownload(root, requestID)
+	if err != nil {
+		return "", err
+	}
+	return a.saveStaged(ctx, requestID, staged)
+}
+
+func completedDownload(root, requestID string) (string, error) {
+	state, _, ready := downloadPaths(root, requestID)
+	data, err := os.ReadFile(state)
+	var source downloadSource
+	if err != nil || json.Unmarshal(data, &source) != nil || !filepath.IsLocal(source.File.Name) ||
+		source.File.Name == "." || strings.ContainsAny(source.File.Name, `/\`) {
+		return "", errors.New("未找到下载记录，请重新下载")
+	}
+	name := source.File.Name
+	if source.Folder {
+		name += ".zip"
+	}
+	staged := filepath.Join(ready, name)
+	dir, err := os.Lstat(ready)
+	if err != nil || !dir.IsDir() {
+		return "", errors.New("缓存已失效，请重新下载")
+	}
+	info, err := os.Lstat(staged)
+	if err != nil || !info.Mode().IsRegular() || (!source.Folder && info.Size() != source.File.Size) {
+		return "", errors.New("本地缓存不完整，请重新下载")
+	}
+	return staged, nil
+}
+
+func (a *App) stageDownload(ctx context.Context, id, remote, requestID string, folder bool) (string, error) {
 	c, err := a.client(id)
 	if err != nil {
 		return "", err
@@ -227,6 +297,11 @@ func (a *App) download(id, remote, requestID string, folder bool) (string, error
 	if err != nil {
 		return "", err
 	}
+	return staged, nil
+}
+
+func (a *App) saveStaged(ctx context.Context, requestID, staged string) (string, error) {
+	a.emit("download:progress", map[string]any{"requestId": requestID, "stage": "choosing"})
 	return a.exportDownload(ctx, staged, func(done, total int64, speed float64) {
 		a.emit("download:progress", map[string]any{"requestId": requestID, "stage": "saving", "transferred": done, "total": total, "bytesPerSecond": speed})
 	})

@@ -1,10 +1,12 @@
 import type { DownloadProgress } from '../../shared/contracts';
 
-function bytes(value: number) {
+export function bytes(value: number) {
   if (value < 1024) return `${Math.floor(value)} B`;
   if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB`;
   if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MiB`;
-  return `${(value / 1024 ** 3).toFixed(2)} GiB`;
+  if (value < 1024 ** 4) return `${(value / 1024 ** 3).toFixed(2)} GiB`;
+  if (value < 1024 ** 5) return `${(value / 1024 ** 4).toFixed(2)} TiB`;
+  return `${(value / 1024 ** 5).toFixed(2)} PiB`;
 }
 
 export function DownloadStatus({ progress, filename }: { progress: DownloadProgress | null; filename: string }) {

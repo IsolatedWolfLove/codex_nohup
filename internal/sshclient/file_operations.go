@@ -22,7 +22,11 @@ func (c *Client) FileSourceIdentity() (string, error) {
 	if conn.local {
 		return "", errors.New("请选择 SSH 服务器")
 	}
-	return conn.info.Host + "|" + conn.client.User() + "|" + conn.client.RemoteAddr().String(), nil
+	return conn.sourceIdentity(), nil
+}
+
+func (conn *connection) sourceIdentity() string {
+	return conn.info.Host + "|" + conn.client.User() + "|" + conn.client.RemoteAddr().String()
 }
 
 func (c *Client) FileMetadata(ctx context.Context, remote string) (RemoteFile, error) {
@@ -186,16 +190,13 @@ type FilePreview struct {
 	MIME      string `json:"mime"`
 	Data      string `json:"data"`
 	Truncated bool   `json:"truncated"`
+	Version   string `json:"version,omitempty"`
 }
 
 func (c *Client) PreviewFile(ctx context.Context, remote string) (FilePreview, error) {
 	result := FilePreview{Name: path.Base(strings.ReplaceAll(remote, `\`, "/"))}
 	limit := int64(20 * 1024 * 1024)
 	switch strings.ToLower(path.Ext(result.Name)) {
-	case ".md", ".markdown":
-		result.Kind, result.MIME, limit = "markdown", "text/markdown", 1024*1024
-	case ".txt", ".log":
-		result.Kind, result.MIME, limit = "text", "text/plain", 1024*1024
 	case ".pdf":
 		result.Kind, result.MIME = "pdf", "application/pdf"
 	case ".png":
@@ -209,7 +210,13 @@ func (c *Client) PreviewFile(ctx context.Context, remote string) (FilePreview, e
 	case ".bmp":
 		result.Kind, result.MIME = "image", "image/bmp"
 	default:
-		return result, errors.New("暂不支持此文件格式预览")
+		result.Kind, result.MIME, limit = textKind(result.Name), "text/plain", textLimit
+		if result.Kind == "" {
+			return result, errors.New("暂不支持此文件格式预览")
+		}
+		if result.Kind == "markdown" {
+			result.MIME = "text/markdown"
+		}
 	}
 	ftp, windows, err := c.fileClient()
 	if err != nil {
@@ -263,6 +270,11 @@ func (c *Client) PreviewFile(ctx context.Context, remote string) (FilePreview, e
 		}
 	}
 	if result.Kind == "text" || result.Kind == "markdown" {
+		if !result.Truncated && editableText(data) {
+			if original, e := ftp.Lstat(remote); e == nil && original.Mode().IsRegular() {
+				result.Version = textVersion(remote, info, data)
+			}
+		}
 		result.Data = strings.ToValidUTF8(string(data), "�")
 	} else {
 		result.Data = base64.StdEncoding.EncodeToString(data)

@@ -1,0 +1,104 @@
+/* File actions stay usable when the on-screen keyboard reduces the viewport. */
+.file-browser .files-header { gap: 14px; padding: 15px 24px; }
+.file-browser .files-header h1 { font-size: 18px; margin: 0; }
+.file-browser .files-header div { min-width: 0; margin-right: auto; }
+.file-browser .files-header small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.file-browser .files-header button { white-space: nowrap; }
+.file-browser .files-content { padding-top: 16px; }
+.file-browser .files-row { grid-template-columns: 18px minmax(0, 1fr) 90px 156px 168px; padding-block: 8px; }
+.file-browser .files-actions { justify-content: flex-end; flex-wrap: nowrap; }
+.file-browser .files-actions button { flex-shrink: 0; white-space: nowrap; }
+.file-browser input[type=checkbox] { cursor: pointer; margin: 0; padding: 0; width: 16px; height: 16px; flex: none; }
+.file-browser .files-tools, .preview-actions, .file-selection, .temp-tools, .temp-stats, .file-selection label, .temp-stats label,
+.transfer-heading, .transfer-actions, .transfer-counts, .transfer-counts button, .transfer-button { display: flex; align-items: center; gap: 8px; }
+.file-browser .files-tools { flex-wrap: wrap; margin-bottom: 12px; }
+.file-browser .files-tools button { padding: 8px 10px; white-space: nowrap; }
+.file-browser .files-tools button[aria-pressed=true], .file-browser .files-tools button[aria-expanded=true] { color: var(--accent); background: var(--selected); }
+.file-browser .files-tools button:last-child { margin-left: auto; }
+.file-selection, .temp-stats, .transfer-counts { justify-content: space-between; min-height: 42px; }
+.file-selection small, .temp-stats small, .temp-item small, .directory-history small, .transfer-counts { color: var(--muted); font-size: 12px; }
+.temp-stats h2 small { margin-left: 8px; font-weight: normal; }
+.file-selection label, .temp-stats label { margin: 0; cursor: pointer; }
+.file-browser .file-selection button, .file-browser .temp-stats button { padding: 6px 10px; }
+.directory-history { padding: 14px; border: 1px solid var(--line); border-radius: 10px; max-height: 36vh; overflow: auto; margin-bottom: 12px; background: var(--surface); }
+.directory-history > div { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; }
+.directory-history small { margin-left: 12px; }
+.file-browser .directory-history button { background: none; border: none; justify-content: flex-start; text-align: left; color: #bdd5ed; padding: 7px 5px; overflow-wrap: anywhere; }
+.directory-history > button { width: 100%; }
+.temp-item { display: grid; align-items: center; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; padding: 10px; }
+.temp-item + .temp-item { border-top: 1px solid var(--line); }
+.temp-item small { display: block; }
+.temp-files .temp-item .files-name { border: none; text-align: left; background: none; justify-content: start; padding: 3px; opacity: 1; min-width: 0; }
+.temp-files .temp-stats { margin-block: 8px; }
+.temp-tools { margin-block: 14px; }
+.temp-tools select { width: auto; flex: 1; max-width: 190px; }
+.remove-sample { max-height: 28vh; overflow: auto; overflow-wrap: anywhere; padding-left: 16px; font-size: 12px; color: #b3cadf; }
+.remove-sample li + li { margin-top: 8px; }
+.file-browser .preview-actions { flex-shrink: 0; gap: 6px; }
+.file-browser .preview-actions button { white-space: nowrap; padding: 7px 9px; }
+.file-browser .preview-actions .primary { background: var(--accent); color: var(--canvas); }
+.file-browser .text-editor { width: 100%; min-height: 0; flex: 1; resize: none; background: var(--terminal); color: var(--text); font: 14px/1.6 'Cascadia Code',monospace; padding: 16px; tab-size: 4; border: none; outline: none; white-space: pre; overflow: auto; user-select: text; }
+.preview-feedback { font-size: 13px; padding: 10px 16px; color: var(--accent); background: var(--raised); overflow-wrap: anywhere; }
+.preview-feedback button { margin-left: 10px; }
+.file-browser .file-preview-modal > header { gap: 8px; flex-wrap: wrap; }
+.file-browser .file-preview-modal > header > div:first-child { min-width: 0; flex: 1 1 110px; }
+.file-preview-modal h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.transfer-button { flex: none; justify-content: center; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: #bbcee1; }
+.transfer-button.pending, .transfer-button:hover { color: var(--accent); }
+.transfer-button b { background: var(--selected); padding: 0 4px; border-radius: 5px; }
+.status .transfer-button { padding-inline: 4px; }
+.scenery .transfer-button { position: absolute; left: 4%; top: 10%; background: #0c1928c9; border: 1px solid var(--edge); padding: 4px 10px; border-radius: 7px; }
+@media (max-width: 720px), (pointer: coarse) {
+  .scenery .transfer-button { top: 10px; }
+}
+.file-browser .transfer-summary { display: flex; gap: 10px; width: 100%; background: var(--selected); border-color: #315854; color: var(--accent); }
+.transfer-summary span { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.transfer-summary strong { flex: none; font-size: 12px; }
+.transfer-summary progress { width: 20%; height: 7px; accent-color: var(--accent); }
+.app-dialog.transfer-center { width: min(560px, 96vw); }
+.transfer-center header { margin-bottom: 4px; }
+.transfer-counts button { color: var(--accent); font-size: 13px; padding-block: 5px; }
+.transfer-center ul { padding: 0; margin: 0; list-style: none; }
+.transfer-item { border: 1px solid var(--line); background: var(--canvas); padding: 13px; border-radius: 9px; overflow-wrap: anywhere; }
+.transfer-item + .transfer-item { margin-top: 10px; }
+.transfer-heading { margin-bottom: 7px; }
+.transfer-heading > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.transfer-heading small { color: var(--muted); margin-left: auto; flex: none; }
+.transfer-item.failed small, .transfer-actions .danger { color: var(--danger); }
+.transfer-item.ready small, .transfer-item.running small, .transfer-item.done small { color: var(--accent); }
+.transfer-source { color: var(--muted); user-select: text; font-size: 12px; }
+.transfer-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.transfer-actions:empty { display: none; }
+.transfer-actions button { padding: 6px 9px; }
+.transfer-item .download-status { margin: 12px 0 6px; padding: 10px; }
+.transfer-item .download-filename { display: none; }
+@media (max-width: 850px) {
+  .file-browser .files-row { grid-template-columns: 18px minmax(0,1fr) 70px 124px; gap: 6px; padding: 8px; }
+  .file-browser .files-date, .file-browser .files-actions span { display: none; }
+  .file-browser .files-actions button { width: 36px; height: 36px; }
+}
+@media (max-width: 600px) {
+  .file-browser .files-header { padding: 10px; gap: 8px; }
+  .file-browser .files-header h1 { font-size: 15px; }
+  .file-browser .files-header button { padding: 8px; font-size: 12px; gap: 4px; }
+  .file-browser .files-content { padding: 12px 10px; }
+  .file-browser .files-tools { gap: 6px; }
+  .file-browser .files-tools button { padding: 8px; gap: 4px; font-size: 12px; }
+  .file-browser .files-tools button:last-child { margin-left: 0; }
+  .file-browser .files-row { grid-template-columns: 18px minmax(0, 1fr) auto; row-gap: 0; }
+  .file-browser .files-row > input, .file-browser .files-actions { grid-row: 1 / 3; }
+  .file-browser .files-row > input { grid-column: 1; }
+  .file-browser .files-actions { grid-column: 3; gap: 3px; }
+  .file-browser .files-size { grid-row: 2; grid-column: 2; margin-left: 25px; font-size: 11px; }
+  .file-browser .files-name { padding-block: 0; }
+  .file-browser .file-preview-modal > header { padding: 10px; }
+  .file-browser .file-preview-modal h2 { font-size: 14px; }
+  .file-browser .preview-actions button { padding: 7px; font-size: 12px; }
+  .file-browser .text-editor { font-size: 16px; padding: 10px; }
+  .file-browser .temp-stats { flex-wrap: wrap; }
+  .file-browser .files-path { gap: 5px; }
+  .file-browser .files-path button { padding: 9px; flex-shrink: 0; }
+  .status .transfer-button { min-height: 27px; }
+  .status > span:first-of-type { flex: 1; min-width: 0; }
+  .transfer-center .download-details { flex-wrap: wrap; gap: 5px; }
+}

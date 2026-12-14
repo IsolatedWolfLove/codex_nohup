@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { byName } = vi.hoisted(() => ({ byName: vi.fn() }));
 vi.mock('@wailsio/runtime', () => ({ Call: { ByName: byName } }));
-import { downloadAndroidFile, downloadAndroidFolder } from './android-download';
+import { downloadAndroidFile, downloadAndroidFolder, saveAndroidDownload } from './android-download';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
@@ -21,6 +21,15 @@ function setup() {
 }
 
 describe('Android native file export', () => {
+  it('exports a completed background item by token without starting another download', async () => {
+    const { saveFile, result } = setup();
+    const pending = saveAndroidDownload('completed');
+    await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce());
+    expect(byName).toHaveBeenCalledExactlyOnceWith('main.App.SaveDownload', 'completed');
+    expect(saveFile).toHaveBeenCalledWith('completed', '/private/sftp-downloads/download-token/report.pdf');
+    result('completed', 'content://documents/report.pdf');
+    await expect(pending).resolves.toBe('content://documents/report.pdf');
+  });
   it('waits for the matching system export result and returns the document URI', async () => {
     const { saveFile, result } = setup();
     const stages: unknown[] = [];

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Terminal } from '@xterm/xterm';
-import { ClipboardPaste, Copy, Search } from 'lucide-react';
+import { ClipboardPaste, Copy, Download, FolderOpen, Search } from 'lucide-react';
+import { terminalPath, type FileAction } from './remote-paths';
 import { desktop } from './desktop-api';
 import { Dialog } from './TerminalTools';
 import { CopyMode, type Snapshot } from './CopyMode';
@@ -20,6 +21,7 @@ export function useTerminalClipboard(
   item: OpenTerminal, server: string, scope: string, focused: boolean,
   terminal: RefObject<Terminal | null>, reset: () => void,
   upload: (data: string) => Promise<void>,
+  onFile?: FileAction,
 ) {
   const { options, access, grant } = useCopyOptions(scope);
   const [notice, setNotice] = useState('');
@@ -166,6 +168,7 @@ export function useTerminalClipboard(
     if (remember && !grant('allow')) { hint('未能保存授权，请重试'); return; }
     void copy(request);
   }
+  const remotePath = menu && onFile ? terminalPath(menu.snapshot.text, menu.snapshot.offset, menu.selected) : '';
   const ui = <>
     {pinned && !snapshot && <button className="copy-pinned" title="取消原选区 (Esc)" onClick={() => control.current?.clear()}>
       已固定原选区 · {pinned}　×
@@ -181,6 +184,11 @@ export function useTerminalClipboard(
         if (value) handleCopy(value); else { setMenu(null); hint('未识别到代码块，请选择代码后复制'); }
       }}>复制代码块</button>
       <button role="menuitem" onClick={() => { setMenu(null); terminal.current?.selectAll(); terminal.current?.focus(); }}>全选</button>
+      {remotePath && onFile && <>
+        <hr/>
+        <button role="menuitem" title={remotePath} onClick={() => { setMenu(null); onFile(remotePath, false); }}><FolderOpen size={15}/>用 SFTP 打开或预览</button>
+        <button role="menuitem" title={remotePath} onClick={() => { setMenu(null); onFile(remotePath, true); }}><Download size={15}/>下载此路径</button>
+      </>}
       <hr/>
       <button role="menuitem" onClick={() => pasteClipboard()}><ClipboardPaste size={15}/>粘贴<kbd>Ctrl ⇧ V</kbd></button>
       <button role="menuitem" onClick={() => pasteClipboard(true)}>粘贴为纯文本</button>
@@ -189,7 +197,7 @@ export function useTerminalClipboard(
       <button role="menuitem" disabled={!menu.selected} onClick={() => { setSnapshot({ ...menu.snapshot, query: menu.selected }); setMenu(null); }}><Search size={15}/>搜索选中文字</button>
       <button role="menuitem" onClick={() => { setSnapshot(menu.snapshot); setMenu(null); }}>进入复制模式</button>
     </div>, document.body)}
-    {snapshot && <CopyMode snapshot={snapshot} title={server + ' · ' + tabDescription(item)} tmuxId={item.backend === 'tmux' ? item.id : undefined}
+    {snapshot && <CopyMode snapshot={snapshot} title={server + ' · ' + tabDescription(item)} tmuxId={item.backend === 'tmux' ? item.id : undefined} onFile={onFile}
       options={options} copy={copy} notice={notice} close={() => {
         setSnapshot(null);
         if (!snapshot.touch && import.meta.env.MODE !== 'android') restoreFocus();

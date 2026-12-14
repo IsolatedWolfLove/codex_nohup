@@ -50,6 +50,8 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 	}
 	// Use a private directory per upload to retain the original name without collisions.
 	suffix := uuid.NewString()
+	c.writingTemp.Store(suffix, true)
+	defer c.writingTemp.Delete(suffix)
 	cmd := "umask 077; d=\"$HOME/.local/share/nohop-codex/uploads/" + suffix + "\"; mkdir -p \"$d\" && printf '%s' \"$d\""
 	if conn.info.Platform == "windows" {
 		cmd = psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\uploads\\" + suffix + "'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")

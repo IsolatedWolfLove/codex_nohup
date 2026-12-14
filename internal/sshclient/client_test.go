@@ -166,12 +166,13 @@ func TestHostKeyTrust(t *testing.T) {
 }
 
 type fakeServer struct {
-	listener    net.Listener
-	mu          sync.Mutex
-	commands    []string
-	connections []*ssh.ServerConn
-	runCommand  func(string) (string, error)
-	aiStream    func(ssh.Channel)
+	listener       net.Listener
+	mu             sync.Mutex
+	commands       []string
+	connections    []*ssh.ServerConn
+	runCommand     func(string) (string, error)
+	aiStream       func(ssh.Channel)
+	resourceStream func(ssh.Channel)
 }
 
 func startSSH(t *testing.T, public ssh.PublicKey) *fakeServer {
@@ -246,10 +247,13 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 			f.commands = append(f.commands, cmd)
 			runner := f.runCommand
 			stream := f.aiStream
+			resourceStream := f.resourceStream
 			f.mu.Unlock()
 			req.Reply(true, nil)
 			status := uint32(0)
 			switch {
+			case resourceStream != nil && cmd == "exec sh -c "+quoteSh(linuxResources):
+				resourceStream(channel)
 			case stream != nil && cmd == "exec python3 -I -u -c "+quoteSh(aiListener):
 				stream(channel)
 			case runner != nil && strings.Contains(cmd, "tmux ") && !strings.Contains(cmd, "attach-session"):

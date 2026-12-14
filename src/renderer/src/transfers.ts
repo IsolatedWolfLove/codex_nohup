@@ -1,0 +1,261 @@
+import type { DownloadProgress } from '../../shared/contracts';
+import type { DesktopApi } from '../../shared/desktop-api';
+import { readDownloadTask, saveDownloadTask } from './file-preview';
+
+export interface TransferServer { id: string; name: string; scope: string }
+export type TransferKind = 'upload' | 'download' | 'folder';
+export type TransferState = 'queued' | 'running' | 'cancelling' | 'paused' | 'failed' | 'ready' | 'saving' | 'discarding' | 'done';
+export interface Transfer {
+  id: string;
+  server: TransferServer;
+  path: string;
+  kind: TransferKind;
+  state: TransferState;
+  staged?: boolean;
+  progress?: DownloadProgress;
+  error?: string;
+  destination?: string;
+}
+
+type Bridge = Pick<DesktopApi, 'stageDownload' | 'saveDownload' | 'selectUploads' | 'resumeUpload' | 'cancelDownload' |
+  'forgetDownload' | 'forgetUpload' | 'onDownloadProgress'>;
+const storageKey = 'nohop.transfers.v1';
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+export const inProgress = (task: Transfer) => ['running', 'saving', 'cancelling'].includes(task.state);
+export const transferName = (task: Transfer) => (task.path.split('/').pop() || task.path) + (task.kind === 'folder' ? '.zip' : '');
+
+function restore(raw: string | null): Transfer[] {
+  const saved = JSON.parse(raw ?? '[]');
+  const tasks: Transfer[] = [];
+  const seen = new Set<string>();
+  if (!Array.isArray(saved)) return tasks;
+  for (const record of saved) {
+    if (!record || typeof record.id !== 'string' || !record.id || seen.has(record.id) || typeof record.path !== 'string' ||
+        !['download', 'folder', 'upload'].includes(record.kind) || typeof record.server?.id !== 'string' ||
+        typeof record.server?.name !== 'string' || typeof record.server?.scope !== 'string') continue;
+    const { id, path, kind, server } = record;
+    const staged = record.staged === true && kind !== 'upload';
+    // No automatic replays of file writes from localStorage on app launch.
+    tasks.push({ id, path, kind, server, staged, state: staged ? 'ready' : 'paused' });
+    seen.add(id);
+  }
+  return tasks;
+}
+
+// The workspace owns one queue. Pages subscribe to snapshots and never own
+// transfer lifetimes. One SFTP transfer runs at a time; native export can run
+// alongside it but only one system document picker may be active.
+export class TransferQueue {
+  private items: Transfer[] = [];
+  private listeners = new Set<() => void>();
+  private servers: TransferServer[] = [];
+  private migrated = new Set<string>();
+  private running = '';
+  private saving = '';
+  private picking = false;
+  private loaded = false;
+  warning = '';
+  onReady?: (task: Transfer) => void;
+  onUploaded?: (task: Transfer) => void;
+
+  constructor(private api: Bridge) {}
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  snapshot = () => this.items;
+  connect() {
+    if (!this.loaded) {
+      this.loaded = true;
+      try { this.items = restore(localStorage.getItem(storageKey)); }
+      catch { this.warning = '无法读取传输记录'; }
+      this.publish();
+    }
+    return this.api.onDownloadProgress(progress => {
+      if (progress.requestId !== this.running && progress.requestId !== this.saving) return;
+      const task = this.find(progress.requestId);
+      if (task && inProgress(task)) this.update(task.id, { progress: { ...task.progress, ...progress } }, false);
+    });
+  }
+  setServers(servers: TransferServer[]) {
+    this.servers = servers;
+    for (const server of servers) {
+      if (this.migrated.has(server.id)) continue;
+      this.migrated.add(server.id);
+      const legacy = readDownloadTask(server.id);
+      if (!legacy) continue;
+      if (!this.find(legacy.id)) {
+        this.items = [...this.items, { id: legacy.id, path: legacy.path, kind: legacy.folder ? 'folder' : 'download', server, state: 'paused' }];
+      }
+      try { this.persist(); saveDownloadTask(server.id, null); }
+      catch { this.warning = '无法迁移旧下载记录'; }
+    }
+    this.items = this.items.map(task => {
+      if (task.state !== 'queued' || this.online(task)) return task;
+      return { ...task, state: 'paused', error: '连接已断开' };
+    });
+    this.publish();
+    this.pump();
+  }
+  private find(id: string) { return this.items.find(task => task.id === id); }
+  private connected(task: Transfer) {
+    return this.servers.find(s => s.id === task.server.id && s.scope === task.server.scope);
+  }
+  // A manually reconnected host gets a new connection ID. Only allow explicit
+  // retries with an unambiguous match. Go verifies the actual server as well.
+  private match(task: Transfer) {
+    const exact = this.connected(task);
+    if (exact) return exact;
+    const matches = this.servers.filter(s => s.scope === task.server.scope);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  online(task: Transfer) { return !!this.connected(task); }
+  canRetry(task: Transfer) { return !!this.match(task); }
+  private persist() {
+    const tasks = this.items.filter(t => t.state !== 'done').map(({ id, server, path, kind, staged }) => ({ id, server, path, kind, staged }));
+    if (tasks.length) localStorage.setItem(storageKey, JSON.stringify(tasks));
+    else localStorage.removeItem(storageKey);
+  }
+  private publish(save = false) {
+    if (save) {
+      try { this.persist(); this.warning = ''; }
+      catch { this.warning = '无法保存最新传输记录，请检查本机存储空间'; }
+    }
+    for (const listener of this.listeners) listener();
+  }
+  private update(id: string, patch: Partial<Transfer>, persist = true) {
+    this.items = this.items.map(t => t.id === id ? { ...t, ...patch } : t);
+    this.publish(persist);
+  }
+  private enqueue(batch: Transfer[]) {
+    if (!batch.length) return;
+    const before = this.items;
+    this.items = [...before, ...batch];
+    try { this.persist(); }
+    catch { this.items = before; throw new Error('无法保存传输记录，请检查本机存储空间'); }
+    this.publish();
+    this.pump();
+  }
+  download(server: TransferServer, files: { path: string; isDir: boolean }[]) {
+    const batch: Transfer[] = [];
+    const pending = new Set(this.items.filter(t => t.state !== 'done' && t.server.id === server.id)
+      .map(t => t.kind + ':' + t.path));
+    if (!this.servers.some(s => s.id === server.id && s.scope === server.scope)) throw new Error('服务器已断开，请重新连接后下载');
+    for (const file of files) {
+      const kind = file.isDir ? 'folder' : 'download';
+      const key = kind + ':' + file.path;
+      if (!file.path || pending.has(key)) continue;
+      pending.add(key);
+      batch.push({ server, id: crypto.randomUUID(), kind, path: file.path, state: 'queued' });
+    }
+    if (!batch.length) throw new Error('文件已在传输中心，请查看或继续原任务');
+    this.enqueue(batch);
+    return batch.length;
+  }
+  async upload(server: TransferServer, dir: string) {
+    if (this.picking || this.saving) throw new Error('请先完成当前文件选择');
+    this.picking = true;
+    try {
+      const files = await this.api.selectUploads(server.id, dir);
+      const batch: Transfer[] = files.map(file => ({
+        id: file.id, server, kind: 'upload', path: dir.replace(/\/$/, '') + '/' + file.name,
+        state: this.servers.some(s => s.id === server.id && s.scope === server.scope) ? 'queued' : 'paused',
+      }));
+      try { this.enqueue(batch); }
+      catch (err) {
+        await Promise.allSettled(batch.map(t => this.api.forgetUpload(server.id, t.id, false)));
+        throw err;
+      }
+      return files.length;
+    } finally { this.picking = false; }
+  }
+  private pump() {
+    if (this.running) return;
+    const task = this.items.find(t => t.state === 'queued' && this.online(t));
+    if (!task) return;
+    this.running = task.id;
+    this.update(task.id, { state: 'running', error: undefined, progress: undefined });
+    void this.run(task);
+  }
+  private async run(task: Transfer) {
+    const { id, server, kind, path } = task;
+    try {
+      if (kind === 'upload') {
+        const destination = await this.api.resumeUpload(server.id, id);
+        this.update(id, { state: 'done', destination });
+        this.onUploaded?.(task);
+      } else {
+        await this.api.stageDownload(server.id, path, id, kind === 'folder');
+        const cancelled = this.find(id)?.state === 'cancelling';
+        this.update(id, { state: 'ready', staged: true, progress: undefined });
+        if (!cancelled && !this.items.some(t => t.state === 'queued')) this.onReady?.(this.find(id)!);
+      }
+    } catch (error) {
+      const paused = this.find(id)?.state === 'cancelling';
+      this.update(id, { state: paused ? 'paused' : 'failed', error: paused ? undefined : message(error) });
+    } finally {
+      this.running = '';
+      this.pump();
+    }
+  }
+  async save(id: string) {
+    const task = this.find(id);
+    if (task?.state !== 'ready' || this.saving || this.picking) return;
+    this.saving = id;
+    this.update(id, { state: 'saving', error: undefined, progress: { requestId: id, stage: 'choosing' } });
+    try {
+      const destination = await this.api.saveDownload(id);
+      if (!destination) {
+        this.update(id, { state: 'ready', progress: undefined });
+        return;
+      }
+      // Keep a visible cleanup action if local cache removal failed.
+      try {
+        await this.api.forgetDownload(id);
+        this.update(id, { state: 'done', destination, staged: false, progress: undefined });
+      } catch (error) {
+        this.update(id, { state: 'ready', destination, error: '已保存，缓存清理失败 · ' + message(error) });
+      }
+    } catch (error) {
+      this.update(id, { state: 'ready', error: this.find(id)?.state === 'cancelling' ? undefined : message(error), progress: undefined });
+    } finally { this.saving = ''; }
+  }
+  retry(id: string) {
+    const task = this.find(id);
+    if (!task || !['paused', 'failed'].includes(task.state)) return;
+    const server = this.match(task);
+    if (!server) return;
+    this.update(id, { state: 'queued', server, error: undefined, progress: undefined });
+    this.pump();
+  }
+  async pause(id: string) {
+    const task = this.find(id);
+    if (!task) return;
+    if (task.state === 'queued') { this.update(id, { state: 'paused' }); return; }
+    if (task.state !== 'running' && task.state !== 'saving') return;
+    this.update(id, { state: 'cancelling' });
+    try { await this.api.cancelDownload(id); }
+    catch (error) {
+      if (this.find(id)?.state === 'cancelling') this.update(id, { state: task.state, error: message(error) });
+    }
+  }
+  async discard(id: string, removePartial = true) {
+    const task = this.find(id);
+    if (!task || inProgress(task) || task.state === 'discarding') return;
+    this.update(id, { state: 'discarding' });
+    try {
+      if (task.state !== 'done') {
+        if (task.kind === 'upload') await this.api.forgetUpload(this.match(task)?.id ?? task.server.id, id, removePartial);
+        else await this.api.forgetDownload(id);
+      }
+      this.items = this.items.filter(t => t.id !== id);
+      this.publish(true);
+    } catch (error) { this.update(id, { state: task.state === 'queued' ? 'paused' : task.state, error: message(error) }); }
+    this.pump();
+  }
+  clearDone() {
+    this.items = this.items.filter(task => task.state !== 'done');
+    this.publish();
+  }
+}

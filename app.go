@@ -267,6 +267,30 @@ func (a *App) ListFiles(id, dir string) (sshclient.RemoteDirectory, error) {
 	return c.ListFiles(dir)
 }
 
+func (a *App) TerminalDirectory(id string) (string, error) {
+	c, tid, err := a.terminalClient(id)
+	if err != nil {
+		return "", err
+	}
+	return c.TerminalDirectory(tid)
+}
+
+func (a *App) FileMetadata(id, remote string) (sshclient.RemoteFile, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return sshclient.RemoteFile{}, err
+	}
+	return c.FileMetadata(a.ctx, remote)
+}
+
+func (a *App) SaveTextFile(id, remote, version, text string) (string, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return "", err
+	}
+	return c.SaveTextFile(a.ctx, remote, version, text)
+}
+
 func (a *App) DownloadFile(id, remote, requestID string) (string, error) {
 	return a.download(id, remote, requestID, false)
 }
@@ -277,6 +301,20 @@ func (a *App) ListPortForwards(id string) ([]sshclient.PortForward, error) {
 		return nil, err
 	}
 	return c.ListPortForwards(), nil
+}
+
+func (a *App) SampleResources(id, key string) (sshclient.ResourceSample, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return sshclient.ResourceSample{}, err
+	}
+	return c.SampleResources(key)
+}
+
+func (a *App) StopResources(id, key string) {
+	if c, err := a.client(id); err == nil {
+		c.StopResources(key)
+	}
 }
 func (a *App) StartPortForward(id string, input sshclient.PortForwardInput) (sshclient.PortForward, error) {
 	c, err := a.client(id)
