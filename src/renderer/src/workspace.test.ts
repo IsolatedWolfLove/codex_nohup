@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readWorkspace, reconnectDelay, safeConnection, suggestSessionName } from './workspace';
+import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, suggestSessionName, tabDescription, tabLabel, updateTab, type SavedTab } from './workspace';
 import type { ConnectInput } from '../../shared/contracts';
 
 const input: ConnectInput = { connectionId: 'server-a', host: 'example.com', port: 22, username: 'user', authMethod: 'privateKey', privateKeyPath: '/keys/work', password: 'secret-password', passphrase: 'secret-passphrase' };
@@ -19,6 +19,7 @@ describe('workspace persistence', () => {
     expect(saved?.selected).toBe('server-b');
     expect(saved?.active).toBe('two');
     expect(saved?.layout).toBe('columns');
+    expect(saved?.collapsedGroups).toEqual([]);
   });
   it('discards invalid data and orphaned tabs', () => {
     expect(readWorkspace('{')).toBeNull();
@@ -31,6 +32,49 @@ describe('workspace persistence', () => {
   });
   it('backs off reconnection attempts with a 30 second ceiling', () => {
     expect([0, 1, 2, 3, 4, 5, 20].map(reconnectDelay)).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+});
+
+describe('tab names and groups', () => {
+  const tabs: SavedTab[] = [
+    { key: 'one', connectionId: 'server-a', name: 'work', cwd: '/work' },
+    { key: 'two', connectionId: 'server-a', name: 'other', cwd: '' },
+    { key: 'three', connectionId: 'server-b', name: 'work', cwd: '/logs', label: '日志', group: '训练' },
+  ];
+
+  it('saves only local display metadata and ignores unknown or stale data on restore', () => {
+    const live = { ...tabs[0], id: 'old-terminal', backend: 'tmux', label: ' 主模型\n ', group: ' 训练 ', password: 'secret' };
+    const stored = savedTab(live);
+    expect(stored).toEqual({ ...tabs[0], label: '主模型', group: '训练' });
+    const saved = readWorkspace(JSON.stringify({
+      servers: [input], tabs: [live, { ...tabs[1], label: 42, group: {} }], collapsedGroups: ['训练', '旧分组', false],
+    }))!;
+    expect(saved.tabs).toEqual([stored, tabs[1]]);
+    expect(saved.collapsedGroups).toEqual(['训练']);
+    expect(tabDescription(saved.tabs[0])).toBe('训练 · 主模型 · work');
+    expect(tabLabel(saved.tabs[1])).toBe('other');
+  });
+
+  it('groups tabs across servers without changing pane order or session identities', () => {
+    const revised = updateTab(tabs, 'one', '主模型', '训练', false);
+    expect(revised.map(({ key, name, connectionId, cwd }) => [key, name, connectionId, cwd]))
+      .toEqual(tabs.map(({ key, name, connectionId, cwd }) => [key, name, connectionId, cwd]));
+    expect(groupTabs(revised)).toEqual([
+      { name: '训练', items: [revised[0], revised[2]] }, { items: [revised[1]] },
+    ]);
+    expect(revised[2]).toBe(tabs[2]);
+    expect(tabLabel(tabs[0])).toBe('work');
+  });
+
+  it('supports moving a single tab, renaming a group, and dissolving it without changing sibling labels', () => {
+    const grouped = updateTab(tabs, 'one', '主模型', '训练', false);
+    expect(updateTab(grouped, 'one', '', '', false)).toEqual(tabs);
+    const renamed = updateTab(grouped, 'three', '日志', '实验', true);
+    expect(renamed.map(t => t.group)).toEqual(['实验', undefined, '实验']);
+    const cleared = updateTab(renamed, 'one', ' ', '', true);
+    expect(cleared.map(t => t.group)).toEqual([undefined, undefined, undefined]);
+    expect(cleared.map(tabLabel)).toEqual(['work', 'other', '日志']);
+    expect(updateTab(cleared, 'missing', 'ignored', 'ignored', true)).toBe(cleared);
   });
 });
 

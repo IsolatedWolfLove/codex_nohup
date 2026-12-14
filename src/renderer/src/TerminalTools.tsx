@@ -1,5 +1,7 @@
+import { CopySettings } from './CopySettings';
+import { openCopyMode } from './terminal-copy-events';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Columns2, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
+import { ClipboardList, Columns2, Copy, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
 import type { PredictionMode } from './terminal-prediction';
 import type { Layout } from './workspace';
 
@@ -8,7 +10,7 @@ export function Dialog({ title, children, close, busy }: { title: string; childr
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    const input = dialog.querySelector('input:not([type=range])');
+    const input = dialog.querySelector('input:not([type=range]):not([type=checkbox])');
     if (input instanceof HTMLInputElement) { input.focus(); input.select(); }
     return () => dialog.close();
   }, []);
@@ -22,6 +24,10 @@ export function Dialog({ title, children, close, busy }: { title: string; childr
 }
 
 interface Tools {
+  activity: ReactNode;
+  server: string;
+  scope: string;
+  terminalId?: string;
   remote: boolean;
   files: () => void;
   forwards: () => void;
@@ -47,6 +53,10 @@ export function TerminalTools(props: Tools) {
   return <div className="layout-toolbar">
     <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span></button>
     <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span></button>
+    <button title="复制模式 (Ctrl+Shift+Space)" aria-label="复制模式" disabled={!props.terminalId} onClick={() => openCopyMode(props.terminalId!)}><Copy size={16}/><span>复制模式</span></button>
+    <button title="剪贴板历史 (Ctrl+Shift+H)" aria-label="剪贴板历史" disabled={!props.terminalId}
+      onClick={() => window.dispatchEvent(new CustomEvent('nohop:history', { detail: props.terminalId }))}><ClipboardList size={16}/></button>
+    {props.activity}
     <div className="segments" role="group" aria-label="终端布局">
       {layouts.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label} aria-pressed={props.layout === value}
         onClick={() => { props.setLayout(value); props.onReturn(); }}><Icon size={15}/></button>)}
@@ -66,6 +76,7 @@ export function TerminalTools(props: Tools) {
           <option value="solid">极速纯色</option><option value="image">晚霞壁纸</option>
         </select></label>
         {!props.lowLatency && <label>背景遮罩<input type="range" min="15" max="90" value={props.shade} onChange={event => props.setShade(Number(event.target.value))}/><output>{props.shade}%</output></label>}
+        <CopySettings key={props.scope} scope={props.scope} server={props.server}/>
         <small>设置自动保存在当前设备。</small>
       </div>
     </Dialog>}

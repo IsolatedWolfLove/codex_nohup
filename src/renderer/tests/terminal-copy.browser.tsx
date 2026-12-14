@@ -1,0 +1,191 @@
+import { Terminal } from '@xterm/xterm';
+import { useLayoutEffect, useRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { desktop } from '../src/desktop-api';
+import { useTerminalClipboard } from '../src/use-terminal-clipboard';
+import { clipboardHistory } from '../src/clipboard-history';
+import { TerminalDrop } from '../src/TerminalDrop';
+import type { TerminalDrop as Drop } from '../../shared/contracts';
+
+const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+function check(value: unknown, message: string) { if (!value) throw Error(message); }
+
+export async function runCopyTests(surface: HTMLElement) {
+  const scenarios: string[] = [], sent: string[] = [], copies: string[] = [];
+  const original = desktop.clipboardSetText;
+  const runtime = window.runtime;
+  let drop: ((data: Drop) => void) | undefined;
+  window.runtime = { EventsOn: (name, listener) => {
+    if (name === 'terminal:drop') drop = listener;
+    return () => { drop = undefined; };
+  } };
+  desktop.clipboardSetText = async value => { copies.push(value); };
+  const item = { key: 'test', id: 'sample', connectionId: 'example', name: 'test', backend: 'local', cwd: '' };
+  const t = new Terminal({ cols: 48, rows: 10, fontSize: 16 });
+  t.open(surface);
+  t.onData(value => sent.push(value));
+  const mount = document.createElement('div');
+  document.body.appendChild(mount);
+  const root = createRoot(mount);
+  let binding: ReturnType<ReturnType<typeof useTerminalClipboard>['bind']>;
+  function Fixture({ focused = true }: { focused?: boolean }) {
+    const ref = useRef<Terminal | null>(t);
+    const clipboard = useTerminalClipboard(item, 'Example', 'test', focused, ref, () => {}, async () => {});
+    useLayoutEffect(() => {
+      binding = clipboard.bind(t, surface);
+      return () => binding.dispose();
+    }, [clipboard.bind]);
+    return <>{clipboard.ui}<TerminalDrop id={item.id} backend={item.backend} terminal={ref} reset={() => {}}/></>;
+  }
+  const output = (data: string) => new Promise<void>(resolve => t.write(data, resolve));
+  const key = (key: string, code: string, keyCode: number, shiftKey = false) => {
+    for (const type of ['keydown', 'keyup']) t.textarea!.dispatchEvent(new KeyboardEvent(type, {
+      key, code, keyCode, which: keyCode, ctrlKey: code !== 'Escape', shiftKey, bubbles: true, cancelable: true,
+    }));
+  };
+  const mouse = (type: string, col: number, shiftKey = false, button = 0) => {
+    const screen = surface.querySelector('.xterm-screen')!;
+    const r = screen.getBoundingClientRect();
+    screen.dispatchEvent(new MouseEvent(type, { clientX: r.left + (col + 0.18) * r.width / t.cols,
+      clientY: r.top + r.height / t.rows / 2, detail: 1, shiftKey, bubbles: true, cancelable: true,
+      button, buttons: type === 'mouseup' ? 0 : button === 2 ? 2 : 1 }));
+  };
+  try {
+    flushSync(() => root.render(<Fixture/>));
+    t.focus();
+    await output('first line\r\n~~~js\r\nconst x = 1;\r\n~~~');
+    mouse('mousedown', 0); mouse('mousemove', 5); mouse('mouseup', 5);
+    await frame();
+    check(copies.length === 1 && copies[0] === 'first', 'A drag must copy once on release');
+    key('c', 'KeyC', 67);
+    key('C', 'KeyC', 67, true);
+    key('Insert', 'Insert', 45);
+    await frame();
+    check(copies.length === 4 && copies.every(v => v === 'first') && !sent.length, 'Selection shortcuts must not send ETX');
+    key('Escape', 'Escape', 27); key('c', 'KeyC', 67);
+    check(!t.hasSelection() && sent.join('') === '\x03', 'Esc must cancel selection, then Ctrl+C must interrupt');
+    sent.length = copies.length = 0;
+    scenarios.push('Mouse release copies once, Ctrl+C and Esc respect the selection');
+
+    await output('\x1b[?1000h\x1b[?1006h');
+    mouse('mousedown', 0, true); mouse('mousemove', 5, true); mouse('mouseup', 5, true);
+    mouse('mousedown', 2, false, 2); mouse('contextmenu', 2, false, 2);
+    await frame();
+    check(!sent.length && copies.join(',') === 'first,first', 'Shift drag and right click must not reach a mouse-tracking TUI');
+    mouse('contextmenu', 2, true, 2);
+    await frame();
+    await output('\x1b[Hother line');
+    await frame();
+    check(!t.hasSelection() && mount.querySelector('.copy-pinned'), 'Redraw must remove a misleading highlight');
+    document.querySelector<HTMLButtonElement>('.terminal-context-menu button')!.click();
+    key('c', 'KeyC', 67);
+    await frame();
+    check(!sent.length && copies.join(',') === 'first,first,first,first', 'Redraw must preserve menu and keyboard copy text');
+    key('Escape', 'Escape', 27);
+    scenarios.push('Forced selection with TUI mouse reporting and a stable selection through redraws');
+
+    key(' ', 'Space', 32, true);
+    await frame();
+    const modal = mount.querySelector('.copy-mode[open]')!;
+    await output('\x1b[Hnew output');
+    check(modal.querySelector('pre')?.textContent?.startsWith('other line'), 'Copy mode must hold a snapshot while SSH output continues');
+    const find = modal.querySelector('input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(find, 'line');
+    find.dispatchEvent(new Event('input', { bubbles: true }));
+    await frame();
+    check(window.getSelection()?.toString() === 'line', 'Snapshot search must select the result');
+    modal.querySelector<HTMLButtonElement>('footer .primary')!.click();
+    modal.querySelectorAll<HTMLButtonElement>('footer button')[2].click();
+    await frame();
+    check(copies.slice(-2).join(',') === 'line,const x = 1;', 'Copy mode selection and fenced code');
+    modal.querySelector<HTMLButtonElement>('header .icon')!.click();
+    await frame();
+    scenarios.push('Frozen copy mode, literal search and code block extraction');
+
+    const paste = () => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'one\ntwo');
+      t.textarea!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    };
+    paste(); await frame();
+    check(!sent.length && mount.querySelector('.app-dialog[open]'), 'Native multiline paste must wait for confirmation');
+    mount.querySelector<HTMLButtonElement>('.app-dialog .secondary')!.click();
+    await frame(); paste(); await frame();
+    check(!sent.length, 'Cancelled paste must not send input');
+    mount.querySelector<HTMLButtonElement>('.app-dialog .primary')!.click();
+    await frame();
+    check(sent.join('') === 'one\rtwo', 'Confirmed paste must use xterm paste processing once');
+    scenarios.push('Native multiline paste waits for confirmation and supports cancellation');
+
+    sent.length = copies.length = 0;
+    const osc = '\x1b]52;c;' + btoa('remote') + '\x07';
+    binding!.startReplay(); await output(osc); binding!.finishReplay();
+    await output('\x1b]52;c;?\x07');
+    await frame();
+    check(!mount.querySelector('.remote-copy') && !copies.length && !sent.length, 'Replay and read requests must have no clipboard effects');
+    flushSync(() => root.render(<Fixture focused={false}/>));
+    await output(osc); await frame();
+    check(!copies.length && !mount.querySelector('.remote-copy'), 'An inactive terminal must not request clipboard access');
+    flushSync(() => root.render(<Fixture/>));
+    await output(osc); await frame();
+    check(!copies.length && mount.querySelector('.remote-copy'), 'Remote writes require approval by default');
+    mount.querySelector<HTMLButtonElement>('.remote-copy .primary')!.click(); await frame();
+    check(copies.join('') === 'remote' && !localStorage.getItem('nohop.osc52.v1.test'), 'One-time approval must not persist');
+    scenarios.push('OSC 52 ignores replay and reads, and prompts for a live write');
+
+    const screen = surface.querySelector('.xterm-screen')!;
+    const bounds = screen.getBoundingClientRect();
+    const touch = new Touch({ identifier: 1, target: screen, clientX: bounds.left + bounds.width / t.cols,
+      clientY: bounds.top + bounds.height / t.rows / 2 });
+    screen.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 520));
+    screen.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true }));
+    await frame();
+    check(window.getSelection()?.toString() === 'new' && mount.querySelectorAll('.copy-handle').length === 2,
+      'Long press must select the touched word with two handles');
+    check(document.activeElement !== t.textarea, 'Touch selection must not focus the terminal keyboard');
+    mount.querySelector<HTMLButtonElement>('.copy-mode header .icon')!.click();
+    await frame();
+    scenarios.push('Touch long press opens a word selection with two handles');
+
+    copies.length = 0;
+    await output('\x1b[?1000l\x1b[?1006l');
+    localStorage.setItem('nohop.copy.v1', JSON.stringify({ autoCopy: false, clearAfterCopy: true }));
+    window.dispatchEvent(new Event('nohop:copy-changed'));
+    await frame();
+    mouse('mousedown', 0); mouse('mousemove', 3); mouse('mouseup', 3);
+    await frame();
+    check(!copies.length && t.hasSelection(), 'Disabling auto-copy must leave a selection without writing');
+    key('c', 'KeyC', 67); await frame();
+    check(copies.join('') === 'new' && !binding!.hasSelection(), 'Clear-after-copy must dismiss a successful selection');
+    scenarios.push('Live preferences control automatic copying and selection clearing');
+
+    sent.length = 0;
+    clipboardHistory.add('one\ntwo');
+    key('H', 'KeyH', 72, true); await frame();
+    mount.querySelector<HTMLButtonElement>('.history-list .primary')!.click();
+    await frame();
+    check(!sent.length && mount.querySelector('.app-dialog[open]'), 'History must not bypass multiline confirmation');
+    mount.querySelector<HTMLButtonElement>('.app-dialog .primary')!.click(); await frame();
+    check(sent.join('') === 'one\rtwo', 'History selection pastes once');
+    scenarios.push('Clipboard history goes through the confirmation dialog');
+
+    sent.length = 0;
+    const job = { id: 'another-tab', request: 'test-drop', file: 'two', number: 2, count: 2,
+      size: 9, sent: 9, done: true, paths: ['one two', 'three'] };
+    drop!(job);
+    drop!({ ...job, id: item.id, done: false });
+    check(!sent.length, 'Another tab or partial upload must not send any input');
+    drop!({ ...job, id: item.id }); await frame();
+    check(sent.join('') === "'one two' 'three' ", 'Only quoted paths may reach the original tab, without Enter');
+    scenarios.push('Native file drop results are routed to their destination without submitting');
+    return scenarios;
+  } finally {
+    root.unmount(); mount.remove(); t.dispose();
+    window.runtime = runtime;
+    clipboardHistory.clear();
+    localStorage.removeItem('nohop.copy.v1');
+    desktop.clipboardSetText = original;
+  }
+}

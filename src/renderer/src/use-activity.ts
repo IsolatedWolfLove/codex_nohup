@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ConnectionInfo } from '../../shared/contracts';
+import { desktop } from './desktop-api';
+import type { OpenTerminal, ServerConnection } from './use-workspace';
+import { tabLabel } from './workspace';
+import { activity, activityLabel, preferences, prefKey, shouldAlert, type Activity, type Phase, type Preferences, type Tool } from './activity';
+
+type Notice = { key: string; id: string; title: string; body: string; at: number; unread: boolean };
+export const monitorKey = (server: ServerConnection) => 'nohop.ai.enabled.' + JSON.stringify([
+  server.input.connectionId, server.info?.host, server.input.port, server.input.username,
+]);
+
+export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], current: string | undefined,
+  visit: (tab: OpenTerminal) => void, report: (message: string) => void) {
+  const [prefs, setPrefs] = useState(preferences);
+  const [records, setRecords] = useState<Notice[]>([]);
+  const [signals, setSignals] = useState<Record<string, Activity>>({});
+  const [toast, setToast] = useState<Notice>();
+  const states = useRef<Record<string, Activity>>({});
+  const lastAlert = useRef(new Map<string, number>());
+  const monitored = useRef(new Set<ConnectionInfo>());
+  const detachedFocus = useRef('');
+  const live = useRef({ servers, tabs, current, visit, report, prefs });
+  live.current = { servers, tabs, current, visit, report, prefs };
+  const change = (patch: Partial<Preferences>) => {
+    const next = { ...live.current.prefs, ...patch };
+    setPrefs(next);
+    try { localStorage.setItem(prefKey, JSON.stringify(next)); } catch { report('通知设置仅在本次运行中生效'); }
+  };
+  useEffect(() => {
+    // Only restore listeners explicitly enabled for this connection on this device.
+    const seen = monitored.current;
+    for (const info of seen) if (!servers.some(s => s.info === info)) seen.delete(info);
+    for (const server of servers) {
+      if (server.info?.platform !== 'linux' || seen.has(server.info)) continue;
+      seen.add(server.info);
+      try { if (localStorage.getItem(monitorKey(server)) !== '1') continue; } catch { continue; }
+      void desktop.configureAI(server.input.connectionId, 'probe', '', '').catch(e => report('恢复 AI 通知失败 · ' + String(e)));
+    }
+  }, [servers, report]);
+
+  useEffect(() => {
+    const ids = new Set(tabs.map(tab => tab.id));
+    for (const id of Object.keys(states.current)) if (!ids.has(id)) {
+      delete states.current[id];
+      lastAlert.current.delete(id);
+    }
+    setSignals({ ...states.current });
+  }, [tabs]);
+  useEffect(() => {
+    const read = () => {
+      if (!document.hasFocus() || !current) return;
+      setRecords(list => list.map(n => n.id === current ? { ...n, unread: false } : n));
+      setToast(n => n?.id === current ? undefined : n);
+    };
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [current]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(undefined), 5600);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  function open(id: string) {
+    const tab = live.current.tabs.find(t => t.id && t.id === id);
+    setToast(undefined);
+    setRecords(list => list.map(n => n.id === id ? { ...n, unread: false } : n));
+    if (tab) live.current.visit(tab);
+    else live.current.report('该终端已关闭或重新连接');
+  }
+  function receive(id: string, tool: Tool, phase: Phase) {
+    const { tabs, servers, current, prefs, report } = live.current;
+    const tab = tabs.find(t => t.id && t.id === id);
+    if (!tab || (tool === 'terminal' && phase !== 'test' && !prefs.terminal)) return;
+    const now = Date.now();
+    const prev = states.current[id];
+    // Structured waiting signals can supplement an agy turn. Plain bells
+    // and test notifications never change the state of an active task.
+    const progress = tool === 'terminal' && (phase === 'waiting' || phase === 'failed');
+    const owner = progress && prev?.tool === 'agy' && ['running', 'background', 'waiting'].includes(prev.phase) ? 'agy' : tool;
+    const event = activity(prev, owner, phase, now);
+    if (!event) return;
+    if (phase !== 'test' && (tool !== 'terminal' || progress)) {
+      states.current[id] = event;
+      setSignals({ ...states.current });
+    }
+    if (['running', 'background', 'cancelled'].includes(phase)) return;
+    const focused = (current === id && document.hasFocus() && document.visibilityState === 'visible') || detachedFocus.current === id;
+    const input = servers.find(s => s.input.connectionId === tab.connectionId)?.input;
+    const title = (input?.alias || input?.host || 'Nohop Codex') + ' · ' + tabLabel(tab);
+    const notice = { id, key: tab.key, title, body: activityLabel(event), at: now, unread: !focused };
+    if (phase !== 'test' && now - (lastAlert.current.get(id) ?? 0) < 2000 && tool === 'terminal') return;
+    lastAlert.current.set(id, now);
+    setRecords(list => [notice, ...list].slice(0, 50));
+    if (!shouldAlert(event, prefs, tab.key, focused)) return;
+    setToast(notice);
+    if (import.meta.env.MODE !== 'android') {
+      void desktop.notifyTerminal(id, title, notice.body, prefs.sound).catch(() => report('系统通知不可用，已保留应用内提醒'));
+    } else if (prefs.android && !window.nohopAlerts?.show(id, title, notice.body)) {
+      report('请检查 Android 系统的通知权限，已保留应用内提醒');
+    }
+  }
+  useEffect(() => {
+    const off = desktop.onTerminalEvent(event => {
+      if (event.type === 'ai') receive(event.terminalId, event.tool, event.phase);
+      if (event.type === 'ai-offline' || event.type === 'disconnected' || event.type === 'exit') {
+        for (const tab of live.current.tabs) {
+          if (event.type === 'exit' ? tab.id === event.terminalId : tab.connectionId === event.connectionId) delete states.current[tab.id];
+        }
+        setSignals({ ...states.current });
+        if (event.type === 'ai-offline') live.current.report('AI 通知连接中断，请在 AI 工具集成中重新检测');
+      }
+    });
+    const click = window.runtime.EventsOn('ai:open', open);
+    const permission = window.runtime.EventsOn('ai:permission', (allowed: boolean) => {
+      change({ android: allowed === true });
+      if (!allowed) live.current.report('未授予通知权限，仍可查看应用内提醒');
+    });
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nohop:activity');
+    if (channel) channel.onmessage = ({ data }) => {
+      if (data.phase) receive(data.id, 'terminal', data.phase);
+      else if (data.focused) {
+        detachedFocus.current = data.id;
+        setRecords(list => list.map(n => n.id === data.id ? { ...n, unread: false } : n));
+      } else if (detachedFocus.current === data.id) detachedFocus.current = '';
+    };
+    return () => { off(); click(); permission(); channel?.close(); };
+  }, []);
+  return { prefs, change, records, signals, open, toast, clear: () => setRecords([]),
+    enableAndroid(enabled: boolean) {
+      if (!enabled) { change({ android: false }); return; }
+      if (window.nohopAlerts?.enabled()) change({ android: true });
+      else if (!window.nohopAlerts?.request()) report('请在 Android 系统设置中允许此应用发送通知');
+    },
+    test: (id: string) => receive(id, 'terminal', 'test') };
+}

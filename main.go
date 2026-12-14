@@ -30,13 +30,16 @@ func main() {
 		Services: []application.Service{application.NewService(backend)},
 		Assets:   application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 	})
-	app.OnShutdown(func() { cancel(); backend.shutdown(ctx) })
+	app.OnShutdown(func() { cancel(); closeNativeAlerts(); backend.shutdown(ctx) })
 	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Linux: application.LinuxWindow{Icon: appIcon},
-		Name:  "workspace", Title: "Nohop Codex", Width: 1180, Height: 760,
+		EnableFileDrop: true,
+		Linux:          application.LinuxWindow{Icon: appIcon},
+		Name:           "workspace", Title: "Nohop Codex", Width: 1180, Height: 760,
 		MinWidth: 820, MinHeight: 560, Frameless: true,
 		BackgroundColour: application.NewRGB(11, 15, 20), URL: "/",
 	})
+	nativeAlerts.window = mainWindow
+	backend.bindFileDrop(mainWindow)
 	mainWindow.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) { app.Quit() })
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

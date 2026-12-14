@@ -62,11 +62,26 @@ export interface TerminalOpened {
 
 export interface TerminalScrollState { lines: number; position: number; rows: number }
 
+export type AITool = 'codex' | 'claude' | 'agy';
+export type AIPhase = 'running' | 'background' | 'waiting' | 'failed' | 'done' | 'cancelled' | 'test';
+export interface AIIntegration { tool: AITool; found: boolean; enabled: boolean; error?: string }
+export interface TerminalDrop { id: string; request: string; file: string; number: number; count: number; size: number; sent: number; done: boolean; paths?: string[]; error?: string }
+
 export type TerminalEvent =
+  | { type: 'latency'; terminalId: string; connectionId: string; latencyMs: number }
+  | { type: 'ai'; terminalId: string; connectionId: string; tool: AITool; phase: AIPhase }
+  | { type: 'ai-offline'; terminalId: string; connectionId: string }
   | { type: 'disconnected'; connectionId: string; terminalId: string }
-  | { type: 'data'; terminalId: string; data: string }
+  | { type: 'data'; terminalId: string; data: string; replay?: boolean }
   | { type: 'exit'; terminalId: string }
   | { type: 'error'; terminalId: string; message: string };
+
+export interface UpdateInfo {
+  tag: string;
+  available: boolean;
+  packages: { name: string; label: string }[];
+  notes: string;
+}
 
 export interface RemoteFile {
  name: string;

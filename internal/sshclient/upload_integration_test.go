@@ -1,6 +1,7 @@
 package sshclient
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net"
@@ -103,5 +104,35 @@ func TestUploadImageOverSFTP(t *testing.T) {
 	files, _ := os.ReadDir(dir)
 	if len(files) != 1 {
 		t.Fatal("unexpected leftover upload files")
+	}
+}
+
+func TestDropFileOverSFTP(t *testing.T) {
+	c, dir := testSFTPClient(t)
+	c.terminals["drop"] = &terminal{}
+	defer delete(c.terminals, "drop")
+	file := filepath.Join(t.TempDir(), "my '文档'.txt")
+	if err := os.WriteFile(file, []byte("upload contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DropFile(context.Background(), "missing", file, nil); err == nil {
+		t.Fatal("closed tab accepted")
+	}
+	if _, err := c.DropFile(context.Background(), "drop", dir, nil); err == nil {
+		t.Fatal("directory accepted")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.DropFile(ctx, "drop", file, nil); err == nil {
+		t.Fatal("cancel ignored")
+	}
+	var size int64
+	name, err := c.DropFile(context.Background(), "drop", file, func(n, total int64, speed float64) { size = n })
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(name)
+	if err != nil || string(content) != "upload contents" || int64(len(content)) != size || filepath.Dir(name) != dir {
+		t.Fatal(name, err, size)
 	}
 }

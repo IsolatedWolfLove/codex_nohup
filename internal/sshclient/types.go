@@ -59,5 +59,9 @@ type TerminalEvent struct {
 	Type         string `json:"type"`
 	TerminalID   string `json:"terminalId"`
 	Data         string `json:"data,omitempty"`
+	Replay       bool   `json:"replay,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Phase        string `json:"phase,omitempty"`
+	LatencyMS    int64  `json:"latencyMs,omitempty"`
 	Message      string `json:"message,omitempty"`
 }

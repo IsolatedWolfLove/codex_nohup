@@ -135,7 +135,7 @@ func (t *terminal) markReady() {
 	t.pending = nil
 	// Replay and live data share this lock and the same event transport, preserving order.
 	if len(t.buffer) > 0 {
-		t.emit(TerminalEvent{Type: "data", TerminalID: t.id, Data: base64.StdEncoding.EncodeToString(t.buffer)})
+		t.emit(TerminalEvent{Type: "data", TerminalID: t.id, Data: base64.StdEncoding.EncodeToString(t.buffer), Replay: true})
 		if !t.retainHistory {
 			t.buffer = nil
 		}
@@ -160,16 +160,19 @@ func (t *terminal) close() {
 }
 
 type connection struct {
-	local     bool
-	client    *ssh.Client
-	proxy     *ssh.Client
-	info      ConnectionInfo
-	agentMu   sync.Mutex
-	agentPath string
-	winCmd    bool
-	sftpMu    sync.Mutex
-	sftp      *sftp.Client
-	done      chan struct{}
+	local        bool
+	client       *ssh.Client
+	proxy        *ssh.Client
+	info         ConnectionInfo
+	agentMu      sync.Mutex
+	agentPath    string
+	winCmd       bool
+	sftpMu       sync.Mutex
+	aiMu         sync.Mutex
+	aiCancel     func()
+	aiGeneration uint64
+	sftp         *sftp.Client
+	done         chan struct{}
 }
 type Client struct {
 	op          sync.Mutex // Serializes connect/disconnect and remote control operations.
@@ -431,14 +434,17 @@ func (c *Client) monitor(conn *connection) {
 	}
 }
 func (c *Client) keepalive(conn *connection) {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
+	// Get the first measurement soon after connect. Each subsequent sample
+	// reuses the keepalive reply, including an SSH request-failure reply.
+	nextProbe := time.NewTimer(time.Second)
+	defer nextProbe.Stop()
 	for {
 		select {
 		case <-conn.done:
 			return
-		case <-ticker.C:
+		case <-nextProbe.C:
 			result := make(chan error, 1)
+			started := time.Now()
 			go func() { _, _, err := conn.client.SendRequest("keepalive@openssh.com", true, nil); result <- err }()
 			timer := time.NewTimer(30 * time.Second)
 			select {
@@ -446,11 +452,17 @@ func (c *Client) keepalive(conn *connection) {
 				timer.Stop()
 				return
 			case err := <-result:
+				elapsed := time.Since(started)
 				timer.Stop()
 				if err != nil {
 					conn.client.Close()
 					return
 				}
+				if current, _ := c.current(); current != conn {
+					return
+				}
+				c.emit(TerminalEvent{Type: "latency", LatencyMS: max(int64(1), elapsed.Round(time.Millisecond).Milliseconds())})
+				nextProbe.Reset(10 * time.Second)
 			case <-timer.C:
 				conn.client.Close()
 				return

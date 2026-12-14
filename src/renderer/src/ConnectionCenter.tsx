@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, ChevronRight, FilePenLine, KeyRound, LoaderCircle, Plus, Search, Server, SquareTerminal, Unplug, X } from 'lucide-react';
 import type { SSHHost } from '../../shared/contracts';
 
 interface Props {
+  updateButton?: ReactNode;
   hosts: SSHHost[];
   busy: boolean;
   message: string;
@@ -15,13 +16,14 @@ interface Props {
   onKeys?: () => void;
 }
 
-export function ConnectionCenter({ hosts, busy, message, onBack, onLocal, onManual, onHost, onAdd, onEdit, onKeys }: Props) {
+export function ConnectionCenter({ hosts, busy, message, onBack, onLocal, onManual, onHost, onAdd, onEdit, onKeys, updateButton }: Props) {
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
   const matches = hosts.filter(({ alias, user, host, port }) =>
     [alias, `${user ?? ''}@${host}:${port}`].some(value => value.toLowerCase().includes(term)));
   return <section className="connect-card">
     <header className="scenery">
+      {updateButton}
       {onBack && <button className="back" onClick={onBack}><ArrowLeft size={15}/>返回工作区</button>}
       <h1><img src="./appicon.png" alt="" />Nohop Codex</h1>
       <p>连接{!onKeys && '本机或'}远程服务器，继续上次的会话。</p>

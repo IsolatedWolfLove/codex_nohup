@@ -104,6 +104,41 @@ func (c *Client) GetTerminalScrollState(id string) (TerminalScrollState, error) 
 	return state.TerminalScrollState, err
 }
 
+// Capture the current pane without sending keys or changing its copy mode.
+// Bound both the number of physical lines and the bytes sent across SSH.
+func (c *Client) TerminalSnapshot(id string, joinWrapped bool) (string, error) {
+	t := c.getTerminal(id)
+	if t == nil {
+		return "", errors.New("终端已关闭")
+	}
+	conn, err := c.current()
+	if err != nil {
+		return "", err
+	}
+	if conn.info.Backend != "tmux" {
+		return "", errors.New("当前会话没有 tmux 历史")
+	}
+	flags := "-p"
+	if joinWrapped {
+		flags += " -J"
+	}
+	cmd := "tmux capture-pane " + flags + " -S -10000 -t " + quoteSh("="+t.name+":") + " | tail -c 4194304"
+	result, err := checked(execConnectionCommand(conn, cmd))
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(result.stdout) == "" {
+		return "", errors.New("未能读取 tmux 历史")
+	}
+	if len(result.stdout) == 4194304 {
+		// A truncated first line may start halfway through a character.
+		if i := strings.IndexByte(result.stdout, '\n'); i >= 0 && i < len(result.stdout)-1 {
+			result.stdout = result.stdout[i+1:]
+		}
+	}
+	return strings.TrimRight(strings.ToValidUTF8(result.stdout, "�"), "\r\n"), nil
+}
+
 func (c *Client) ScrollTerminal(id string, value int, relative bool) (TerminalScrollState, error) {
 	t := c.getTerminal(id)
 	if t == nil {

@@ -1,6 +1,12 @@
 import { Call, Events } from '@wailsio/runtime';
 import { downloadAndroidFile, downloadAndroidFolder } from './android-download';
 
+declare global {
+  interface Window {
+    nohopAlerts?: { enabled(): boolean; request(): boolean; show(id: string, title: string, text: string): boolean };
+  }
+}
+
 // Preserve the shared frontend contract while Android uses the v3 transport.
 export function installAndroidRuntime() {
   window.go = { main: { App: new Proxy({}, {

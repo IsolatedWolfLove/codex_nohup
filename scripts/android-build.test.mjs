@@ -59,3 +59,29 @@ test('release packaging never silently falls back to an ephemeral debug certific
   assert.throws(() => validateAndroidSigning({ RELEASE_TAG: 'v3.0.0', ANDROID_ALLOW_DEBUG_SIGNING: '1' }), /固定签名/);
   assert.doesNotThrow(() => validateAndroidSigning({ ANDROID_ALLOW_DEBUG_SIGNING: '1' }));
 });
+
+test('Android app registers the opt-in notification bridge and routes taps back to a terminal', async () => {
+  const { installAndroidNotifications } = await import('./android-notifications.mjs');
+  const project = await mkdtemp(path.join(os.tmpdir(), 'nohop-alerts-'));
+  const dir = path.join(project, 'app/src/main/java/com/wails/app');
+  try {
+    await mkdir(dir, { recursive: true });
+    const source = path.join(dir, 'MainActivity.java');
+    await writeFile(source, [
+      '    @Override',
+      '    protected void onCreate(Bundle state) {',
+      '        webView.addJavascriptInterface(new WailsJSBridge(bridge, webView), "wails");',
+      '    }',
+      '    super.onRequestPermissionsResult(requestCode, permissions, grantResults);',
+    ].join('\n'));
+    await installAndroidNotifications(project);
+    const result = await readFile(source, 'utf8');
+    assert.match(result, /new NoHopAlerts\(this\)/);
+    assert.match(result, /emitEvent\("ai:permission"/);
+    assert.match(result, /emitEvent\("ai:open"/);
+    assert.match(await readFile(path.join(dir, 'NoHopAlerts.java'), 'utf8'), /FLAG_IMMUTABLE/);
+    await assert.rejects(installAndroidNotifications(project), /handler changed/);
+  } finally {
+    await rm(project, { recursive: true, force: true });
+  }
+});

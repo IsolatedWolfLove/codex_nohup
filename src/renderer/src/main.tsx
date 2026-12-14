@@ -1,3 +1,5 @@
+import { openCopyMode } from './terminal-copy-events';
+import { tabDescription } from './workspace';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import '@xterm/xterm/css/xterm.css';
@@ -7,11 +9,11 @@ import { useEffect, useState } from 'react';
 import type { OpenTerminal } from './use-workspace';
 import { installNativeRuntime, closeNativeWindow } from './native-runtime';
 
-type DetachedTerminal = OpenTerminal & { predictionEnabled?: boolean; lowLatency?: boolean; fontSize?: number; wallpaperShade?: number };
+type DetachedTerminal = OpenTerminal & { server: string; scope: string; predictionEnabled?: boolean; lowLatency?: boolean; fontSize?: number; wallpaperShade?: number };
 function Detached({ initial }: { initial: DetachedTerminal }) {
  const [item, setItem] = useState(initial);
  useEffect(() => window.runtime.EventsOn('terminal:updated', (payload: string) => { const next = JSON.parse(payload); if (next.key === initial.key) { if (next.closed) void closeNativeWindow(); else setItem(next); } }), [initial.key]);
- return <div className={`detached-terminal ${item.lowLatency === false ? "with-wallpaper" : ""}`} style={{ "--terminal-shade": (item.wallpaperShade ?? 45) / 100 } as React.CSSProperties}><div className="detached-heading"><strong>{item.name}</strong><button onClick={() => void closeNativeWindow()}>放回主窗口</button></div>{item.id ? <TerminalView item={item} fontSize={item.fontSize} lowLatency={item.lowLatency} predictionEnabled={item.predictionEnabled === true} active focused onFocus={() => {}} /> : <div className="terminal-empty">正在恢复连接…</div>}</div>;
+ return <div className={`detached-terminal ${item.lowLatency === false ? "with-wallpaper" : ""}`} style={{ "--terminal-shade": (item.wallpaperShade ?? 45) / 100 } as React.CSSProperties}><div className="detached-heading"><strong>{tabDescription(item)}</strong><button disabled={!item.id} onClick={() => openCopyMode(item.id)}>复制模式</button><button onClick={() => void closeNativeWindow()}>放回主窗口</button></div>{item.id ? <TerminalView key={item.id} item={item} server={item.server} scope={item.scope} fontSize={item.fontSize} lowLatency={item.lowLatency} predictionEnabled={item.predictionEnabled === true} active focused onFocus={() => {}} /> : <div className="terminal-empty">正在恢复连接…</div>}</div>;
 }
 
 async function start() {

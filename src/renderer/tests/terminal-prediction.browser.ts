@@ -4,6 +4,7 @@ import '../src/styles.css';
 import { bindTerminalPrediction, captureEchoScreen } from '../src/terminal-prediction-view';
 import cliEchoes from './cli-echoes.json';
 import { bindTerminalScrolling } from '../src/terminal-scrolling';
+import { runCopyTests } from './terminal-copy.browser';
 
 declare global { interface Window { runPredictionTests: () => Promise<unknown> } }
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -11,6 +12,7 @@ function check(value: unknown, message: string): asserts value { if (!value) thr
 
 window.runPredictionTests = async () => {
   const surface = document.querySelector<HTMLElement>('#term')!;
+  const scenarios = await runCopyTests(surface);
   const terminal = new Terminal({ cols: 80, rows: 20, fontSize: 16, cursorBlink: false, allowTransparency: true,
     theme: { background: '#00000000', foreground: '#d7e0ea' } });
   terminal.open(surface); terminal.focus();
@@ -52,7 +54,6 @@ window.runPredictionTests = async () => {
     imeEnd(text);
     await wait(5);
   };
-  const scenarios: string[] = [];
   await output('$ ');
   key('a', 65);
   check(sent.at(-1) === 'a', 'Real xterm keyboard input must be sent immediately');

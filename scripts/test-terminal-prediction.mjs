@@ -64,6 +64,8 @@ try {
     return result.result.value;
   };
   await call('Page.enable');
+  // The clipboard gate requires a focused window, even in headless Chrome.
+  await call('Emulation.setFocusEmulationEnabled', { enabled: true });
   await call('Page.navigate', { url: `http://127.0.0.1:${port}/tests/terminal-prediction.html` });
   let ready = false;
   for (let i = 0; i < 100; i++) {

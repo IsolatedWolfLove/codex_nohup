@@ -30,7 +30,7 @@ func (a *App) exportDownload(ctx context.Context, staged string, progress func(i
 }
 
 func (a *App) emit(name string, data any) { application.Get().Event.Emit(name, data) }
-func (a *App) openURL(url string)         { application.Get().Browser.OpenURL(url) }
+func (a *App) openURL(url string) error   { return application.Get().Browser.OpenURL(url) }
 
 func (a *App) ChoosePrivateKey() (string, error) {
 	return application.Get().Dialog.OpenFile().SetTitle("选择 SSH 私钥").PromptForSingleSelection()

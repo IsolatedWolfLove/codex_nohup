@@ -1,0 +1,102 @@
+import { useEffect, useState } from 'react';
+import { Bell, RefreshCw } from 'lucide-react';
+import type { AIIntegration, AITool } from '../../shared/contracts';
+import { activityLabel, toolNames, type Activity, type Preferences } from './activity';
+import { monitorKey, type useActivity } from './use-activity';
+import { Dialog } from './TerminalTools';
+import type { OpenTerminal, ServerConnection } from './use-workspace';
+import { desktop } from './desktop-api';
+
+export function ActivityIcon({ value, unread }: { value?: Activity; unread?: boolean }) {
+  return <i className={'ai-indicator ' + (value?.phase ?? 'idle') + (unread ? ' unread' : '')}
+    aria-label={value ? activityLabel(value) : '空闲'} title={value ? activityLabel(value) : '空闲'}/>;
+}
+
+type Feed = ReturnType<typeof useActivity>;
+
+function Integrations({ server, active }: { server: ServerConnection; active?: OpenTerminal }) {
+  const [items, setItems] = useState<AIIntegration[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function run(action: 'probe' | 'install' | 'remove' | 'test', tool: AITool | '' = '') {
+    if (!server.info || busy) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await desktop.configureAI(server.input.connectionId, action, tool, active?.name ?? '');
+      setItems(result);
+      try {
+        if (result.some(item => item.enabled)) localStorage.setItem(monitorKey(server), '1');
+        else localStorage.removeItem(monitorKey(server));
+      } catch { setMessage('重连后请手动重新检测'); }
+      if (action === 'install') setMessage('已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
+      if (action === 'remove') setMessage('已移除通知脚本及对应规则，请重新启动该 CLI。');
+      if (action === 'test') setMessage('已请求测试，请在通知记录中核对结果。');
+    } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { if (server.info?.platform === 'linux') void run('probe'); }, [server.info]);
+  return <section>
+    <div className="feed-title"><strong>{server.input.alias || server.input.host}</strong>
+      {server.info?.platform === 'linux' && <button className="icon" title="重新检测" aria-label="重新检测" disabled={busy} onClick={() => void run('probe')}><RefreshCw size={15} className={busy ? 'spin' : ''}/></button>}
+    </div>
+    {server.info?.platform === 'linux' ? <>
+      <p>启用会备份并更新此主机当前用户的工具配置，需要 Python 3。仅传送会话名、工具名和状态。卸载保留备份及其他规则。</p>
+      {!items.length && busy && <p>正在检测…</p>}
+      {items.map(({ tool, found, enabled, error }) => <div className="integration" key={tool}>
+        <div><strong>{toolNames[tool]}</strong><small>{error || (enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
+        {enabled && <button className="secondary" title="从当前主机发送测试事件" disabled={busy || !active?.id || !!error} onClick={() => void run('test', tool)}>测试</button>}
+        <button className={enabled ? 'secondary' : 'primary'} disabled={busy || (!!error && !enabled)} onClick={() => void run(enabled ? 'remove' : 'install', tool)}>{enabled ? '卸载' : '启用'}</button>
+      </div>)}
+      {message && <p className="message" role="status">{message}</p>}
+      <small>测试验证通知通道。工具版本或信任设置可能影响实际事件。agy 的等待提示还需要终端转发状态信号。</small>
+    </> : <p>{server.info ? '自动安装目前支持 Linux 主机。可开启终端原生提醒。' : '连接后可检测工具。'}</p>}
+  </section>;
+}
+
+export function ActivityPanel({ feed, server, active, onReturn }: {
+  feed: Feed; server?: ServerConnection; active?: OpenTerminal; onReturn: () => void;
+}) {
+  const [visible, setVisible] = useState(false);
+  const [page, setPage] = useState<'integrations' | 'settings' | 'records'>('integrations');
+  const unread = feed.records.filter(n => n.unread).length;
+  const close = () => { setVisible(false); onReturn(); };
+  const { prefs, change } = feed;
+  const muted = active ? prefs.muted.includes(active.key) : false;
+  return <>
+    <button className="feed-bell" aria-label="AI 工具集成与通知" title="AI 工具集成与通知" onClick={() => {
+      setPage(unread ? 'records' : 'integrations'); setVisible(true);
+    }}><Bell size={16}/>{unread > 0 && <b>{unread}</b>}</button>
+    {visible && <Dialog title="AI 工具集成与通知" close={close}>
+      <div className="feed-tabs">
+        {([['integrations','工具集成'],['records','通知记录'],['settings','提醒设置']] as const).map(([id,name]) =>
+          <button key={id} aria-pressed={page === id} onClick={() => setPage(id)}>{name}</button>)}
+      </div>
+      {page === 'integrations' && server && <Integrations key={server.input.connectionId} server={server} active={active}/>}
+      {page === 'records' && <div className="feed-list">
+        <div className="feed-title"><small>本次运行最近 50 条</small><button className="secondary" disabled={!feed.records.length} onClick={feed.clear}>清空</button></div>
+        {!feed.records.length && <p>暂无通知</p>}
+        {feed.records.map((n,i) => <button className={n.unread ? 'unread' : ''} key={i} onClick={() => { close(); feed.open(n.id); }}>
+          <time>{new Date(n.at).toLocaleTimeString()}</time><strong>{n.title}</strong><small>{n.body}</small>
+        </button>)}
+      </div>}
+      {page === 'settings' && <div className="settings alerts">
+        {import.meta.env.MODE === 'android' && <label>Android 系统通知<input type="checkbox" checked={prefs.android} onChange={e => feed.enableAndroid(e.target.checked)}/></label>}
+        <label>免打扰<input type="checkbox" checked={prefs.quiet} onChange={e => change({ quiet: e.target.checked })}/></label>
+        <label>仅后台会话提醒<input type="checkbox" checked={prefs.background} onChange={e => change({ background: e.target.checked })}/></label>
+        {active && <label title={active.name}>静音当前会话<input type="checkbox" checked={muted} onChange={() => change({ muted: muted ? prefs.muted.filter(k => k !== active.key) : [...prefs.muted, active.key] })}/></label>}
+        <label>完成提醒阈值<select value={prefs.seconds} onChange={e => change({ seconds: Number(e.target.value) })}>
+          {[0,10,30,60,300].map(n => <option value={n} key={n}>{n ? n + ' 秒以上' : '不限时长'}</option>)}
+        </select></label>
+        {import.meta.env.MODE !== 'android' && <label>系统提示音<select value={prefs.sound} onChange={e => change({ sound: e.target.value as Preferences['sound'] })}>
+          <option value="default">系统默认</option><option value="message">消息音</option><option value="silent">静音</option>
+        </select></label>}
+        <label>终端原生提醒<input type="checkbox" checked={prefs.terminal} onChange={e => change({ terminal: e.target.checked })}/></label>
+        <small>允许终端响铃和 OSC 通知提示。任意终端程序都能触发，可能与工具事件重复。免打扰和静音仅保留通知记录。测试会忽略静音和时长限制。</small>
+        <footer><button className="secondary" disabled={!active?.id} onClick={() => { if (active) { close(); feed.test(active.id); } }}>测试本机通知</button></footer>
+      </div>}
+    </Dialog>}
+    {feed.toast && !visible && <button className="activity-toast" role="status" onClick={() => feed.open(feed.toast!.id)}>
+      <strong>{feed.toast.title}</strong><small>{feed.toast.body}</small>
+    </button>}
+  </>;
+}

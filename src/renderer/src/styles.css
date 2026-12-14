@@ -1,5 +1,8 @@
 @import './connections.css';
 @import './workspace.css';
+@import './clipboard.css';
+@import './activity.css';
+@import './workspace-tools.css';
 
 :root {
   color-scheme: dark;

@@ -41,7 +41,7 @@ func TestTmuxHistoryScrollbar(t *testing.T) {
 	}
 	tmux("-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "sh")
 	t.Cleanup(func() { _ = exec.Command("tmux", "-S", socket, "kill-server").Run() })
-	tmux("send-keys", "-t", "work:", "seq 1 300", "Enter")
+	tmux("send-keys", "-t", "work:", "printf '%090d\\n' 1; seq 1 300", "Enter")
 	for i := 0; i < 100; i++ {
 		if strings.TrimSpace(tmux("display-message", "-p", "-t", "work:", "#{history_size}")) != "0" {
 			break
@@ -78,6 +78,22 @@ func TestTmuxHistoryScrollbar(t *testing.T) {
 	if err != nil || state.Position != 20 {
 		t.Fatal("drag", state, err)
 	}
+	for _, join := range []bool{false, true} {
+		snapshot, err := client.TerminalSnapshot(opened.TerminalID, join)
+		if err != nil || !strings.Contains(snapshot, "10\n11\n12") || !strings.Contains(snapshot, "299\n300") {
+			t.Fatalf("bad history snapshot, join=%v: %q, %v", join, snapshot, err)
+		}
+		wrapped := strings.Repeat("0", 80)
+		if !join {
+			wrapped += "\n"
+		}
+		if !strings.Contains(snapshot, wrapped+"0000000001\n") {
+			t.Fatalf("unexpected line wrapping, join=%v: %q", join, snapshot)
+		}
+	}
+	if after, err := client.GetTerminalScrollState(opened.TerminalID); err != nil || after != state {
+		t.Fatal("capturing changed tmux scroll position", after, err)
+	}
 	state, err = client.ScrollTerminal(opened.TerminalID, 8, true)
 	if err != nil || state.Position != 28 {
 		t.Fatal("wheel down", state, err)
@@ -109,6 +125,9 @@ func TestTmuxHistoryScrollbar(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.CloseTerminal(opened.TerminalID)
+	if _, err := client.TerminalSnapshot(opened.TerminalID, true); err == nil {
+		t.Fatal("snapshot accepted a closed terminal")
+	}
 	if strings.TrimSpace(tmux("display-message", "-p", "-t", "work:", "#{pane_in_mode}")) != "0" {
 		t.Fatal("closing left history mode active")
 	}

@@ -3,12 +3,15 @@ import type { DesktopApi } from '../../shared/desktop-api';
 // Wails injects these bindings before loading the application entry point.
 // Keep the public frontend contract independent of generated model classes.
 type Backend = {
+  AppVersion: DesktopApi['appVersion']; CheckForUpdate: DesktopApi['checkForUpdate']; OpenUpdate: DesktopApi['openUpdate'];
+  ConfigureAI: DesktopApi['configureAI']; NotifyTerminal: DesktopApi['notifyTerminal'];
   Connect: DesktopApi['connect']; Disconnect: DesktopApi['disconnect'];
   ListSessions: DesktopApi['listSessions']; OpenSession: DesktopApi['openSession'];
   KillSession: DesktopApi['killSession']; WriteTerminal: DesktopApi['writeTerminal'];
   ResizeTerminal: DesktopApi['resizeTerminal']; CloseTerminal: DesktopApi['closeTerminal'];
   ReadyTerminal: DesktopApi['readyTerminal']; ChoosePrivateKey: DesktopApi['choosePrivateKey'];
   GetTerminalScrollState: DesktopApi['getTerminalScrollState']; ScrollTerminal: DesktopApi['scrollTerminal'];
+  TerminalSnapshot: DesktopApi['terminalSnapshot'];
   ListPortForwards: DesktopApi['listPortForwards']; StartPortForward: DesktopApi['startPortForward'];
   StopPortForward: DesktopApi['stopPortForward'];
   ListFiles: DesktopApi['listFiles']; DownloadFile: DesktopApi['downloadFile'];
@@ -32,6 +35,11 @@ declare global {
   }
 }
 export const desktop: DesktopApi = {
+  appVersion: () => window.go.main.App.AppVersion(),
+  checkForUpdate: () => window.go.main.App.CheckForUpdate(),
+  openUpdate: (tag, name) => window.go.main.App.OpenUpdate(tag, name),
+  configureAI: (id, action, tool, session) => window.go.main.App.ConfigureAI(id, action, tool, session),
+  notifyTerminal: (id, title, body, sound) => window.go.main.App.NotifyTerminal(id, title, body, sound),
   connect: (input) => window.go.main.App.Connect(input),
   disconnect: (id) => window.go.main.App.Disconnect(id),
   listSessions: (id) => window.go.main.App.ListSessions(id),
@@ -42,6 +50,7 @@ export const desktop: DesktopApi = {
   closeTerminal: (id) => window.go.main.App.CloseTerminal(id),
   readyTerminal: (id) => window.go.main.App.ReadyTerminal(id),
   getTerminalScrollState: (id) => window.go.main.App.GetTerminalScrollState(id),
+  terminalSnapshot: (id, joinWrapped) => window.go.main.App.TerminalSnapshot(id, joinWrapped),
   scrollTerminal: (id, value, relative) => window.go.main.App.ScrollTerminal(id, value, relative),
   listPortForwards: (id) => window.go.main.App.ListPortForwards(id),
   startPortForward: (id, input) => window.go.main.App.StartPortForward(id, input),

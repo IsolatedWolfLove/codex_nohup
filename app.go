@@ -227,6 +227,23 @@ func (a *App) GetTerminalScrollState(id string) (sshclient.TerminalScrollState, 
 	}
 	return c.GetTerminalScrollState(tid)
 }
+
+func (a *App) TerminalSnapshot(id string, joinWrapped bool) (string, error) {
+	c, tid, err := a.terminalClient(id)
+	if err != nil {
+		return "", err
+	}
+	return c.TerminalSnapshot(tid, joinWrapped)
+}
+
+func (a *App) ConfigureAI(id, action, tool, session string) ([]sshclient.AIIntegration, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return nil, err
+	}
+	return c.ConfigureAI(action, tool, session)
+}
+
 func (a *App) ScrollTerminal(id string, value int, relative bool) (sshclient.TerminalScrollState, error) {
 	c, tid, err := a.terminalClient(id)
 	if err != nil {

@@ -22,7 +22,7 @@ func (a *App) exportDownload(ctx context.Context, staged string, _ func(int64, i
 }
 
 func (a *App) emit(name string, data any) { application.Get().Event.Emit(name, data) }
-func (a *App) openURL(url string)         { application.Android.OpenURL(url) }
+func (a *App) openURL(url string) error   { application.Android.OpenURL(url); return nil }
 
 func (a *App) ChoosePrivateKey() (string, error) {
 	path, err := application.Get().Dialog.OpenFile().SetTitle("导入 SSH 私钥").PromptForSingleSelection()

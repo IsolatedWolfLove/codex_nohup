@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile, chmod } from 'node:fs/prom
 import path from 'node:path';
 import { run } from './wails.mjs';
 import { installAndroidDownloads } from './android-downloads.mjs';
+import { installAndroidNotifications } from './android-notifications.mjs';
 import { installAndroidIcons } from './android-icons.mjs';
 import { configureAndroidBuild } from './android-project.mjs';
 import { validateAndroidSigning, verifyAndroidSigningCertificate } from './android-signing.mjs';
@@ -34,6 +35,7 @@ await rm(project, { recursive: true, force: true });
 await cp(template, project, { recursive: true });
 await makeWritable(project);
 await installAndroidDownloads(project);
+await installAndroidNotifications(project);
 async function edit(file, change) {
   const target = path.join(project, file);
   await writeFile(target, change(await readFile(target, 'utf8')));
@@ -43,7 +45,7 @@ await edit('app/src/main/res/values/strings.xml', text => text.replace('Wails Ap
 await edit('app/src/main/res/layout/activity_main.xml', text => text.replace('android:id="@+id/main_container"', 'android:id="@+id/main_container" android:fitsSystemWindows="true"'));
 await edit('app/src/main/AndroidManifest.xml', text => text
   .replace('android:allowBackup="true"', 'android:allowBackup="false"')
-  .replace(/^.*<uses-permission android:name="android.permission.(?:VIBRATE|USE_BIOMETRIC|POST_NOTIFICATIONS|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA|FOREGROUND_SERVICE|FOREGROUND_SERVICE_DATA_SYNC)" \/>\s*$/gm, '')
+  .replace(/^.*<uses-permission android:name="android.permission.(?:VIBRATE|USE_BIOMETRIC|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA|FOREGROUND_SERVICE|FOREGROUND_SERVICE_DATA_SYNC)" \/>\s*$/gm, '')
   .replace(/\s*<queries>[\s\S]*?<\/queries>/, '')
   .replace(/\s*<service[\s\S]*?\/>/, ''));
 await installAndroidIcons(project);

@@ -171,6 +171,7 @@ type fakeServer struct {
 	commands    []string
 	connections []*ssh.ServerConn
 	runCommand  func(string) (string, error)
+	aiStream    func(ssh.Channel)
 }
 
 func startSSH(t *testing.T, public ssh.PublicKey) *fakeServer {
@@ -244,10 +245,13 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 			f.mu.Lock()
 			f.commands = append(f.commands, cmd)
 			runner := f.runCommand
+			stream := f.aiStream
 			f.mu.Unlock()
 			req.Reply(true, nil)
 			status := uint32(0)
 			switch {
+			case stream != nil && cmd == "exec python3 -I -u -c "+quoteSh(aiListener):
+				stream(channel)
 			case runner != nil && strings.Contains(cmd, "tmux ") && !strings.Contains(cmd, "attach-session"):
 				output, err := runner(cmd)
 				if err != nil {
@@ -279,6 +283,33 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 func inputFor(f *fakeServer) ConnectInput {
 	return ConnectInput{Host: "127.0.0.1", Port: f.listener.Addr().(*net.TCPAddr).Port, Username: "test", AuthMethod: "password", Password: "secret"}
 }
+
+func TestSSHKeepaliveLatency(t *testing.T) {
+	// The fake server rejects unknown requests. A rejection is still an SSH round trip.
+	f := startSSH(t, nil)
+	samples := make(chan int64, 1)
+	c := New(func(e TerminalEvent) {
+		if e.Type == "latency" {
+			samples <- e.LatencyMS
+		}
+	}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+	defer c.Disconnect()
+	if _, err := c.Connect(inputFor(f)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ms := <-samples:
+		if ms < 1 {
+			t.Fatalf("invalid latency %d ms", ms)
+		}
+		if _, err := c.ListSessions(); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing first latency sample")
+	}
+}
+
 func TestSSHSessionLifecycle(t *testing.T) {
 	f := startSSH(t, nil)
 	events := make(chan TerminalEvent, 64)
@@ -451,5 +482,8 @@ func TestWindowHandoffReplaysHistoryAndBufferedOutput(t *testing.T) {
 	term.Write([]byte("-after"))
 	if len(events) != 2 {
 		t.Fatal("live output did not resume")
+	}
+	if !events[0].Replay || events[1].Replay {
+		t.Fatal("window replay must be distinguishable from live clipboard requests")
 	}
 }
