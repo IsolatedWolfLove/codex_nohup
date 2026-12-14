@@ -16,9 +16,11 @@
 .file-browser .files-tools button[aria-pressed=true], .file-browser .files-tools button[aria-expanded=true] { color: var(--accent); background: var(--selected); }
 .file-browser .files-tools button:last-child { margin-left: auto; }
 .file-selection, .temp-stats, .transfer-counts { justify-content: space-between; min-height: 42px; }
+.file-selection { flex-wrap: wrap; }
 .file-selection small, .temp-stats small, .temp-item small, .directory-history small, .transfer-counts { color: var(--muted); font-size: 12px; }
 .temp-stats h2 small { margin-left: 8px; font-weight: normal; }
 .file-selection label, .temp-stats label { margin: 0; cursor: pointer; }
+.file-selection > label { margin-right: auto; }
 .file-browser .file-selection button, .file-browser .temp-stats button { padding: 6px 10px; }
 .directory-history { padding: 14px; border: 1px solid var(--line); border-radius: 10px; max-height: 36vh; overflow: auto; margin-bottom: 12px; background: var(--surface); }
 .directory-history > div { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; }

@@ -85,3 +85,44 @@ test('Android app registers the opt-in notification bridge and routes taps back 
     await rm(project, { recursive: true, force: true });
   }
 });
+
+test('Android camera uses the private FileProvider and coexists with exports and notifications', async () => {
+  const { installAndroidCamera } = await import('./android-camera.mjs');
+  const { installAndroidDownloads } = await import('./android-downloads.mjs');
+  const { installAndroidNotifications } = await import('./android-notifications.mjs');
+  const project = await mkdtemp(path.join(os.tmpdir(), 'nohop-camera-host-'));
+  const main = path.join(project, 'app/src/main');
+  const dir = path.join(main, 'java/com/wails/app');
+  try {
+    await mkdir(dir, { recursive: true });
+    await mkdir(path.join(main, 'res/xml'), { recursive: true });
+    const source = path.join(dir, 'MainActivity.java');
+    const manifest = path.join(main, 'AndroidManifest.xml');
+    const provider = '<provider android:authorities="${applicationId}.fileprovider"><meta-data android:resource="@xml/file_paths"/></provider>';
+    await writeFile(path.join(main, 'res/xml/file_paths.xml'), '<paths><cache-path name="captures" path="captures/" /></paths>');
+    await writeFile(source, [
+      '    @Override',
+      '    protected void onCreate(Bundle state) {',
+      '        webView.addJavascriptInterface(new WailsJSBridge(bridge, webView), "wails");',
+      '    }',
+      '        super.onRequestPermissionsResult(requestCode, permissions, grantResults);',
+      '        super.onActivityResult(requestCode, resultCode, data);',
+      '        super.onDestroy();',
+    ].join('\n'));
+    await installAndroidDownloads(project);
+    await installAndroidNotifications(project);
+    await writeFile(manifest, provider + '<uses-permission android:name="android.permission.CAMERA"/>');
+    await assert.rejects(installAndroidCamera(project), /permissions changed/);
+    await writeFile(manifest, provider);
+    await installAndroidCamera(project);
+    const result = await readFile(source, 'utf8');
+    assert.match(result, /new NoHopCamera\(this, bridge\)/);
+    assert.match(result, /addJavascriptInterface\(nohopCamera, "nohopCamera"\)/);
+    assert.match(result, /nohopCamera\.onActivityResult\(requestCode, resultCode, data\)/);
+    assert.match(result, /nohopDownloads\.onActivityResult/);
+    assert.match(result, /nohopCamera\.destroy\(\);\s+super\.onDestroy/);
+    assert.match(result, /new NoHopAlerts/);
+    assert.equal(await readFile(path.join(dir, 'NoHopCamera.java'), 'utf8'), await readFile('resources/android/NoHopCamera.java', 'utf8'));
+    await assert.rejects(installAndroidCamera(project), /already installed/);
+  } finally { await rm(project, { recursive: true, force: true }); }
+});

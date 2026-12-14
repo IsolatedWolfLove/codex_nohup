@@ -28,6 +28,10 @@ type Backend = {
   ForgetDownload: DesktopApi['forgetDownload']; PreviewFile: DesktopApi['previewFile'];
   UploadImage: DesktopApi['uploadImage'];
   UploadImageTask: DesktopApi['uploadImageTask'];
+  SelectTerminalFiles: DesktopApi['selectTerminalFiles'];
+  UploadTerminalFile: DesktopApi['uploadTerminalFile'];
+  ReleaseTerminalFiles: DesktopApi['releaseTerminalFiles'];
+  UploadCameraPhoto: DesktopApi['uploadCameraPhoto'];
   UploadFile: DesktopApi['uploadFile']; DeleteFile: DesktopApi['deleteFile'];
   ConfirmKill: DesktopApi['confirmKill'];
   ClipboardGetImage: DesktopApi['clipboardGetImage'];
@@ -96,6 +100,10 @@ export const desktop: DesktopApi = {
   previewFile: (id, path, requestId) => window.go.main.App.PreviewFile(id, path, requestId),
   uploadImage: (id, data) => window.go.main.App.UploadImage(id, data),
   uploadImageTask: (id, data, requestId) => window.go.main.App.UploadImageTask(id, data, requestId),
+  selectTerminalFiles: id => window.go.main.App.SelectTerminalFiles(id),
+  uploadTerminalFile: (id, token, requestId) => window.go.main.App.UploadTerminalFile(id, token, requestId),
+  releaseTerminalFiles: tokens => window.go.main.App.ReleaseTerminalFiles(tokens),
+  uploadCameraPhoto: (id, photoId, requestId) => window.go.main.App.UploadCameraPhoto(id, photoId, requestId),
   choosePrivateKey: () => window.go.main.App.ChoosePrivateKey(),
   confirmKill: (name) => window.go.main.App.ConfirmKill(name),
   clipboardGetImage: () => window.go.main.App.ClipboardGetImage(),

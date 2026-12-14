@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Settings2, X } from 'lucide-react';
 import { defaultShortcuts, readShortcuts, shortcutData, shortcutKeys, shortcutStorageKey, type MobileShortcut } from './mobile-shortcuts';
 
 const newShortcut = (): MobileShortcut => ({ id: crypto.randomUUID(), label: '', kind: 'key', key: 'Esc', text: '', ctrl: false, alt: false, shift: false, enter: false });
 
-export function MobileKeys({ send, paste, copy }: { send: (data: string) => void; paste: () => void; copy: () => void }) {
+export function MobileKeys({ send, paste, copy, children }: { send: (data: string) => void; paste: () => void; copy: () => void; children?: ReactNode }) {
   const [keys, setKeys] = useState(readShortcuts);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<MobileShortcut[]>([]);
@@ -40,6 +40,7 @@ export function MobileKeys({ send, paste, copy }: { send: (data: string) => void
   }
   return <>
     <div className="mobile-keys" aria-label="终端快捷键">
+      {children}
       {keys.map(key => <button key={key.id} onPointerDown={event => event.preventDefault()} onClick={() => send(shortcutData(key))}>{key.label}</button>)}
       <button onPointerDown={event => event.preventDefault()} onClick={paste}>粘贴</button>
       <button onPointerDown={event => event.preventDefault()} onClick={copy}>复制选区</button>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUp, Copy, Download, File, Folder, History, RefreshCw, SquareTerminal, Star, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Copy, Download, File, Folder, History, Paperclip, RefreshCw, SquareTerminal, Star, Trash2, Upload } from 'lucide-react';
 import { ContextMenu, type MenuPosition } from './ContextMenu';
 import { desktop } from './desktop-api';
 import { homePath, requestDirectory } from './directory-requests';
@@ -13,6 +13,8 @@ import { FileTransferSummary, TransferButton } from './TransferCenter';
 import { TemporaryFiles } from './TemporaryFiles';
 import { Dialog } from './TerminalTools';
 import type { TransferQueue, TransferServer } from './transfers';
+import { createPortal } from 'react-dom';
+import { tabDescription } from './workspace';
 import type { OpenTerminal } from './use-workspace';
 
 export interface FileLocation {
@@ -27,6 +29,8 @@ interface Props {
   queue: TransferQueue;
   showTransfers: () => void;
   createHere?: (dir: string) => void;
+  targets: OpenTerminal[];
+  onAttach: (terminalId: string, paths: string[]) => void;
   onBack: () => void;
 }
 
@@ -35,7 +39,7 @@ function message(error: unknown) { return error instanceof Error ? error.message
 const pageSize = 50;
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' });
 
-export function FileBrowser({ location, queue, showTransfers, createHere, onBack }: Props) {
+export function FileBrowser({ location, queue, showTransfers, createHere, targets, onAttach, onBack }: Props) {
   const { server, tab, home } = location;
   const { id, scope } = server;
   const [directory, setDirectory] = useState<RemoteDirectory | null>(null);
@@ -51,6 +55,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
   const [shortcuts, setShortcuts] = useState(() => readShortcuts(scope));
   const [showPaths, setShowPaths] = useState(false);
   const [selected, setSelected] = useState(new Set<string>());
+  const [attaching, setAttaching] = useState<{ files: RemoteFile[]; target: string; error?: string }>();
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(0);
@@ -64,6 +69,15 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
   const current = directory?.path || '';
   const starred = shortcuts.favorites.includes(current);
   const busy = loading || mutating;
+  function attach(files: RemoteFile[]) {
+    if (files.some(file => file.isDir)) {
+      setError('请只勾选要发给 AI 的文件，取消勾选文件夹。');
+      return;
+    }
+    setError('');
+    const target = targets.find(t => t.id === tab?.id) ?? targets[0];
+    setAttaching({ files, target: target?.id ?? '' });
+  }
   const matches = useMemo(() => {
     const value = filter.trim().toLocaleLowerCase();
     const files = directory?.entries ?? [];
@@ -261,7 +275,10 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
               return next;
             })}/>
             {loading ? '正在读取目录…' : selected.size ? '已选 ' + selected.size + ' 项' : (filter ? '匹配 ' : '') + matches.length + ' 个项目'}</label>
-          {selected.size ? <button disabled={busy} onClick={() => download(directory!.entries.filter(f => selected.has(f.path)))}><Download size={15}/>下载所选</button> :
+          {selected.size ? <>
+            <button disabled={busy} onClick={() => attach(directory!.entries.filter(f => selected.has(f.path)))}><Paperclip size={15}/>发给 AI</button>
+            <button disabled={busy} onClick={() => download(directory!.entries.filter(f => selected.has(f.path)))}><Download size={15}/>下载所选</button>
+          </> :
             <small>同名上传不会覆盖</small>}
         </div>
         <div className="files-list" aria-busy={loading}>
@@ -297,9 +314,29 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
             <button role="menuitem" onClick={() => openFile(menu.file)}><Folder size={15}/>进入目录</button>
             <button role="menuitem" onClick={() => remember('star', menu.file.path)}><Star size={15}/>{shortcuts.favorites.includes(menu.file.path) ? '取消收藏' : '收藏目录'}</button>
           </> : canPreview(menu.file.name) && <button role="menuitem" onClick={() => openFile(menu.file)}><File size={15}/>预览文件</button>}
+          {!menu.file.isDir && <button role="menuitem" onClick={() => attach([menu.file])}><Paperclip size={15}/>发给 AI</button>}
           <button role="menuitem" onClick={() => void copyPath(menu.file.path)}><Copy size={15}/>复制完整路径</button>
           <button role="menuitem" onClick={() => download([menu.file])}><Download size={15}/>{menu.file.isDir ? '打包 ZIP' : '下载'}</button>
         </ContextMenu>}
+        {attaching && createPortal(<Dialog title="发给 AI" className="attach-remote" close={() => setAttaching(undefined)}>
+          <label>目标会话 · {server.name}
+            <select value={attaching.target} disabled={!targets.length}
+              onChange={event => setAttaching({ ...attaching, target: event.target.value, error: '' })}>
+              {!targets.some(t => t.id === attaching.target) && <option value="">请选择已连接的会话</option>}
+              {targets.map(t => <option key={t.id} value={t.id}>{tabDescription(t)}</option>)}
+            </select>
+          </label>
+          <ul className="attachment-list">{attaching.files.map(file => <li key={file.path}><File size={16}/><bdi>{file.path}</bdi></li>)}</ul>
+          <p>{targets.length ? '文件已在此服务器上。只插入路径，由你按回车提交。' : '请先在主窗口打开此服务器的 AI 终端。'}</p>
+          {attaching.error && <p className="message" role="alert">{attaching.error}</p>}
+          <footer>
+            <button className="secondary" onClick={() => setAttaching(undefined)}>取消</button>
+            <button className="primary" disabled={!targets.some(t => t.id === attaching.target)} onClick={() => {
+              try { onAttach(attaching.target, attaching.files.map(f => f.path)); }
+              catch (error) { setAttaching({ ...attaching, error: message(error) }); }
+            }}>插入路径</button>
+          </footer>
+        </Dialog>, document.body)}
         {deleting && <Dialog title="确认永久删除？" busy={mutating} close={() => setDeleting(undefined)}>
           <p>{deleting.path}</p>{deleting.isDir && <p>文件夹及其内容将被永久删除。符号链接仅删除链接本身。</p>}
           <footer><button className="secondary" disabled={mutating} onClick={() => setDeleting(undefined)}>取消</button>

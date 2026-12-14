@@ -11,8 +11,17 @@ import (
 	"github.com/google/uuid"
 )
 
-// Dropped files are selected by the native window, never by a renderer-provided path.
+func (c *Client) HasTerminal(tid string) bool {
+	return tid != "" && c.getTerminal(tid) != nil
+}
+
+// File paths come from a native drop or picker, never from the renderer.
 func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(int64, int64, float64)) (string, error) {
+	return c.AttachFile(ctx, tid, local, nil, progress)
+}
+
+// AttachFile verifies a picker result still refers to the file the user reviewed.
+func (c *Client) AttachFile(ctx context.Context, tid, local string, selected os.FileInfo, progress func(int64, int64, float64)) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -32,7 +41,10 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("请拖入普通文件，不支持文件夹或符号链接")
+		return "", errors.New("仅支持普通文件，不支持文件夹或符号链接")
+	}
+	if selected != nil && (!os.SameFile(selected, info) || selected.Size() != info.Size() || !selected.ModTime().Equal(info.ModTime())) {
+		return "", errors.New("文件已更改，请重新选择")
 	}
 	if conn.local {
 		return local, nil
@@ -78,5 +90,5 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 	if err := validate(); err != nil {
 		return "", err
 	}
-	return conn.uploadFile(ctx, dir, filepath.Base(local), source, opened.Size(), progress, validate)
+	return conn.uploadFile(ctx, dir, filepath.Base(local), source, opened.Size(), progress, true, validate)
 }

@@ -5,6 +5,7 @@ import { bindTerminalPrediction, captureEchoScreen } from '../src/terminal-predi
 import cliEchoes from './cli-echoes.json';
 import { bindTerminalScrolling } from '../src/terminal-scrolling';
 import { runCopyTests } from './terminal-copy.browser';
+import { runAttachmentTests } from './terminal-attachments.browser';
 
 declare global { interface Window { runPredictionTests: () => Promise<unknown> } }
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -13,6 +14,7 @@ function check(value: unknown, message: string): asserts value { if (!value) thr
 window.runPredictionTests = async () => {
   const surface = document.querySelector<HTMLElement>('#term')!;
   const scenarios = await runCopyTests(surface);
+  scenarios.push(...await runAttachmentTests());
   const terminal = new Terminal({ cols: 80, rows: 20, fontSize: 16, cursorBlink: false, allowTransparency: true,
     theme: { background: '#00000000', foreground: '#d7e0ea' } });
   terminal.open(surface); terminal.focus();

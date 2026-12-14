@@ -4,6 +4,7 @@ import path from 'node:path';
 import { run } from './wails.mjs';
 import { installAndroidDownloads } from './android-downloads.mjs';
 import { installAndroidNotifications } from './android-notifications.mjs';
+import { installAndroidCamera } from './android-camera.mjs';
 import { installAndroidIcons } from './android-icons.mjs';
 import { configureAndroidBuild } from './android-project.mjs';
 import { validateAndroidSigning, verifyAndroidSigningCertificate } from './android-signing.mjs';
@@ -48,6 +49,7 @@ await edit('app/src/main/AndroidManifest.xml', text => text
   .replace(/^.*<uses-permission android:name="android.permission.(?:VIBRATE|USE_BIOMETRIC|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA|FOREGROUND_SERVICE|FOREGROUND_SERVICE_DATA_SYNC)" \/>\s*$/gm, '')
   .replace(/\s*<queries>[\s\S]*?<\/queries>/, '')
   .replace(/\s*<service[\s\S]*?\/>/, ''));
+await installAndroidCamera(project);
 await installAndroidIcons(project);
 await writeFile(path.join(project, 'local.properties'), `sdk.dir=${sdk}\n`);
 run(process.execPath, ['scripts/build-agent.mjs', 'windows', 'amd64']);

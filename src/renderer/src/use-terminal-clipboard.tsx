@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Terminal } from '@xterm/xterm';
-import { ClipboardPaste, Copy, Download, FolderOpen, Search } from 'lucide-react';
+import { ClipboardPaste, Copy, Download, FolderOpen, Paperclip, Search } from 'lucide-react';
+import { openTerminalFiles } from './terminal-attachments';
 import { terminalPath, type FileAction } from './remote-paths';
 import { desktop } from './desktop-api';
 import { Dialog } from './TerminalTools';
@@ -192,6 +193,7 @@ export function useTerminalClipboard(
       <hr/>
       <button role="menuitem" onClick={() => pasteClipboard()}><ClipboardPaste size={15}/>粘贴<kbd>Ctrl ⇧ V</kbd></button>
       <button role="menuitem" onClick={() => pasteClipboard(true)}>粘贴为纯文本</button>
+      <button role="menuitem" onClick={() => { setMenu(null); openTerminalFiles(item.id); }}><Paperclip size={15}/>发文件给 AI</button>
       <button role="menuitem" onClick={() => { setMenu(null); setHistory(true); }}>剪贴板历史<kbd>Ctrl ⇧ H</kbd></button>
       <hr/>
       <button role="menuitem" disabled={!menu.selected} onClick={() => { setSnapshot({ ...menu.snapshot, query: menu.selected }); setMenu(null); }}><Search size={15}/>搜索选中文字</button>

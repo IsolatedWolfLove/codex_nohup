@@ -1,7 +1,8 @@
 import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
+import { openTerminalFiles } from './terminal-attachments';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Activity, ClipboardList, Columns2, Copy, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
+import { Activity, ClipboardList, Columns2, Copy, FolderOpen, Grid2X2, Minus, Network, Paperclip, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
 import type { RendererMode } from './terminal-rendering';
 import type { PredictionMode } from './terminal-prediction';
 import type { Layout } from './workspace';
@@ -57,6 +58,8 @@ export function TerminalTools(props: Tools) {
   const [choosingLayout, setChoosingLayout] = useState(false);
   const LayoutIcon = layouts.find(([value]) => value === props.layout)![2];
   return <div className="layout-toolbar">
+    {import.meta.env.MODE !== 'android' && <button className="attach-files" title="发文件给 AI" aria-label="发文件给 AI"
+      disabled={!props.terminalId} onClick={() => openTerminalFiles(props.terminalId!)}><Paperclip size={16}/><span>发文件给 AI</span></button>}
     <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span></button>
     <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span></button>
     <button title="资源监控" aria-label="资源监控" disabled={!props.remote} onClick={props.monitor}><Activity size={17}/><span>资源监控</span></button>

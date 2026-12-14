@@ -60,10 +60,10 @@ export function TemporaryFiles({ id, server, onBusy }: { id: string; server: str
       <h2>临时文件 <small>{files.length} 项 · {size(files)}</small></h2>
       <button disabled={busy} onClick={() => { setError(''); setStatus(''); void load(); }} aria-label="重新扫描"><RefreshCw className={loading ? 'spin' : ''} size={16}/></button>
     </div>
-    <p className="files-status">只列出此服务器上 Nohop 粘贴的截图和拖入终端的文件。删除后，对话和脚本中的对应路径会失效。</p>
+    <p className="files-status">只列出此服务器上 Nohop 上传的截图、照片和终端附件。删除后，对话和脚本中的对应路径会失效。</p>
     <div className="temp-tools">
       <select aria-label="文件来源" value={kind} disabled={busy} onChange={e => { setKind(e.target.value); setSelected(new Set()); }}>
-        <option value="all">全部来源</option><option value="images">截图</option><option value="uploads">终端拖拽</option>
+        <option value="all">全部来源</option><option value="images">截图和照片</option><option value="uploads">终端附件</option>
       </select>
       <select aria-label="文件时间" value={age} disabled={busy} onChange={e => { setAge(Number(e.target.value)); setSelected(new Set()); }}>
         <option value={0}>全部时间</option>{[1, 7, 30, 90].map(days => <option key={days} value={days}>{days} 天前</option>)}
@@ -90,7 +90,7 @@ export function TemporaryFiles({ id, server, onBusy }: { id: string; server: str
             })}/>
           <button title={file.path} className="files-name" disabled={busy || !canPreview(name)} onClick={() => setPreview(file.path)}>
             {file.kind === 'images' ? <Image size={17}/> : <File size={17}/>}
-            <span>{name}<small>{file.kind === 'images' ? '截图' : '终端拖拽'} · {new Date(file.modified * 1000).toLocaleString()}</small></span>
+            <span>{name}<small>{file.kind === 'images' ? '图片' : '终端附件'} · {new Date(file.modified * 1000).toLocaleString()}</small></span>
           </button>
           <small>{bytes(file.size)}</small>
         </div>;

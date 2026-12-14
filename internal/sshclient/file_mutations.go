@@ -20,10 +20,10 @@ func (c *Client) UploadFile(ctx context.Context, dir, name string, source io.Rea
 	if err != nil {
 		return "", err
 	}
-	return conn.uploadFile(ctx, dir, name, source, total, progress, nil)
+	return conn.uploadFile(ctx, dir, name, source, total, progress, false, nil)
 }
 
-func (conn *connection) uploadFile(ctx context.Context, dir, name string, source io.Reader, total int64, progress func(int64, int64, float64), validate func() error) (string, error) {
+func (conn *connection) uploadFile(ctx context.Context, dir, name string, source io.Reader, total int64, progress func(int64, int64, float64), private bool, validate func() error) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -59,7 +59,7 @@ func (conn *connection) uploadFile(ctx context.Context, dir, name string, source
 	if !info.IsDir() {
 		return "", errors.New("上传目标必须是文件夹")
 	}
-	return conn.createUpload(ctx, ftp, path.Join(root, name), source, total, progress, false, validate)
+	return conn.createUpload(ctx, ftp, path.Join(root, name), source, total, progress, private, validate)
 }
 
 // Cancelling invalidates the task's SFTP channel. Cleanup must use the same

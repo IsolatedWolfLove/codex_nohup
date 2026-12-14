@@ -24,6 +24,9 @@ import { TransferButton, TransferCenter, transferServer, useTransfers } from './
 import { absoluteRemote, joinRemote, parentRemote, workingDirectory, type FileAction } from './remote-paths';
 import { canPreview } from './file-preview';
 import { MobileKeys } from './MobileKeys';
+import { TerminalAttachments } from './TerminalAttachments';
+import { openTerminalFiles, pasteAttachments } from './terminal-attachments';
+import { flushSync } from 'react-dom';
 import { desktop } from './desktop-api';
 import { bindTerminalOutput } from './terminal-output';
 import { useWorkspace, type OpenTerminal } from './use-workspace';
@@ -89,6 +92,7 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
   const uploading = useRef<string | null>(null);
   const [imageProgress, setImageProgress] = useState('');
   const [imageNotice, setImageNotice] = useState('');
+  const [inputReady, setInputReady] = useState(false);
   const cancelImage = useCallback(() => {
     const request = uploading.current;
     if (!request) return;
@@ -211,22 +215,34 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
     prediction.current = predictor;
     const copyEvents = clipboard.bind(instance, surface.current);
     const alerts = bindTerminalAlerts(instance, item.id);
+    // Replaying an old tmux device query in a detached window would otherwise
+    // type its response into the current prompt, next to the user's attachments.
+    instance.parser.registerCsiHandler({ final: 'c' }, () => alerts.replay);
+    instance.parser.registerCsiHandler({ prefix: '>', final: 'c' }, () => alerts.replay);
     const scroller = bindTerminalScrolling(instance, surface.current, item.backend, item.id, desktop,
       (state) => { if (state.position < state.lines) predictor.reset(true); setScrollState(state); setScrollError(''); },
       (error) => setScrollError(errorMessage(error)), () => activeRef.current && document.visibilityState === 'visible');
     scrolling.current = scroller;
     scheduleFit();
     void document.fonts.ready.then(() => { if (!disposed) scheduleFit(); });
+    let initialized = false;
+    setInputReady(false);
     const output = bindTerminalOutput(view, (data, event, parsed) => {
       rendering.observe(data);
+      // A background tab starts its PTY view only when it first becomes
+      // visible. Let xterm parse its paste mode before attaching an image.
+      const complete = initialized || event.moreReplay ? parsed : () => {
+        parsed();
+        if (!initialized && !disposed) { initialized = true; setInputReady(true); }
+      };
       if (event.replay) {
         copyEvents.startReplay();
         alerts.replay = true;
         instance.write(data, () => {
           if (!event.moreReplay) { copyEvents.finishReplay(); alerts.replay = false; }
-          parsed();
+          complete();
         });
-      } else predictor.write(data, parsed);
+      } else predictor.write(data, complete);
     }, through => desktop.ackTerminal(item.id, view, through), error => setScrollError(errorMessage(error)));
     const unsubscribe = desktop.onTerminalEvent((event: TerminalEvent) => {
       if (event.type === 'disconnected' && event.connectionId === item.connectionId) { alerts.stop(); copyEvents.stop(); predictor.stop(); return; }
@@ -289,7 +305,20 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
     <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
     {import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={() => prediction.current?.reset(true)}/>}
-    <MobileKeys send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy} />
+    <MobileKeys send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
+      {active &&
+        <TerminalAttachments terminalId={item.id} target={server + ' · ' + tabDescription(item)} focused={focused}
+          local={!!item.local} mobile={import.meta.env.MODE === 'android'} ready={inputReady} disabled={!!imageProgress} insert={paths => {
+            const instance = terminal.current;
+            if (!instance || !activeRef.current) throw Error('原终端已关闭');
+            prediction.current?.reset(true);
+            pasteAttachments(paths, item.backend, text => instance.paste(text));
+            setImageNotice('已插入 ' + paths.length + ' 个文件路径，补充问题后按回车提交。');
+            if (import.meta.env.MODE !== 'android') requestAnimationFrame(() => {
+              if (terminal.current === instance && activeRef.current && !document.querySelector('dialog[open]')) instance.focus();
+            });
+          }}/>}
+    </MobileKeys>
     <div className="terminal-scroll-track">
       <input className="terminal-scrollbar" type="range" min={0} max={Math.max(1, scrollState.lines)} step={1}
         value={scrollState.position} disabled={scrollState.lines === 0} aria-label="终端滚动条" aria-orientation="vertical"
@@ -898,6 +927,16 @@ export function App() {
       .map(session => ({ server: serverName, name: session.name, opened: false, select: () => void open(session.name) })),
   ];
   const covered = !!(fileServer || forwardServer || showConnections);
+  const fileTargets = fileServer ? terminals.filter(t =>
+    t.id && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
+  function attachRemoteFiles(id: string, paths: string[]) {
+    const target = fileTargets.find(t => t.id === id);
+    if (!target || !paths.length) throw Error('目标会话已关闭，请重新选择');
+    quotePaths(paths, target.backend); // Reject unsafe paths before leaving the file browser.
+    // Reattach the focused terminal's input handler before delivering the paths.
+    flushSync(() => { setFileServer(null); activate(target); });
+    if (!openTerminalFiles(id, paths)) setMessage('目标会话暂不可用，未插入文件路径');
+  }
   const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
     className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
@@ -1037,6 +1076,7 @@ export function App() {
     {forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name}
       onBack={() => { setForwardServer(null); focusTerminal(); }}/>}
     {fileServer && <FilePage key={fileServer.server.id} location={fileServer} queue={queue} showTransfers={showTransfers}
+      targets={fileTargets} onAttach={attachRemoteFiles}
       createHere={canCreate && selected === fileServer.server.id ? startSession : undefined}
       onBack={() => { setFileServer(null); focusTerminal(); }}/>}
     <div style={{ display: fileServer || forwardServer ? 'none' : 'contents' }}>

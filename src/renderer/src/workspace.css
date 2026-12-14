@@ -54,7 +54,7 @@
 .layout-toolbar > button > span { white-space: nowrap; }
 /* Some Android WebViews report a fine pointer and a wide landscape viewport. */
 html.android .layout-toolbar > button > span { display: none; }
-@media (max-width: 960px), (pointer: coarse), (any-pointer: coarse) {
+@media (max-width: 1120px), (pointer: coarse), (any-pointer: coarse) {
   .layout-toolbar > button > span { display: none; }
 }
 .layout-toolbar > button:not(:disabled):hover, .segments button:hover { background: #ffffff0d; color: white; }
@@ -122,6 +122,14 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
 .detached-heading button { background: var(--raised); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 10px; }
 .detached-terminal > .terminal-host { position: relative; inset: auto; flex: 1; min-height: 0; }
 .terminal-scrollbar:disabled { visibility: hidden; }
+.mobile-keys { position: absolute; bottom: 0; inset-inline: 0; height: 46px; gap: 5px; padding: 4px; overflow-x: auto; background: var(--surface); scrollbar-width: none; }
+.mobile-keys button { flex-shrink: 0; min-width: 41px; border: 1px solid var(--edge); border-radius: 6px; background: var(--raised); padding: 5px 9px; font-size: 13px; }
+.mobile-keys button:active { background: var(--selected); color: var(--accent); }
+/* Android can report a fine primary pointer in landscape or with a mouse. */
+html.android .mobile-keys { display: flex; }
+html.android .terminal-host { padding-bottom: 48px; }
+html.android .terminal-scroll-track { bottom: 50px; }
+html.android .terminal-scroll-error { bottom: 48px; }
 @media (max-width: 865px) {
   .switch-button kbd { display: none; }
 }
@@ -142,9 +150,7 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
   .terminal-host { padding: 6px 2px 48px 6px; }
   .terminal-surface { width: calc(100% - 20px); }
   .terminal-scroll-track { top: 4px; right: 2px; width: 20px; bottom: 50px; }
-  .mobile-keys { position: absolute; bottom: 0; inset-inline: 0; height: 46px; display: flex; gap: 5px; padding: 4px; overflow-x: auto; background: var(--surface); scrollbar-width: none; }
-  .mobile-keys button { flex-shrink: 0; min-width: 41px; border: 1px solid var(--edge); border-radius: 6px; background: var(--raised); padding: 5px 9px; font-size: 13px; }
-  .mobile-keys button:active { background: var(--selected); color: var(--accent); }
+  .mobile-keys { display: flex; }
   .terminal-scroll-error { bottom: 48px; }
   .status { padding: 3px 10px; }
 }
@@ -168,3 +174,38 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
 .short-screen .terminal-area:not(.tools-expanded) .tab-bar > .transfer-button { display: inline-flex; font-size: 0; gap: 2px; padding-inline: 3px; }
 .short-screen .tab-bar .transfer-button b { font-size: 11px; }
 .short-screen .status > span { white-space: normal; max-height: 44px; overflow: auto; }
+
+.mobile-keys .camera-key, .mobile-keys .attachment-key { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); background: var(--selected); }
+.app-dialog.photo-dialog { padding: 16px; }
+.photo-dialog .photo-target { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; font-size: 13px; }
+.photo-target span { flex: none; color: var(--muted); }
+.photo-target strong { color: var(--accent); overflow-wrap: anywhere; }
+.photo-dialog .photo-preview { display: block; width: 100%; max-height: min(46vh, 420px); object-fit: contain; border-radius: 8px; background: var(--canvas); }
+.photo-dialog small { display: block; color: var(--muted); text-align: center; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.app-dialog.photo-dialog footer { gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+.photo-dialog footer button { min-height: 40px; padding-inline: 10px; }
+.photo-dialog footer button:first-child { margin-right: auto; }
+.photo-dialog .download-status { margin: 8px 0 0; padding: 10px; }
+@media (max-height: 420px) and (min-width: 540px) {
+  .app-dialog.photo-dialog { width: min(94vw, 720px); }
+  .photo-dialog .photo-preview { float: left; width: 40%; margin-right: 14px; max-height: 48vh; }
+  .photo-dialog .attachment-list { float: left; width: 44%; max-height: calc(var(--app-height, 100vh) - 135px); margin: 0 14px 0 0; }
+  .photo-dialog .attachment-list img { width: 48px; height: 48px; }
+  .photo-dialog .download-status { overflow: hidden; }
+}
+
+.layout-toolbar > .attach-files { color: var(--accent); }
+.mobile-keys .attachment-key { background: var(--raised); color: var(--text); }
+.attachment-list { margin: 10px 0; list-style: none; padding: 0; max-height: min(38vh, 340px); overflow: auto; border: 1px solid var(--edge); border-radius: 8px; background: var(--canvas); }
+.attachment-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.attachment-list li + li { border-top: 1px solid var(--line); }
+.attachment-list li[aria-current=true] { background: var(--selected); }
+.attachment-list li > svg, .attachment-list li > img, .attachment-list li > button { flex: none; color: var(--accent); }
+.attachment-list img { width: 64px; height: 64px; border-radius: 5px; object-fit: contain; }
+.attachment-list li > div { min-width: 0; flex: 1; }
+.attachment-list li small { text-align: start; margin-top: 3px; }
+.attachment-list bdi { white-space: pre-wrap; }
+.attach-remote label { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.attach-remote select { min-width: 0; width: 100%; }
+.detached-heading { gap: 6px; }
+.detached-heading strong { margin-right: auto; }

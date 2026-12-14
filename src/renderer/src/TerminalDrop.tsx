@@ -2,13 +2,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import type { TerminalDrop as Drop } from '../../shared/contracts';
 import { desktop } from './desktop-api';
-
-export function quotePaths(paths: string[], backend: string) {
-  const powershell = backend === 'conpty' || backend === 'local';
-  if (paths.some(path => !path || /[\x00-\x1f\x7f-\x9f]/.test(path))) throw Error('路径为空或包含控制字符');
-  return paths.map(path => "'" + (powershell ? path.replace(/['\u2018\u2019\u201a\u201b]/g, c => c + c)
-    : path.replaceAll("'", "'\\''")) + "'").join(' ') + ' ';
-}
+import { pasteAttachments } from './terminal-attachments';
+export { quotePaths } from './terminal-attachments';
 
 export function TerminalDrop({ id, backend, terminal, reset }: {
   id: string; backend: string; terminal: RefObject<Terminal | null>; reset: () => void;
@@ -23,9 +18,9 @@ export function TerminalDrop({ id, backend, terminal, reset }: {
       if (event.done) {
         if (event.paths?.length) {
           try {
-            const value = quotePaths(event.paths, backend);
+            const instance = terminal.current;
             clear.current();
-            terminal.current.paste(value);
+            pasteAttachments(event.paths, backend, text => instance.paste(text));
           } catch (error) { event = { ...event, error: String(error) }; }
         }
         const request = event.request;

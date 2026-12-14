@@ -24,6 +24,7 @@ type App struct {
 	credentials  map[string]chan credentialResponse
 	downloadsMu  sync.Mutex
 	downloads    map[string]context.CancelFunc
+	attachments  sync.Map // native selection ID -> *terminalAttachment
 }
 type credentialResponse struct {
 	value     string
@@ -47,6 +48,9 @@ func (a *App) newClient(id string) *sshclient.Client {
 		event.ConnectionID = id
 		if event.TerminalID != "" {
 			event.TerminalID = id + ":" + event.TerminalID
+		}
+		if event.Type == "exit" && event.TerminalID != "" {
+			a.clearAttachments(event.TerminalID)
 		}
 		a.emit("terminal:event", event)
 	}, windowsAgent,
@@ -102,6 +106,7 @@ func (a *App) shutdown(context.Context) {
 		cancel()
 	}
 	a.downloadsMu.Unlock()
+	a.clearAttachments("")
 	a.clientsMu.Lock()
 	clients := a.clients
 	a.clients = map[string]*sshclient.Client{}
@@ -230,6 +235,7 @@ func (a *App) ResizeTerminal(id string, cols, rows int) error {
 func (a *App) CloseTerminal(id string) {
 	if c, tid, err := a.terminalClient(id); err == nil {
 		c.CloseTerminal(tid)
+		a.clearAttachments(id)
 	}
 }
 func (a *App) GetTerminalScrollState(id string) (sshclient.TerminalScrollState, error) {
@@ -281,9 +287,13 @@ func (a *App) UploadImageTask(id, data, requestID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return c.UploadTerminalImage(ctx, tid, data, func(done, total int64, speed float64) {
+	return c.UploadTerminalImage(ctx, tid, data, a.attachmentProgress(requestID))
+}
+
+func (a *App) attachmentProgress(requestID string) func(int64, int64, float64) {
+	return func(done, total int64, speed float64) {
 		a.emit("download:progress", map[string]any{"requestId": requestID, "stage": "uploading", "transferred": done, "total": total, "bytesPerSecond": speed})
-	})
+	}
 }
 
 func (a *App) SetTransferMode(id, mode string) error {

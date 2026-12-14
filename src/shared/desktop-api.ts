@@ -49,6 +49,10 @@ export interface DesktopApi {
   previewFile(connectionId: string, path: string, requestId: string): Promise<FilePreview>;
   uploadImage(id: string, data: string): Promise<string>;
   uploadImageTask(id: string, data: string, requestId: string): Promise<string>;
+  selectTerminalFiles(id: string): Promise<UploadChoice[]>;
+  uploadTerminalFile(id: string, token: string, requestId: string): Promise<string>;
+  releaseTerminalFiles(tokens: string[]): Promise<void>;
+  uploadCameraPhoto(id: string, photoId: string, requestId: string): Promise<string>;
   choosePrivateKey(): Promise<string | null>;
   confirmKill(name: string): Promise<boolean>;
   clipboardGetImage(): Promise<string>;

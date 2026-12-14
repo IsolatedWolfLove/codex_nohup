@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"image/jpeg"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/google/uuid"
@@ -37,6 +40,27 @@ func (c *Client) UploadImage(data string) (string, error) {
 }
 
 func (c *Client) UploadTerminalImage(ctx context.Context, tid, data string, progress func(int64, int64, float64)) (string, error) {
+	return c.uploadTerminalImage(ctx, tid, data, nil, progress)
+}
+
+// UploadTerminalPhoto accepts only JPEGs prepared by the Android camera bridge.
+// Never accept an arbitrary local file path from the renderer.
+func (c *Client) UploadTerminalPhoto(ctx context.Context, tid, dir, photoID string, progress func(int64, int64, float64)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if tid == "" || !temporaryID(photoID) {
+		return "", errors.New("无效的拍照请求")
+	}
+	file, err := os.OpenInRoot(dir, photoID+".jpg")
+	if err != nil {
+		return "", errors.New("照片已失效，请重新拍照")
+	}
+	defer file.Close()
+	return c.uploadTerminalImage(ctx, tid, "", file, progress)
+}
+
+func (c *Client) uploadTerminalImage(ctx context.Context, tid, data string, photo *os.File, progress func(int64, int64, float64)) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -55,11 +79,29 @@ func (c *Client) UploadTerminalImage(ctx context.Context, tid, data string, prog
 		return "", err
 	}
 	if conn.local {
+		if photo != nil {
+			return "", errors.New("拍照上传需要远程终端")
+		}
 		return saveLocalImage(data)
 	}
-	content, ext, err := decodeImage(data)
-	if err != nil {
-		return "", err
+	var source io.Reader
+	var size int64
+	var ext string
+	if photo != nil {
+		info, err := photo.Stat()
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxImageBytes {
+			return "", errors.New("照片无效或超过 20 MiB，请重新拍照")
+		}
+		if _, err := jpeg.DecodeConfig(photo); err != nil {
+			return "", errors.New("照片不是有效的 JPEG，请重新拍照")
+		}
+		source, size, ext = io.NewSectionReader(photo, 0, info.Size()), info.Size(), ".jpg"
+	} else {
+		content, extension, err := decodeImage(data)
+		if err != nil {
+			return "", err
+		}
+		source, size, ext = bytes.NewReader(content), int64(len(content)), extension
 	}
 	var dir string
 	if conn.info.Platform == "windows" {
@@ -76,7 +118,7 @@ func (c *Client) UploadTerminalImage(ctx context.Context, tid, data string, prog
 		dir = strings.TrimSpace(result.stdout)
 	}
 	if dir == "" || strings.ContainsAny(dir, "\r\n") {
-		return "", errors.New("无法确定截图目录")
+		return "", errors.New("无法确定图片目录")
 	}
 	key := uuid.NewString()
 	c.writingTemp.Store(key, true)
@@ -92,5 +134,5 @@ func (c *Client) UploadTerminalImage(ctx context.Context, tid, data string, prog
 	defer ftp.Close()
 	stop := context.AfterFunc(ctx, func() { _ = ftp.Close() })
 	defer stop()
-	return conn.createUpload(ctx, ftp, path, bytes.NewReader(content), int64(len(content)), progress, true, validate)
+	return conn.createUpload(ctx, ftp, path, source, size, progress, true, validate)
 }

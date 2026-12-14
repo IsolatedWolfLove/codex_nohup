@@ -89,3 +89,22 @@ func (a *App) ConfirmKill(name string) (bool, error) {
 func (a *App) chooseUploadFile() (string, error) {
 	return application.Get().Dialog.OpenFile().SetTitle("选择要上传的文件").PromptForSingleSelection()
 }
+
+// Only a capture ID crosses the bridge. Java owns the original and the staged
+// JPEG, including their cleanup on retake, cancellation or Activity teardown.
+func (a *App) UploadCameraPhoto(id, photoID, requestID string) (string, error) {
+	ctx, finish, err := a.beginFileOperation(requestID)
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	c, tid, err := a.terminalClient(id)
+	if err != nil {
+		return "", err
+	}
+	base := application.Android.StoragePath()
+	if base == "" {
+		return "", fmt.Errorf("Android 私有存储不可用")
+	}
+	return c.UploadTerminalPhoto(ctx, tid, filepath.Join(base, "camera-photos"), photoID, a.attachmentProgress(requestID))
+}

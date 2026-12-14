@@ -31,4 +31,29 @@ describe('Android runtime adapter', () => {
     on.mock.calls[0][1]({ name: 'terminal:event', data: payload });
     expect(listener).toHaveBeenCalledExactlyOnceWith(payload);
   });
+
+  it('keeps file picker paths in the native process', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', { documentElement: { classList: { add: vi.fn() } } });
+    installAndroidRuntime();
+    const selected = [{ id: 'choice', name: 'report.pdf', size: 1024 }];
+    byName.mockResolvedValueOnce(selected).mockResolvedValueOnce('/srv/report.pdf').mockResolvedValueOnce(undefined);
+    await expect(desktop.selectTerminalFiles('host:term')).resolves.toEqual(selected);
+    await expect(desktop.uploadTerminalFile('host:term', 'choice', 'request')).resolves.toBe('/srv/report.pdf');
+    await desktop.releaseTerminalFiles(['choice']);
+    expect(byName.mock.calls).toEqual([
+      ['main.App.SelectTerminalFiles', 'host:term'],
+      ['main.App.UploadTerminalFile', 'host:term', 'choice', 'request'],
+      ['main.App.ReleaseTerminalFiles', ['choice']],
+    ]);
+  });
+
+  it('passes only the original terminal ID and capture and transfer tokens for a photo', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', { documentElement: { classList: { add: vi.fn() } } });
+    installAndroidRuntime();
+    byName.mockResolvedValue('/home/me/photo.jpg');
+    await expect(desktop.uploadCameraPhoto('one:term', 'capture-id', 'upload-id')).resolves.toBe('/home/me/photo.jpg');
+    expect(byName).toHaveBeenCalledExactlyOnceWith('main.App.UploadCameraPhoto', 'one:term', 'capture-id', 'upload-id');
+  });
 });
