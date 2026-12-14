@@ -26,11 +26,13 @@ func (c *Client) uploadTarget(server, dir, id string) (*sftp.Client, string, *co
 	if conn.local || server == "" || conn.sourceIdentity() != server || !temporaryID(id) || dir == "" {
 		return nil, "", nil, errors.New("上传来源或目标服务器已变化")
 	}
-	ftp, err := sftp.NewClient(conn.client, sftp.UseConcurrentWrites(true), sftp.MaxConcurrentRequestsPerFile(16))
+	ftp, _, err := conn.fileClient()
 	if err != nil {
 		return nil, "", nil, err
 	}
+	started := time.Now()
 	root, err := ftp.RealPath(dir)
+	conn.policy.observeRTT(time.Since(started))
 	if err != nil || root != dir {
 		_ = ftp.Close()
 		return nil, "", nil, errors.New("上传目录已变化，请重新选择")
@@ -219,21 +221,16 @@ func (c *Client) ResumeUpload(ctx context.Context, server, dir, id, name string,
 			return "", errors.New("校验期间远端临时文件大小发生变化")
 		}
 	}
-	if _, err = f.Seek(offset, io.SeekStart); err != nil {
-		return "", err
-	}
-	writer := &downloadWriter{dest: f, total: size, transferred: offset, initial: offset, started: time.Now(), progress: progress}
+	writer := &downloadWriter{total: size, transferred: offset, initial: offset, started: time.Now(), progress: progress}
 	writer.report(true)
-	// Pipeline up to sixteen SFTP packets per round trip. Retries validate
-	// the whole partial file before appending, including interrupted batches.
-	n, err := io.CopyBuffer(writer, io.LimitReader(source, size-offset), make([]byte, 512*1024))
+	err = conn.streamFile(ctx, f, offset, size, source, writer)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil {
 		return "", fmt.Errorf("上传中断：%w", err)
 	}
-	if n+offset != size || !sameFile() {
+	if writer.transferred != size || !sameFile() {
 		return "", errors.New("上传期间本地文件已变化，请重新选择")
 	}
 	if err := f.Close(); err != nil {

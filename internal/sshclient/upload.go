@@ -2,16 +2,13 @@ package sshclient
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/pkg/sftp"
 )
 
 const maxImageBytes = 20 * 1024 * 1024
@@ -36,28 +33,43 @@ func decodeImage(data string) ([]byte, string, error) {
 
 // UploadImage stores screenshots on the selected host without executing pasted text.
 func (c *Client) UploadImage(data string) (string, error) {
-	if conn, err := c.current(); err == nil && conn.local {
+	return c.UploadTerminalImage(context.Background(), "", data, nil)
+}
+
+func (c *Client) UploadTerminalImage(ctx context.Context, tid, data string, progress func(int64, int64, float64)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	conn, err := c.current()
+	if err != nil {
+		return "", err
+	}
+	term := c.getTerminal(tid)
+	validate := func() error {
+		if now, _ := c.current(); now != conn || (tid != "" && (term == nil || c.getTerminal(tid) != term)) {
+			return errors.New("原终端已关闭")
+		}
+		return ctx.Err()
+	}
+	if err := validate(); err != nil {
+		return "", err
+	}
+	if conn.local {
 		return saveLocalImage(data)
 	}
 	content, ext, err := decodeImage(data)
 	if err != nil {
 		return "", err
 	}
-	c.op.Lock()
-	defer c.op.Unlock()
-	conn, err := c.current()
-	if err != nil {
-		return "", err
-	}
 	var dir string
 	if conn.info.Platform == "windows" {
-		result, e := checked(execCommand(conn.client, psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\images'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")))
+		result, e := checked(execCommandContext(ctx, conn.client, psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\images'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")))
 		if e != nil {
 			return "", e
 		}
 		dir = strings.TrimSpace(result.stdout)
 	} else {
-		result, e := checked(execCommand(conn.client, `umask 077; mkdir -p "$HOME/.local/share/nohop-codex/images" && printf '%s' "$HOME/.local/share/nohop-codex/images"`))
+		result, e := checked(execCommandContext(ctx, conn.client, `umask 077; mkdir -p "$HOME/.local/share/nohop-codex/images" && printf '%s' "$HOME/.local/share/nohop-codex/images"`))
 		if e != nil {
 			return "", e
 		}
@@ -70,27 +82,15 @@ func (c *Client) UploadImage(data string) (string, error) {
 	c.writingTemp.Store(key, true)
 	defer c.writingTemp.Delete(key)
 	path := strings.TrimRight(strings.ReplaceAll(dir, `\`, "/"), "/") + "/" + key + ext
-	ftp, err := sftp.NewClient(conn.client)
+	if err := validate(); err != nil {
+		return "", err
+	}
+	ftp, _, err := conn.fileClient()
 	if err != nil {
 		return "", err
 	}
 	defer ftp.Close()
-	file, err := ftp.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
-	if err != nil {
-		return "", err
-	}
-	cleanup := func(e error) (string, error) { file.Close(); _ = ftp.Remove(path); return "", e }
-	if conn.info.Platform != "windows" {
-		if err = file.Chmod(0600); err != nil {
-			return cleanup(err)
-		}
-	}
-	if _, err = io.Copy(file, bytes.NewReader(content)); err != nil {
-		return cleanup(err)
-	}
-	if err = file.Close(); err != nil {
-		_ = ftp.Remove(path)
-		return "", fmt.Errorf("保存截图失败：%w", err)
-	}
-	return path, nil
+	stop := context.AfterFunc(ctx, func() { _ = ftp.Close() })
+	defer stop()
+	return conn.createUpload(ctx, ftp, path, bytes.NewReader(content), int64(len(content)), progress, true, validate)
 }

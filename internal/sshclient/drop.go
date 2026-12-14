@@ -16,7 +16,8 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if c.getTerminal(tid) == nil {
+	term := c.getTerminal(tid)
+	if term == nil {
 		return "", errors.New("目标终端已关闭")
 	}
 	conn, err := c.current()
@@ -41,8 +42,8 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 		return "", err
 	}
 	defer source.Close()
-	info, err = source.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	opened, err := source.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		return "", errors.New("无法读取普通文件")
 	}
 	if err = ctx.Err(); err != nil {
@@ -56,7 +57,7 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 	if conn.info.Platform == "windows" {
 		cmd = psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\uploads\\" + suffix + "'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")
 	}
-	result, err := checked(execCommand(conn.client, cmd))
+	result, err := checked(execCommandContext(ctx, conn.client, cmd))
 	if err != nil {
 		return "", err
 	}
@@ -64,8 +65,18 @@ func (c *Client) DropFile(ctx context.Context, tid, local string, progress func(
 	if dir == "" || strings.IndexFunc(dir, unicode.IsControl) >= 0 {
 		return "", errors.New("无法获取上传目录")
 	}
-	if now, _ := c.current(); now != conn || c.getTerminal(tid) == nil {
-		return "", errors.New("原连接已关闭")
+	validate := func() error {
+		if now, _ := c.current(); now != conn || c.getTerminal(tid) != term {
+			return errors.New("原连接已关闭")
+		}
+		now, err := source.Stat()
+		if err != nil || now.Size() != opened.Size() || !now.ModTime().Equal(opened.ModTime()) {
+			return errors.New("上传期间本地文件已变化，请重试")
+		}
+		return nil
 	}
-	return c.UploadFile(ctx, dir, filepath.Base(local), source, info.Size(), progress)
+	if err := validate(); err != nil {
+		return "", err
+	}
+	return conn.uploadFile(ctx, dir, filepath.Base(local), source, opened.Size(), progress, validate)
 }

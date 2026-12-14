@@ -26,6 +26,12 @@ func (t *terminal) leaveHistory(conn *connection) error {
 	if t.scrollPane == "" || conn == nil {
 		return nil
 	}
+	if !conn.local {
+		if _, _, err := conn.scroll.request(conn.client, "cancel", t.scrollPane, 0); err == nil {
+			t.scrollPane = ""
+			return nil
+		}
+	}
 	target := quoteSh(t.scrollPane)
 	command := "tmux send-keys -X -t " + target + " cancel 2>/dev/null || true"
 	if _, err := checked(execConnectionCommand(conn, command)); err != nil {
@@ -39,6 +45,9 @@ func parsePaneScrollState(output string) (paneScrollState, error) {
 	fields := strings.Split(strings.TrimSpace(output), "|")
 	if len(fields) != 5 || !strings.HasPrefix(fields[0], "%") {
 		return paneScrollState{}, errors.New("无法读取 tmux 滚动位置")
+	}
+	if _, err := strconv.ParseUint(fields[0][1:], 10, 64); err != nil {
+		return paneScrollState{}, errors.New("无效的 tmux 窗格")
 	}
 	values := make([]int, 4)
 	for i, field := range fields[1:] {
@@ -69,7 +78,10 @@ func buildScrollCommand(name string, value int, relative bool) string {
 	if relative {
 		targetExpr = fmt.Sprintf("$((cur + (%d)))", max(-500, min(500, value)))
 	}
-	sessionTarget := quoteSh("=" + name + ":")
+	return scrollCommandFor(quoteSh("="+name+":"), targetExpr)
+}
+
+func scrollCommandFor(sessionTarget, targetExpr string) string {
 	format := quoteSh(paneScrollFormat)
 	return "s=$(tmux display-message -p -t " + sessionTarget + " " + format + ") || exit $?; " +
 		"IFS='|' read -r pane lines offset rows mode <<EOF\n$s\nEOF\n" +
@@ -99,6 +111,12 @@ func (c *Client) GetTerminalScrollState(id string) (TerminalScrollState, error) 
 	}
 	if conn.info.Backend != "tmux" {
 		return TerminalScrollState{}, errors.New("当前后端没有远端滚动历史")
+	}
+	if !conn.local {
+		if reply, _, e := conn.scroll.request(conn.client, "get", t.name, 0); e == nil {
+			state, err := parsePaneScrollState(reply)
+			return state.TerminalScrollState, err
+		}
 	}
 	state, err := readPaneScrollState(conn, t.name)
 	return state.TerminalScrollState, err
@@ -153,11 +171,30 @@ func (c *Client) ScrollTerminal(id string, value int, relative bool) (TerminalSc
 	if conn.info.Backend != "tmux" {
 		return TerminalScrollState{}, errors.New("当前后端没有远端滚动历史")
 	}
-	result, err := checked(execConnectionCommand(conn, buildScrollCommand(t.name, value, relative)))
-	if err != nil {
-		return TerminalScrollState{}, err
+	var updated paneScrollState
+	var reply string
+	var sent bool
+	if !conn.local {
+		op, arg := "seek", max(0, value)
+		if relative {
+			op, arg = "move", max(-500, min(500, value))
+		}
+		reply, sent, err = conn.scroll.request(conn.client, op, t.name, arg)
 	}
-	updated, err := parsePaneScrollState(result.stdout)
+	switch {
+	case conn.local || !sent:
+		result, e := checked(execConnectionCommand(conn, buildScrollCommand(t.name, value, relative)))
+		if e != nil {
+			return TerminalScrollState{}, e
+		}
+		updated, err = parsePaneScrollState(result.stdout)
+	case err != nil:
+		// A lost response may mean the movement already happened. Reconcile
+		// copy mode before the next keystroke, without repeating the action.
+		updated, err = readPaneScrollState(conn, t.name)
+	default:
+		updated, err = parsePaneScrollState(reply)
+	}
 	if err != nil {
 		return TerminalScrollState{}, err
 	}

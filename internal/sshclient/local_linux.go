@@ -17,8 +17,8 @@ type nativeProcess struct {
 	master *os.File
 }
 
-func startLocalProcess(backend, name, cwd string, cols, rows int) (localProcess, error) {
-	command, err := attachCommand(backend, name, cwd)
+func startLocalProcess(backend, name, cwd string, cols, rows int, existingOnly bool) (localProcess, error) {
+	command, err := sessionCommand(backend, name, cwd, existingOnly)
 	if err != nil {
 		return nil, err
 	}

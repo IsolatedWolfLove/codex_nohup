@@ -161,12 +161,13 @@ export function bindTerminalPrediction(
       stopped = true; enabled = false;
       writer.dispose(); predictor.setEnabled(false); reset(true);
     },
-    write(data: Uint8Array) {
+    write(data: Uint8Array, parsed?: () => void) {
       if (disposed) return;
       parsing++;
       terminal.write(data, () => {
         if (disposed) return;
         parsing--;
+        parsed?.();
         if (enabled && predictor.needsObservation) {
           predictor.observe(captureEchoScreen(terminal), performance.now());
           paint(); armTimeout();

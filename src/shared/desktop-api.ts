@@ -16,6 +16,8 @@ export interface DesktopApi {
   resizeTerminal(id: string, cols: number, rows: number): Promise<void>;
   closeTerminal(id: string): Promise<void>;
   readyTerminal(id: string): Promise<void>;
+  readyTerminalView(id: string, view: string): Promise<void>;
+  ackTerminal(id: string, view: string, through: number): Promise<void>;
   getTerminalScrollState(id: string): Promise<TerminalScrollState>;
   terminalSnapshot(id: string, joinWrapped: boolean): Promise<string>;
   terminalDirectory(id: string): Promise<string>;
@@ -26,6 +28,9 @@ export interface DesktopApi {
   startPortForward(connectionId: string, input: PortForwardInput): Promise<PortForward>;
   stopPortForward(connectionId: string, id: string): Promise<void>;
   listFiles(connectionId: string, path: string): Promise<RemoteDirectory>;
+  listFilesTask(connectionId: string, path: string, requestId: string): Promise<RemoteDirectory>;
+  resolveHome(connectionId: string): Promise<string>;
+  setTransferMode(connectionId: string, mode: 'auto' | 'interactive' | 'throughput'): Promise<void>;
   fileMetadata(connectionId: string, path: string): Promise<RemoteFile>;
   saveTextFile(connectionId: string, path: string, version: string, text: string): Promise<string>;
   listTemporaryFiles(connectionId: string): Promise<TemporaryFile[]>;
@@ -43,6 +48,7 @@ export interface DesktopApi {
   forgetDownload(requestId: string): Promise<void>;
   previewFile(connectionId: string, path: string, requestId: string): Promise<FilePreview>;
   uploadImage(id: string, data: string): Promise<string>;
+  uploadImageTask(id: string, data: string, requestId: string): Promise<string>;
   choosePrivateKey(): Promise<string | null>;
   confirmKill(name: string): Promise<boolean>;
   clipboardGetImage(): Promise<string>;

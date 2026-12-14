@@ -2,7 +2,10 @@ import type { RemoteFile } from '../../shared/contracts';
 
 export function completionTarget(value: string, base: string, home?: string) {
   let normalized = value.replace(/\\/g, '/');
-  if (home && (normalized === '~' || normalized.startsWith('~/'))) normalized = home.replace(/\/$/, '') + '/' + normalized.slice(2);
+  if (normalized === '~' || normalized.startsWith('~/')) {
+    if (!home) base = '.';
+    normalized = (home ? home.replace(/\/$/, '') + '/' : '') + normalized.replace(/^~\/*/, '');
+  }
   const split = normalized.lastIndexOf('/');
   const parent = split < 0 ? '' : normalized.slice(0, split + 1);
   const absolute = parent.startsWith('/') || /^[a-z]:\//i.test(parent);
@@ -25,7 +28,7 @@ export function completedPath(entry: RemoteFile) {
 export function sessionDirectory(value: string, home: string) {
   const normalized = value.trim().replace(/\\/g, '/');
   if (!normalized || normalized === '~') return home;
-  if (normalized.startsWith('~/')) return home.replace(/\/$/, '') + normalized.slice(1);
+  if (normalized.startsWith('~/')) return home.replace(/\/$/, '') + '/' + normalized.replace(/^~\/+/, '');
   if (normalized.startsWith('/') || /^[a-z]:\//i.test(normalized)) return normalized;
   return home.replace(/\/$/, '') + '/' + normalized;
 }

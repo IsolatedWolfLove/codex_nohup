@@ -15,7 +15,7 @@ type nativeProcess struct {
 	console *conpty.ConPty
 }
 
-func startLocalProcess(_, _, cwd string, cols, rows int) (localProcess, error) {
+func startLocalProcess(_, _, cwd string, cols, rows int, existingOnly bool) (localProcess, error) {
 	if cwd == "" {
 		cwd, _ = os.UserHomeDir()
 	}

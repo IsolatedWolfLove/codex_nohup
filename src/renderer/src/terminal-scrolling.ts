@@ -12,6 +12,8 @@ export function bindTerminalScrolling(
   let running = false;
   let polling = false;
   let remoteDirty = false;
+  let wasRemote = false;
+  let generation = 0;
   let pendingLines = 0;
   let pendingPosition: number | null = null;
   let remainder = 0;
@@ -25,21 +27,34 @@ export function bindTerminalScrolling(
   const remote = () => backend === 'tmux' && instance.buffer.active.type === 'alternate';
   // Read on each event: full-screen applications enable/disable this at runtime.
   const applicationMouse = () => ['vt200', 'drag', 'any'].includes(instance.modes.mouseTrackingMode);
+  const clamp = (value: number) => Math.max(0, Math.min(lastRemote.lines, value));
   const applyRemote = (state: TerminalScrollState) => {
     lastRemote = state;
-    report(state);
+    // The reply only acknowledges the gesture that was sent. Preserve any
+    // more recent drag/wheel movement still waiting behind that request.
+    report({ ...state, position: clamp((pendingPosition ?? state.position) + pendingLines) });
   };
   const optimisticRemote = (value: number, relative: boolean) => {
     if (lastRemote.lines <= 0) return;
-    const next = Math.max(0, Math.min(lastRemote.lines, relative ? lastRemote.position + value : value));
-    if (next !== lastRemote.position) {
-      lastRemote = { ...lastRemote, position: next };
-      report(lastRemote);
-    }
+    const position = clamp(relative ? (reported?.position ?? lastRemote.position) + value : value);
+    report({ ...lastRemote, position });
+  };
+  const discardGestures = () => {
+    pendingLines = 0; pendingPosition = null; remainder = 0; touchRemainder = 0;
   };
   const localState = () => {
     if (!disposed) {
-      if (remote()) { remoteDirty = true; return; }
+      if (remote()) {
+        const entered = !wasRemote;
+        wasRemote = true;
+        remoteDirty = true;
+        // tmux enters its alternate screen after the first layout. Populate
+        // the history bar immediately on attach, then use the normal poll.
+        if (entered) void poll(true);
+        return;
+      }
+      wasRemote = false;
+      if (!isActive()) return;
       report({ lines: instance.buffer.active.baseY, position: instance.buffer.active.viewportY, rows: instance.rows });
     }
   };
@@ -49,28 +64,37 @@ export function bindTerminalScrolling(
     try {
       while (!disposed && (pendingPosition !== null || pendingLines !== 0)) {
         // A queued history gesture must not enter copy mode after a TUI takes over.
-        if (applicationMouse()) pendingLines = 0;
-        if (pendingPosition === null && pendingLines === 0) break;
+        if (!isActive() || !remote() || applicationMouse()) { discardGestures(); break; }
         const relative = pendingPosition === null;
-        const value = relative ? pendingLines : pendingPosition!;
-        if (relative) pendingLines = 0; else pendingPosition = null;
+        const absolute = (pendingPosition ?? 0) + pendingLines;
+        const value = relative ? pendingLines : lastRemote.lines ? clamp(absolute) : Math.max(0, absolute);
+        pendingLines = 0; pendingPosition = null;
+        const sent = generation;
         const state = await api.scrollTerminal(id, value, relative);
-        if (!disposed) { remoteDirty = false; applyRemote(state); }
+        if (!disposed && sent === generation && isActive() && remote() && !applicationMouse()) {
+          remoteDirty = false; applyRemote(state);
+        }
       }
     } catch (error) {
-      pendingPosition = null; pendingLines = 0;
-      if (!disposed) fail(error);
+      discardGestures(); remoteDirty = true;
+      if (!disposed && isActive()) { report(lastRemote); fail(error); }
     } finally { running = false; }
   };
   const poll = async (force = false) => {
     if (disposed || !isActive() || running || polling) return;
     if (!remote()) { localState(); return; }
-    if (!force && !remoteDirty) return;
+    if (applicationMouse() || (!force && !remoteDirty)) return;
     polling = true;
     remoteDirty = false;
     try {
+      const sent = generation;
       const state = await api.getTerminalScrollState(id);
-      if (!disposed) applyRemote(state);
+      if (!disposed && isActive() && remote() && !applicationMouse()) {
+        if (sent === generation) applyRemote(state);
+        // tmux's initial device replies also go through input(). They
+        // invalidate the old position, but we still need the history size.
+        else if (!lastRemote.lines && state.lines) applyRemote({ ...state, position: state.lines });
+      }
     } catch { /* A disconnected terminal stops exposing remote history. */ }
     finally { polling = false; void pump(); }
   };
@@ -78,8 +102,7 @@ export function bindTerminalScrolling(
     if (applicationMouse()) {
       // Let xterm encode the wheel using the application's negotiated mouse protocol.
       // tmux's alternate buffer alone does not mean the user wants shell history.
-      remainder = 0;
-      pendingLines = 0;
+      discardGestures();
       return;
     }
     // With no mouse reporting, own history scrolling and suppress xterm's arrow fallback.
@@ -102,7 +125,7 @@ export function bindTerminalScrolling(
     touchRemainder = 0;
   };
   const touchMove = (event: TouchEvent) => {
-    if (disposed || touchY === null || event.touches.length !== 1) return;
+    if (disposed || applicationMouse() || touchY === null || event.touches.length !== 1) return;
     const next = event.touches[0].clientY;
     touchRemainder += (touchY - next) / Math.max(1, surface.clientHeight / instance.rows);
     touchY = next;
@@ -124,9 +147,20 @@ export function bindTerminalScrolling(
   const parsed = instance.onWriteParsed(localState);
   const resize = instance.onResize(localState);
   const timer = window.setInterval(() => void poll(), 3000);
-  localState(); void poll(true);
+  localState();
   return {
+    input() {
+      if (!remote() || (!running && !polling && reported?.position === reported?.lines)) return;
+      generation++;
+      discardGestures(); remoteDirty = true;
+      if (isActive()) applyRemote({ ...lastRemote, position: lastRemote.lines });
+    },
+    visibilityChanged() {
+      if (isActive()) void poll(true);
+      else { generation++; discardGestures(); }
+    },
     setPosition(position: number) {
+      if (applicationMouse()) return;
       if (remote()) { pendingPosition = position; pendingLines = 0; optimisticRemote(position, false); void pump(); }
       else { instance.scrollToLine(position); localState(); }
     },

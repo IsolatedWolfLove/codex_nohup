@@ -97,7 +97,24 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
 .terminal-surface.has-prediction .xterm-cursor { visibility: hidden !important; }
 .terminal-host .xterm-viewport { scrollbar-width: none; }
 .terminal-host .xterm-viewport::-webkit-scrollbar { display: none; }
-.terminal-scrollbar { position: absolute; top: 12px; right: 8px; bottom: 8px; width: 16px; height: calc(100% - 20px); margin: 0; padding: 0; border: 0; border-radius: 8px; writing-mode: vertical-lr; direction: ltr; cursor: pointer; accent-color: var(--accent); background: var(--raised); touch-action: none; }
+.terminal-scroll-track { position: absolute; top: 12px; right: 6px; bottom: 8px; width: 18px; container-type: size; pointer-events: none; }
+.terminal-scrollbar { position: absolute; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; writing-mode: vertical-lr; direction: ltr; cursor: pointer; accent-color: var(--accent); touch-action: none; pointer-events: auto; }
+/* GTK WebKit can lay out a vertical range but still hit-test its X axis.
+   Rotate a horizontal control so pointer, track and thumb agree. */
+@supports (width: 1cqh) {
+  .terminal-scrollbar {
+    -webkit-appearance: none; appearance: none; writing-mode: horizontal-tb;
+    left: 100%; top: 0; width: 100cqh; height: 100cqw;
+    transform-origin: top left; transform: rotate(90deg); background: transparent;
+  }
+  .terminal-scrollbar::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #31455680; }
+  .terminal-scrollbar::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: clamp(24px, 6cqh, 48px); height: 9px; margin-top: -2.5px;
+    background: #68849a; border-radius: 5px;
+  }
+  .terminal-scrollbar:is(:hover,:focus-visible,:active)::-webkit-slider-thumb { background: var(--accent); }
+  .terminal-scrollbar:focus-visible { outline: 1px solid var(--accent); border-radius: 6px; }
+}
 
 .terminal-scroll-error { position: absolute; bottom: 12px; left: 12px; right: 32px; padding: 6px 10px; background: #302a1d; color: #deb86f; font-size: 12px; }
 .detached-terminal { height: var(--content-height); display: flex; flex-direction: column; background: var(--terminal); padding: 0 8px 8px; }
@@ -124,7 +141,7 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
   .layout-columns, .layout-grid { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(200px, 1fr); }
   .terminal-host { padding: 6px 2px 48px 6px; }
   .terminal-surface { width: calc(100% - 20px); }
-  .terminal-scrollbar { top: 4px; right: 2px; width: 20px; height: calc(100% - 54px); }
+  .terminal-scroll-track { top: 4px; right: 2px; width: 20px; bottom: 50px; }
   .mobile-keys { position: absolute; bottom: 0; inset-inline: 0; height: 46px; display: flex; gap: 5px; padding: 4px; overflow-x: auto; background: var(--surface); scrollbar-width: none; }
   .mobile-keys button { flex-shrink: 0; min-width: 41px; border: 1px solid var(--edge); border-radius: 6px; background: var(--raised); padding: 5px 9px; font-size: 13px; }
   .mobile-keys button:active { background: var(--selected); color: var(--accent); }
@@ -137,3 +154,17 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
   .tab-select { flex: 1; }
   .tab-server { display: none; }
 }
+
+/* xterm 6 has its own DOM scrollbar in addition to the native viewport. */
+.terminal-host.has-history .xterm-scrollable-element > .scrollbar.vertical { visibility: hidden !important; pointer-events: none; }
+.terminal-area .tab-bar > :is(.compact-toggle, .transfer-button) { display: none; }
+.short-screen .terminal-area .tab-bar .compact-toggle { display: inline-flex; position: relative; align-items: center; justify-content: center; }
+.short-screen .compact-toggle i { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: #ffbf6b; }
+.short-screen .compact-toggle i.online { background: var(--accent); }
+.short-screen .compact-toggle b { position: absolute; bottom: 0; right: 4px; font-size: 12px; color: #ffbf6b; }
+.short-screen .compact-toggle[aria-expanded=true] { background: var(--selected); color: var(--accent); }
+.short-screen .terminal-area:not(.tools-expanded) { grid-template-rows: 44px minmax(0, 1fr); }
+.short-screen .terminal-area:not(.tools-expanded) > :is(.layout-toolbar, .status) { display: none; }
+.short-screen .terminal-area:not(.tools-expanded) .tab-bar > .transfer-button { display: inline-flex; font-size: 0; gap: 2px; padding-inline: 3px; }
+.short-screen .tab-bar .transfer-button b { font-size: 11px; }
+.short-screen .status > span { white-space: normal; max-height: 44px; overflow: auto; }

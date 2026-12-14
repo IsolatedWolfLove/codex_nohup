@@ -203,6 +203,18 @@ func (a *App) WriteTerminal(id, data string) error {
 	}
 	return c.WriteTerminal(tid, data)
 }
+func (a *App) ReadyTerminalView(id, view string) {
+	if c, tid, err := a.terminalClient(id); err == nil {
+		c.ReadyTerminalView(tid, view)
+	}
+}
+
+func (a *App) AckTerminal(id, view string, through uint64) {
+	if c, tid, err := a.terminalClient(id); err == nil {
+		c.AckTerminal(tid, view, through)
+	}
+}
+
 func (a *App) ReadyTerminal(id string) {
 	if c, tid, err := a.terminalClient(id); err == nil {
 		c.ReadyTerminal(tid)
@@ -252,11 +264,55 @@ func (a *App) ScrollTerminal(id string, value int, relative bool) (sshclient.Ter
 	return c.ScrollTerminal(tid, value, relative)
 }
 func (a *App) UploadImage(id, data string) (string, error) {
-	c, _, err := a.terminalClient(id)
+	c, tid, err := a.terminalClient(id)
 	if err != nil {
 		return "", err
 	}
-	return c.UploadImage(data)
+	return c.UploadTerminalImage(context.Background(), tid, data, nil)
+}
+
+func (a *App) UploadImageTask(id, data, requestID string) (string, error) {
+	ctx, finish, err := a.beginFileOperation(requestID)
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	c, tid, err := a.terminalClient(id)
+	if err != nil {
+		return "", err
+	}
+	return c.UploadTerminalImage(ctx, tid, data, func(done, total int64, speed float64) {
+		a.emit("download:progress", map[string]any{"requestId": requestID, "stage": "uploading", "transferred": done, "total": total, "bytesPerSecond": speed})
+	})
+}
+
+func (a *App) SetTransferMode(id, mode string) error {
+	c, err := a.client(id)
+	if err != nil {
+		return err
+	}
+	return c.SetTransferMode(mode)
+}
+
+func (a *App) ResolveHome(id string) (string, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return "", err
+	}
+	return c.ResolveHome(context.Background())
+}
+
+func (a *App) ListFilesTask(id, dir, requestID string) (sshclient.RemoteDirectory, error) {
+	ctx, finish, err := a.beginFileOperation(requestID)
+	if err != nil {
+		return sshclient.RemoteDirectory{}, err
+	}
+	defer finish()
+	c, err := a.client(id)
+	if err != nil {
+		return sshclient.RemoteDirectory{}, err
+	}
+	return c.ListFilesContext(ctx, dir)
 }
 
 func (a *App) ListFiles(id, dir string) (sshclient.RemoteDirectory, error) {

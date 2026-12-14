@@ -102,3 +102,30 @@
   .status > span:first-of-type { flex: 1; min-width: 0; }
   .transfer-center .download-details { flex-wrap: wrap; gap: 5px; }
 }
+
+.file-navigation, .file-pages, .suggestion-pages, .transfer-policy { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.file-navigation { margin-top: 8px; }
+.file-navigation input { min-width: 0; max-width: 320px; padding-block: 7px; }
+.file-pages button, .file-pages select, .suggestion-pages button, .transfer-policy select { padding: 6px 10px; font-size: 13px; white-space: nowrap; width: auto; }
+.files-content > .file-pages { justify-content: center; margin-top: 12px; }
+.suggestion-pages { position: sticky; top: 0; z-index: 1; padding: 5px; background: var(--surface); color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+.suggestion-pages button { color: var(--accent); padding-inline: 5px; }
+.path-completions:has(.suggestion-pages) { scroll-padding-top: 46px; }
+.transfer-policies { border-block: 1px solid var(--line); padding-block: 10px; }
+.transfer-policies summary { cursor: pointer; color: var(--accent); }
+.transfer-policy span { overflow-wrap: anywhere; }
+.transfer-policies p { font-size: 12px; color: var(--muted); }
+.transfer-policies .transfer-policy { margin: 8px 0 0; }
+.file-browser .compact-toggle { display: none; }
+.short-screen .file-browser .compact-toggle { display: inline-flex; }
+.short-screen .file-browser:not(.tools-expanded) .files-content > :is(.files-tools, .files-direct, .directory-history) { display: none; }
+.short-screen .file-browser:not(.tools-expanded) .files-content > .files-path { margin-bottom: 0; }
+.short-screen .file-browser .files-content { padding-top: 6px; }
+.short-screen .file-browser .files-header { padding-block: 6px; }
+.short-screen .file-browser .file-selection { min-height: 35px; }
+.short-screen .file-browser .path-completions { max-height: min(200px, calc(var(--app-height) - 130px)); }
+@media (max-width: 580px) {
+  .file-navigation, .file-pages { gap: 4px; }
+  .file-browser .file-pages button, .file-pages select, .file-navigation input { padding-inline: 5px; font-size: 12px; min-height: 36px; }
+  .short-screen .file-browser .files-header { gap: 5px; }
+}

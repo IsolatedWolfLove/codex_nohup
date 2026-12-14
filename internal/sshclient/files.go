@@ -9,6 +9,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -33,10 +34,14 @@ func (c *Client) fileClient() (*sftp.Client, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	return conn.fileClient()
+}
+
+func (conn *connection) fileClient() (*sftp.Client, bool, error) {
 	if conn.local {
 		return nil, false, errors.New("SFTP 文件浏览需要选择 SSH 服务器")
 	}
-	ftp, err := sftp.NewClient(conn.client)
+	ftp, err := sftp.NewClient(conn.client, sftp.UseConcurrentWrites(true), sftp.MaxConcurrentRequestsPerFile(conn.policy.window(downstream)))
 	return ftp, conn.info.Platform == "windows", err
 }
 
@@ -84,52 +89,91 @@ func (c *Client) resetCachedFileClient(conn *connection, failed *sftp.Client) {
 }
 
 func (c *Client) ListFiles(dir string) (RemoteDirectory, error) {
-	result := RemoteDirectory{Entries: []RemoteFile{}}
-	conn, ftp, windows, err := c.cachedFileClient()
-	if err != nil {
-		return result, err
-	}
+	return c.ListFilesContext(context.Background(), dir)
+}
+
+// Resolve only the path when a caller doesn't need directory entries.
+func (c *Client) resolveDirectory(ctx context.Context, dir string) (*sftp.Client, string, error) {
 	if dir == "" {
 		dir = "."
 	}
-	if windows {
-		dir = strings.ReplaceAll(dir, `\`, "/")
-	}
-	resolved, err := ftp.RealPath(dir)
-	if err != nil {
-		var statusErr *sftp.StatusError
-		if !errors.As(err, &statusErr) {
-			c.resetCachedFileClient(conn, ftp)
-			if conn, ftp, windows, retryErr := c.cachedFileClient(); retryErr == nil {
-				resolved, err = ftp.RealPath(dir)
-				if err == nil {
-					return c.readDirectory(ftp, resolved)
-				}
-				_ = windows
-				_ = conn
-			}
+	var original *connection
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
 		}
-		return result, fmt.Errorf("无法定位目录：%w", err)
+		conn, ftp, windows, err := c.cachedFileClient()
+		if err != nil {
+			return nil, "", err
+		}
+		if original != nil && original != conn {
+			return nil, "", errors.New("原连接已关闭")
+		}
+		if windows {
+			dir = strings.ReplaceAll(dir, `\`, "/")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		resolved, err := ftp.RealPath(dir)
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+		if err == nil {
+			return ftp, resolved, nil
+		}
+		var statusErr *sftp.StatusError
+		if original != nil || errors.As(err, &statusErr) {
+			return nil, "", fmt.Errorf("无法定位目录：%w", err)
+		}
+		original = conn
+		c.resetCachedFileClient(conn, ftp)
 	}
-	return c.readDirectory(ftp, resolved)
 }
 
-func (c *Client) readDirectory(ftp *sftp.Client, resolved string) (RemoteDirectory, error) {
+func (c *Client) ResolveHome(ctx context.Context) (string, error) {
+	_, dir, err := c.resolveDirectory(ctx, ".")
+	return dir, err
+}
+
+func (c *Client) ListFilesContext(ctx context.Context, dir string) (RemoteDirectory, error) {
 	result := RemoteDirectory{Entries: []RemoteFile{}}
-	entries, err := ftp.ReadDir(resolved)
+	ftp, resolved, err := c.resolveDirectory(ctx, dir)
+	if err != nil {
+		return result, err
+	}
+	entries, err := ftp.ReadDirContext(ctx, resolved)
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
 	if err != nil {
 		return result, fmt.Errorf("无法读取目录：%w", err)
 	}
 	result.Path, result.Parent = resolved, path.Dir(resolved)
-	for _, entry := range entries {
-		isDir := entry.IsDir()
-		// Follow symlinks for navigation, without hiding broken links.
+	result.Entries = make([]RemoteFile, len(entries))
+	var links []int
+	for i, entry := range entries {
+		result.Entries[i] = RemoteFile{entry.Name(), path.Join(resolved, entry.Name()), entry.IsDir(), entry.Size(), entry.ModTime().Unix()}
 		if entry.Mode()&os.ModeSymlink != 0 {
-			if target, err := ftp.Stat(path.Join(resolved, entry.Name())); err == nil {
-				isDir = target.IsDir()
-			}
+			links = append(links, i)
 		}
-		result.Entries = append(result.Entries, RemoteFile{entry.Name(), path.Join(resolved, entry.Name()), isDir, entry.Size(), entry.ModTime().Unix()})
+	}
+	// Each worker owns disjoint entries. Broken links remain visible. A
+	// cancelled listing never closes the channel shared by path completion.
+	var workers sync.WaitGroup
+	for worker := 0; worker < min(len(links), 8); worker++ {
+		workers.Go(func() {
+			for i := worker; i < len(links) && ctx.Err() == nil; i += 8 {
+				entry := &result.Entries[links[i]]
+				if info, e := ftp.Stat(entry.Path); e == nil {
+					entry.IsDir = info.IsDir()
+				}
+			}
+		})
+	}
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return RemoteDirectory{}, err
 	}
 	sort.Slice(result.Entries, func(i, j int) bool {
 		a, b := result.Entries[i], result.Entries[j]
@@ -151,24 +195,34 @@ func (c *Client) DownloadFileWithProgress(remote string, dest io.Writer, progres
 
 // A resume is accepted only for the same remote file version.
 func (c *Client) DownloadFileRange(ctx context.Context, remote string, dest io.Writer, offset int64, expected *RemoteFile, progress func(int64, int64, float64)) error {
-	ftp, windows, err := c.fileClient()
+	conn, err := c.current()
+	if err != nil {
+		return err
+	}
+	ftp, windows, err := conn.fileClient()
 	if err != nil {
 		return err
 	}
 	defer ftp.Close()
 	stop := context.AfterFunc(ctx, func() { _ = ftp.Close() })
 	defer stop()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if windows {
 		remote = strings.ReplaceAll(remote, `\`, "/")
 	}
+	return conn.downloadFileRange(ctx, ftp, remote, dest, offset, expected, progress)
+}
+
+func (conn *connection) downloadFileRange(ctx context.Context, ftp *sftp.Client, remote string, dest io.Writer, offset int64, expected *RemoteFile, progress func(int64, int64, float64)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// Reject special files before opening: opening a FIFO can block indefinitely.
+	started := time.Now()
 	info, err := ftp.Stat(remote)
 	if err != nil {
 		return fmt.Errorf("无法读取远端文件：%w", err)
 	}
+	conn.policy.observeRTT(time.Since(started))
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("请选择普通文件下载")
 	}
@@ -190,21 +244,13 @@ func (c *Client) DownloadFileRange(ctx context.Context, remote string, dest io.W
 	if expected != nil && (expected.Size != info.Size() || expected.Modified != info.ModTime().Unix()) {
 		return errors.New("远端文件已变化，请移除下载记录后重新下载")
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return err
-	}
 	writer := &downloadWriter{dest: dest, total: info.Size(), transferred: offset, initial: offset, started: time.Now(), progress: progress}
 	writer.report(true)
-	// SFTP pipelines reads but serializes writes, preserving throughput and accurate progress.
-	n, err := file.WriteTo(writer)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err != nil {
+	if err := conn.streamFile(ctx, file, offset, info.Size(), nil, writer); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("下载失败：%w", err)
-	}
-	if n+offset != info.Size() {
-		return fmt.Errorf("下载期间文件大小发生变化，请重试")
 	}
 	after, err := file.Stat()
 	if err != nil {

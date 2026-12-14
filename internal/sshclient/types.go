@@ -41,6 +41,7 @@ type PersistentSession struct {
 	Backend   string `json:"backend"`
 }
 type CreateSessionInput struct {
+	ExistingOnly bool   `json:"existingOnly,omitempty"`
 	ConnectionID string `json:"connectionId"`
 	Name         string `json:"name"`
 	Cwd          string `json:"cwd"`
@@ -55,6 +56,9 @@ type TerminalOpened struct {
 
 // Data is base64 encoded so byte boundaries never corrupt UTF-8 terminal output.
 type TerminalEvent struct {
+	View         string `json:"view,omitempty"`
+	Through      uint64 `json:"through,omitempty"`
+	MoreReplay   bool   `json:"moreReplay,omitempty"`
 	ConnectionID string `json:"connectionId"`
 	Type         string `json:"type"`
 	TerminalID   string `json:"terminalId"`

@@ -66,3 +66,34 @@ describe('terminal output repaint', () => {
     expect(f.terminal.refresh).not.toHaveBeenCalled();
   });
 });
+
+it('uses a narrow repaint only for a verified printable non-wrapping write', () => {
+  let parsed = () => {};
+  let paint = () => {};
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => { paint = fn; return 1; });
+  const cursor = { type: 'normal', baseY: 5, viewportY: 5, cursorX: 2, cursorY: 7 };
+  const refresh = vi.fn();
+  const terminal = {
+    cols: 80, rows: 24, refresh, buffer: { active: cursor },
+    onWriteParsed(fn: () => void) { parsed = fn; return { dispose() {} }; },
+  };
+  const rendering = bindTerminalRendering(terminal as unknown as Parameters<typeof bindTerminalRendering>[0], () => true);
+  const output = (text: string) => {
+    rendering.observe(new TextEncoder().encode(text));
+    cursor.cursorX += text.length;
+    parsed(); paint();
+  };
+  output('x');
+  expect(refresh).toHaveBeenLastCalledWith(6, 8);
+  for (const value of ['\r', '\x1b[2K', '\t', '\n', '汉字']) {
+    output(value);
+    expect(refresh).toHaveBeenLastCalledWith(0, 23);
+  }
+  cursor.type = 'alternate';
+  output('x');
+  expect(refresh).toHaveBeenLastCalledWith(0, 23);
+  cursor.type = 'normal'; cursor.cursorX = 79;
+  output('x');
+  expect(refresh).toHaveBeenLastCalledWith(0, 23);
+  rendering.dispose();
+});

@@ -9,15 +9,28 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/pkg/sftp"
 )
 
 // UploadFile creates a new file exclusively, so an existing file or symlink is
 // never overwritten. Failed transfers remove their partial destination.
 func (c *Client) UploadFile(ctx context.Context, dir, name string, source io.Reader, total int64, progress func(int64, int64, float64)) (string, error) {
+	conn, err := c.current()
+	if err != nil {
+		return "", err
+	}
+	return conn.uploadFile(ctx, dir, name, source, total, progress, nil)
+}
+
+func (conn *connection) uploadFile(ctx context.Context, dir, name string, source io.Reader, total int64, progress func(int64, int64, float64), validate func() error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
 		return "", errors.New("无效的文件名")
 	}
-	ftp, windows, err := c.fileClient()
+	ftp, windows, err := conn.fileClient()
 	if err != nil {
 		return "", err
 	}
@@ -33,7 +46,9 @@ func (c *Client) UploadFile(ctx context.Context, dir, name string, source io.Rea
 	if dir == "" {
 		return "", errors.New("请选择上传目录")
 	}
+	started := time.Now()
 	root, err := ftp.RealPath(dir)
+	conn.policy.observeRTT(time.Since(started))
 	if err != nil {
 		return "", err
 	}
@@ -44,36 +59,65 @@ func (c *Client) UploadFile(ctx context.Context, dir, name string, source io.Rea
 	if !info.IsDir() {
 		return "", errors.New("上传目标必须是文件夹")
 	}
-	remote := path.Join(root, name)
+	return conn.createUpload(ctx, ftp, path.Join(root, name), source, total, progress, false, validate)
+}
+
+// Cancelling invalidates the task's SFTP channel. Cleanup must use the same
+// SSH transport even if another user has since connected under this alias.
+func (conn *connection) removePartial(ftp *sftp.Client, remote string) {
+	if err := ftp.Remove(remote); err == nil || os.IsNotExist(err) {
+		return
+	}
+	cleanup, _, err := conn.fileClient()
+	if err == nil {
+		defer cleanup.Close()
+		_ = cleanup.Remove(remote)
+	}
+}
+
+func (conn *connection) createUpload(ctx context.Context, ftp *sftp.Client, remote string, source io.Reader, total int64, progress func(int64, int64, float64), private bool, validate func() error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	started := time.Now()
 	file, err := ftp.OpenFile(remote, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return "", fmt.Errorf("无法创建文件（同名文件不会覆盖）：%w", err)
 	}
+	conn.policy.observeRTT(time.Since(started))
 	complete := false
 	defer func() {
-		_ = file.Close()
 		if !complete {
-			// Cancellation closes the transfer channel; cleanup needs its own channel.
-			cleanup, _, e := c.fileClient()
-			if e == nil {
-				defer cleanup.Close()
-				_ = cleanup.Remove(remote)
-			}
+			_ = file.Close()
+			conn.removePartial(ftp, remote)
 		}
 	}()
-	writer := &downloadWriter{dest: file, total: total, started: time.Now(), progress: progress}
+	if private && conn.info.Platform != "windows" {
+		if err := file.Chmod(0600); err != nil {
+			return "", err
+		}
+	}
+	writer := &downloadWriter{total: total, started: time.Now(), progress: progress}
 	writer.report(true)
-	n, err := io.Copy(writer, source)
+	err = conn.streamFile(ctx, file, 0, total, source, writer)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil {
 		return "", fmt.Errorf("上传失败：%w", err)
 	}
-	if n != total {
+	if _, err := io.ReadFull(source, make([]byte, 1)); err != io.EOF {
 		return "", errors.New("上传期间本地文件大小发生变化，请重试")
 	}
+	if validate != nil {
+		if err := validate(); err != nil {
+			return "", err
+		}
+	}
 	if err := file.Close(); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	complete = true

@@ -22,18 +22,19 @@ import (
 	"syscall"
 	"time"
 
+	"nohop-codex/internal/history"
+
 	"github.com/UserExistsError/conpty"
 )
 
-const maxHistory = 2 * 1024 * 1024
-
 type request struct {
-	Token string `json:"token"`
-	Op    string `json:"op"`
-	Name  string `json:"name,omitempty"`
-	Cwd   string `json:"cwd,omitempty"`
-	Cols  int    `json:"cols,omitempty"`
-	Rows  int    `json:"rows,omitempty"`
+	ExistingOnly bool   `json:"existingOnly,omitempty"`
+	Token        string `json:"token"`
+	Op           string `json:"op"`
+	Name         string `json:"name,omitempty"`
+	Cwd          string `json:"cwd,omitempty"`
+	Cols         int    `json:"cols,omitempty"`
+	Rows         int    `json:"rows,omitempty"`
 }
 
 type summary struct {
@@ -48,6 +49,7 @@ type session struct {
 	pty       *conpty.ConPty
 	mu        sync.Mutex
 	history   []byte
+	window    history.Window
 	attached  net.Conn
 }
 
@@ -242,6 +244,12 @@ func resolveWorkDir(cwd string) string {
 func (d *daemon) attach(conn net.Conn, reader *bufio.Reader, req request) {
 	d.mu.Lock()
 	item := d.sessions[req.Name]
+	if item == nil && req.ExistingOnly {
+		d.mu.Unlock()
+		_, _ = fmt.Fprintln(conn, "Nohop agent: session no longer exists")
+		conn.Close()
+		return
+	}
 	if item == nil {
 		options := []conpty.ConPtyOption{conpty.ConPtyDimensions(valid(req.Cols, 120), valid(req.Rows, 32))}
 		if cwd := resolveWorkDir(req.Cwd); cwd != "" {
@@ -264,11 +272,10 @@ func (d *daemon) attach(conn net.Conn, reader *bufio.Reader, req request) {
 		_ = item.attached.Close()
 	}
 	item.attached = conn
-	history := append([]byte(nil), item.history...)
 	// Replay under the same lock as capture: live bytes must follow history,
 	// and concurrent writes must never interleave terminal escape sequences.
-	if len(history) > 0 {
-		_, _ = conn.Write(history)
+	if len(item.history) > 0 {
+		_, _ = conn.Write(item.history)
 	}
 	item.mu.Unlock()
 	_, _ = io.Copy(item.pty, reader)
@@ -285,12 +292,9 @@ func (d *daemon) capture(item *session) {
 	for {
 		n, err := item.pty.Read(buffer)
 		if n > 0 {
-			chunk := append([]byte(nil), buffer[:n]...)
+			chunk := buffer[:n]
 			item.mu.Lock()
-			item.history = append(item.history, chunk...)
-			if len(item.history) > maxHistory {
-				item.history = append([]byte(nil), item.history[len(item.history)-maxHistory:]...)
-			}
+			item.history = item.window.Append(item.history, chunk)
 			attached := item.attached
 			if attached != nil {
 				if _, writeErr := attached.Write(chunk); writeErr != nil {
@@ -374,7 +378,7 @@ func main() {
 			}
 		}
 	}
-	req := request{Op: op, Name: argValue(os.Args[2:], "--name", ""), Cwd: cwd, Cols: intArg(os.Args[2:], "--cols", 120), Rows: intArg(os.Args[2:], "--rows", 32)}
+	req := request{Op: op, ExistingOnly: argValue(os.Args[2:], "--existing", "") == "1", Name: argValue(os.Args[2:], "--name", ""), Cwd: cwd, Cols: intArg(os.Args[2:], "--cols", 120), Rows: intArg(os.Args[2:], "--rows", 32)}
 	conn, err := send(req)
 	if err != nil {
 		if ensureErr := ensureDaemon(); ensureErr != nil {

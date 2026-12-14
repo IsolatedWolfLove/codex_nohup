@@ -11,11 +11,54 @@ export function transferServer(server: ServerConnection): TransferServer {
   return { id: connectionId, name: alias || host, scope: JSON.stringify([alias || '', server.info?.host || host, port, username]) };
 }
 
+type TransferMode = 'auto' | 'interactive' | 'throughput';
+const modeKey = (server: TransferServer) => 'nohop.transferMode.' + server.scope;
+function readMode(server: TransferServer): TransferMode {
+  try {
+    const saved = localStorage.getItem(modeKey(server));
+    if (saved === 'interactive' || saved === 'throughput') return saved;
+  } catch { /* Use the automatic policy when storage is disabled. */ }
+  return 'auto';
+}
+
+function TransferPolicy({ server }: { server: TransferServer }) {
+  const [mode, setMode] = useState(() => readMode(server));
+  const [error, setError] = useState('');
+  const [changing, setChanging] = useState(false);
+  async function change(next: TransferMode) {
+    setChanging(true); setError('');
+    try {
+      await desktop.setTransferMode(server.id, next);
+      setMode(next);
+      try { localStorage.setItem(modeKey(server), next); }
+      catch { setError('仅对本次连接生效'); }
+    } catch { setError('无法更改传输策略，请检查连接'); }
+    finally { setChanging(false); }
+  }
+  return <div>
+    <label className="transfer-policy"><span>{server.name}</span>
+      <select value={mode} disabled={changing} aria-label={server.name + ' 传输策略'} onChange={event => void change(event.target.value as TransferMode)}>
+        <option value="auto">自动调节</option><option value="interactive">交互优先</option><option value="throughput">速度优先</option>
+      </select>
+    </label>
+    {error && <small role="status">{error}</small>}
+  </div>;
+}
+
 export function useTransfers(servers: ServerConnection[]) {
   const [queue] = useState(() => new TransferQueue(desktop));
   useEffect(() => queue.connect(), [queue]);
   useEffect(() => {
-    queue.setServers(servers.filter(s => s.info && !s.input.local).map(transferServer));
+    const online = servers.filter(s => s.info && !s.input.local).map(transferServer);
+    const previous = queue.onlineServers();
+    for (const server of online) {
+      if (previous.some(s => s.id === server.id && s.scope === server.scope)) continue;
+      const mode = readMode(server);
+      if (mode !== 'auto') void desktop.setTransferMode(server.id, mode).catch(() => {
+        if (queue.onlineServers().includes(server)) queue.warn('传输策略恢复失败，当前连接使用自动调节');
+      });
+    }
+    queue.setServers(online);
   }, [queue, servers]);
   return queue;
 }
@@ -27,9 +70,10 @@ export function TransferButton({ queue, open, pendingOnly }: ButtonProps & { pen
   if (pendingOnly && !unfinished.length) return null;
   const running = unfinished.find(inProgress);
   const ready = unfinished.filter(t => t.state === 'ready').length;
+  const count = unfinished.filter(inProgress).length;
   const progress = running?.progress;
   const percent = progress?.total ? Math.floor((progress.transferred || 0) * 100 / progress.total) + '%' : '';
-  const label = running ? (percent || '传输中') : ready ? '待保存' : unfinished.some(t => t.state === 'failed') ? '失败' :
+  const label = count > 1 ? count + ' 项进行中' : running ? (percent || '传输中') : ready ? '待保存' : unfinished.some(t => t.state === 'failed') ? '失败' :
     unfinished.length ? '已暂停' : '传输';
   return <button type="button" className={'transfer-button' + (unfinished.length ? ' pending' : '')} onClick={open}
     title={'传输中心' + (running ? ' · ' + transferName(running) : '')} aria-label="传输中心">
@@ -97,18 +141,35 @@ function TransferItem({ queue, task, saving }: { queue: TransferQueue; task: Tra
 
 export function TransferCenter({ queue, close }: { queue: TransferQueue; close: () => void }) {
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  const [page, setPage] = useState(0);
+  const pageSize = 30;
+  const pages = Math.max(1, Math.ceil(tasks.length / pageSize));
+  const index = Math.min(page, pages - 1);
   const saving = tasks.some(t => t.staged && inProgress(t));
   const active = tasks.filter(t => t.state !== 'done');
   const completed = tasks.filter(t => t.state === 'done').reverse();
+  const visible = [...active, ...completed].slice(index * pageSize, (index + 1) * pageSize);
   return <Dialog title="传输中心" close={close} className="transfer-center">
     <div className="transfer-counts">
       <span>{active.length} 个未完成 · {completed.length} 个已完成</span>
       {!!completed.length && <button onClick={() => queue.clearDone()}><Check size={14}/>清除已完成</button>}
     </div>
+    {!!queue.onlineServers().length && <details className="transfer-policies">
+      <summary>传输策略</summary>
+      <p>自动调节会在打字时减少并发。交互优先持续为终端留出带宽，速度优先适合大文件传输。</p>
+      {queue.onlineServers().map(server => <TransferPolicy key={server.id} server={server}/>)}
+    </details>}
     {queue.warning && <p className="message">{queue.warning}</p>}
     {tasks.length ? <>
       <p>关闭此窗口可继续工作。后台下载完成后，点「另存为」选择保存位置。</p>
-      <ul>{[...active, ...completed].map(t => <TransferItem key={t.id} queue={queue} task={t} saving={saving}/>)}</ul>
+      {pages > 1 && <nav aria-label="传输任务分页" className="file-pages">
+        <button type="button" disabled={!index} onClick={() => setPage(index - 1)}>上一页</button>
+        <select aria-label="传输任务页码" value={index} onChange={event => setPage(Number(event.target.value))}>
+          {Array.from({ length: pages }, (_, i) => <option key={i} value={i}>{i + 1} / {pages}</option>)}
+        </select>
+        <button type="button" disabled={index === pages - 1} onClick={() => setPage(index + 1)}>下一页</button>
+      </nav>}
+      <ul>{visible.map(t => <TransferItem key={t.id} queue={queue} task={t} saving={saving}/>)}</ul>
     </> : <p className="empty">暂无传输任务，可从 SFTP 文件页上传或下载。</p>}
   </Dialog>;
 }

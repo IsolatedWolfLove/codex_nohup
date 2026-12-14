@@ -2,6 +2,7 @@ import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, ClipboardList, Columns2, Copy, FolderOpen, Grid2X2, Minus, Network, Plus, Rows2, Settings2, Square, X } from 'lucide-react';
+import type { RendererMode } from './terminal-rendering';
 import type { PredictionMode } from './terminal-prediction';
 import type { Layout } from './workspace';
 
@@ -34,6 +35,8 @@ interface Tools {
   monitor: () => void;
   layout: Layout;
   setLayout: (layout: Layout) => void;
+  renderer: RendererMode;
+  setRenderer: (value: RendererMode) => void;
   lowLatency: boolean;
   setLowLatency: (value: boolean) => void;
   shade: number;
@@ -81,6 +84,9 @@ export function TerminalTools(props: Tools) {
         {import.meta.env.MODE !== 'android' && <label>远程输入预测<select aria-label="输入预测" value={props.mode} onChange={event => props.setMode(event.target.value as PredictionMode)}>
           <option value="auto">自动</option><option value="off">关闭</option>
         </select></label>}
+        <label>终端渲染<select value={props.renderer} onChange={event => props.setRenderer(event.target.value as RendererMode)}>
+          <option value="auto">自动检测</option><option value="dom">DOM 兼容模式</option><option value="webgl">WebGL 加速</option>
+        </select></label>
         <label>终端背景<select value={props.lowLatency ? 'solid' : 'image'} onChange={event => props.setLowLatency(event.target.value === 'solid')}>
           <option value="solid">极速纯色</option><option value="image">晚霞壁纸</option>
         </select></label>

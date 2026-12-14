@@ -6,7 +6,7 @@ import { groupTabs, suggestSessionName, tabDescription, tabLabel, updateTab } fr
 import { TabEditor, GroupButton } from './TabEditor';
 import { useUpdates } from './Updates';
 import { TerminalTab } from './TerminalTab';
-import { TerminalDrop } from './TerminalDrop';
+import { TerminalDrop, quotePaths } from './TerminalDrop';
 import { ActivityIcon, ActivityPanel } from './ActivityPanel';
 import { useActivity } from './use-activity';
 import { activityLabel } from './activity';
@@ -14,18 +14,22 @@ import { bindTerminalAlerts } from './terminal-alerts';
 import { detachTerminal, syncDetached } from './native-runtime';
 import { RemotePathInput } from './RemotePathInput';
 import { sessionDirectory } from './path-completion';
+import { homePath } from './directory-requests';
+import { useLatency } from './latency';
 import { PortForwards } from './PortForwards';
 import { ResourceMonitor } from './ResourceMonitor';
-import { FileBrowser, type FileLocation } from './FileBrowser';
+import type { FileLocation } from './FileBrowser';
+import { FilePage } from './FilePage';
 import { TransferButton, TransferCenter, transferServer, useTransfers } from './TransferCenter';
 import { absoluteRemote, joinRemote, parentRemote, workingDirectory, type FileAction } from './remote-paths';
 import { canPreview } from './file-preview';
 import { MobileKeys } from './MobileKeys';
-import { desktop, decodeTerminalData } from './desktop-api';
+import { desktop } from './desktop-api';
+import { bindTerminalOutput } from './terminal-output';
 import { useWorkspace, type OpenTerminal } from './use-workspace';
 import { bindTerminalScrolling } from './terminal-scrolling';
 import { bindTerminalLayout } from './terminal-layout';
-import { bindTerminalRendering } from './terminal-rendering';
+import { bindTerminalRendering, type RendererMode } from './terminal-rendering';
 import { bindTerminalPrediction } from './terminal-prediction-view';
 import { predictionStorageKey, readPredictionMode, type PredictionMode } from './terminal-prediction';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
@@ -61,37 +65,73 @@ const baseTerminalTheme = {
   black: '#282234', red: '#f38ba8', green: '#a6e3a1', yellow: '#f9e2af', blue: '#89b4fa', magenta: '#cba6f7', cyan: '#94e2d5', white: '#ddd6ee',
   brightBlack: '#9385a8', brightRed: '#ffadc1', brightGreen: '#c2f0b6', brightYellow: '#ffedc4', brightBlue: '#b4d2ff', brightMagenta: '#e0c2ff', brightCyan: '#b2f0e6', brightWhite: '#ffffff',
 };
-import { ArrowUpRight, Copy, PanelLeft, Pencil, Search, KeyRound, LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
-import type { RemoteDirectory, AuthMethod, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalScrollState } from '../../shared/contracts';
+import { ArrowUpRight, Copy, Ellipsis, PanelLeft, Pencil, Search, KeyRound, LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
+import type { AuthMethod, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalScrollState } from '../../shared/contracts';
 
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TerminalView({ item, server, scope, active, focused, fontSize = 14, lowLatency = true, predictionEnabled, onFocus, onFile }: { onFile?: FileAction; item: OpenTerminal; server: string; scope: string; active: boolean; focused: boolean; fontSize?: number; lowLatency?: boolean; predictionEnabled: boolean; onFocus: () => void }) {
+export function TerminalView({ item, server, scope, active, focused, fontSize = 14, lowLatency = true, renderer = 'auto', predictionEnabled, onFocus, onFile }: { onFile?: FileAction; item: OpenTerminal; server: string; scope: string; active: boolean; focused: boolean; fontSize?: number; lowLatency?: boolean; renderer?: RendererMode; predictionEnabled: boolean; onFocus: () => void }) {
   const surface = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<(() => void) | null>(null);
   const scrolling = useRef<ReturnType<typeof bindTerminalScrolling> | null>(null);
   const prediction = useRef<ReturnType<typeof bindTerminalPrediction> | null>(null);
+  const graphics = useRef<((mode: RendererMode) => void) | null>(null);
+  const modeRef = useRef(renderer);
+  modeRef.current = renderer;
   const activeRef = useRef(active);
   activeRef.current = active;
   const [scrollState, setScrollState] = useState<TerminalScrollState>({ lines: 0, position: 0, rows: 24 });
   const [scrollError, setScrollError] = useState('');
-  const uploading = useRef(false);
+  const uploading = useRef<string | null>(null);
+  const [imageProgress, setImageProgress] = useState('');
+  const [imageNotice, setImageNotice] = useState('');
+  const cancelImage = useCallback(() => {
+    const request = uploading.current;
+    if (!request) return;
+    uploading.current = null;
+    setImageProgress('');
+    setImageNotice('已取消截图上传');
+    void desktop.cancelDownload(request).catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    if (!active) cancelImage();
+    return cancelImage;
+  }, [active, cancelImage, item.id]);
+  useEffect(() => {
+    if (!imageNotice) return;
+    const timer = window.setTimeout(() => setImageNotice(''), 4800);
+    return () => window.clearTimeout(timer);
+  }, [imageNotice]);
   const uploadImage = useCallback(async (data: string) => {
     const instance = terminal.current;
-    if (uploading.current) return;
-    uploading.current = true;
-    setScrollError('正在上传截图…');
+    if (!instance || !activeRef.current || uploading.current) return;
+    const request = crypto.randomUUID();
+    uploading.current = request;
+    setImageNotice('');
+    setImageProgress('正在准备截图…');
+    const live = () => uploading.current === request && terminal.current === instance && activeRef.current;
+    const off = desktop.onDownloadProgress(progress => {
+      if (live() && progress.requestId === request && progress.total) {
+        setImageProgress('正在上传截图 · ' + Math.floor((progress.transferred || 0) * 100 / progress.total) + '%');
+      }
+    });
     try {
-      const path = await desktop.uploadImage(item.id, data);
-      // Paste a quoted path only. Never submit or execute the AI prompt.
-      if (terminal.current === instance) { prediction.current?.reset(true); instance?.paste("'" + path.replaceAll("'", (item.backend === 'conpty' || item.backend === 'local') ? "''" : "'\\''") + "' "); }
-      setScrollError('截图已上传，图片路径已粘贴；请在 AI 中提交。');
-    } catch (error) { setScrollError(errorMessage(error)); }
-    finally { uploading.current = false; }
+      const path = await desktop.uploadImageTask(item.id, data, request);
+      if (!live()) return;
+      // A quoted path only, never an Enter or an unescaped shell fragment.
+      const text = quotePaths([path], item.backend).trimEnd();
+      prediction.current?.reset(true);
+      instance.paste(text);
+      setImageNotice('截图路径已粘贴，请确认后提交。');
+    } catch (error) { if (live()) setImageNotice(errorMessage(error)); }
+    finally {
+      off();
+      if (uploading.current === request) { uploading.current = null; setImageProgress(''); }
+    }
   }, [item.id, item.backend]);
 
   const clipboard = useTerminalClipboard(item, server, scope, focused, terminal, () => prediction.current?.reset(true), uploadImage, onFile);
@@ -109,30 +149,40 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
       allowTransparency: !lowLatency,
       theme: { ...baseTerminalTheme, background: lowLatency ? '#0b121a' : '#00000000' },
     });
+    const view = crypto.randomUUID();
     const addon = new FitAddon();
     instance.loadAddon(addon); instance.open(surface.current);
-    let webglActive = false;
     let webgl: WebglAddon | null = null;
-    if (hardwareAcceleratedWebgl()) {
-      try {
-        webgl = new WebglAddon();
-        webgl.onContextLoss(() => {
-          webglActive = false;
-          webgl?.dispose();
-          webgl = null;
-        });
-        instance.loadAddon(webgl);
-        webglActive = true;
-      } catch {
-        webglActive = false;
-        webgl?.dispose();
-        webgl = null;
+    let failed: RendererMode | null = null;
+    const releaseGraphics = () => {
+      const previous = webgl;
+      webgl = null;
+      previous?.dispose();
+    };
+    graphics.current = mode => {
+      if (failed !== mode) failed = null;
+      if (!activeRef.current || document.visibilityState !== 'visible' || mode === 'dom' ||
+          (mode === 'auto' && !hardwareAcceleratedWebgl())) {
+        releaseGraphics();
+        return;
       }
-    }
-    // Always keep the force-repaint workaround: shell autosuggestions (zsh ghost
-    // text) and Tab completion redraw via cursor-only/erase sequences that some
-    // WebViews drop. Gating this on the renderer once hid those suggestions.
-    void webglActive;
+      if (webgl || failed === mode) return;
+      try {
+        const addon = new WebglAddon();
+        webgl = addon;
+        addon.onContextLoss(() => {
+          if (webgl !== addon) return;
+          failed = mode;
+          releaseGraphics();
+          fit.current?.();
+        });
+        instance.loadAddon(addon);
+      } catch {
+        failed = mode;
+        releaseGraphics();
+      }
+    };
+    // Keep xterm's buffer, selection and subscriptions across renderer changes.
     const rendering = bindTerminalRendering(instance,
       () => activeRef.current && document.visibilityState === 'visible');
     let frame = 0;
@@ -145,7 +195,7 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
       if (cell?.width && cell?.height) lastCellSize = { width: cell.width, height: cell.height };
       return { cols: instance.cols, rows: instance.rows };
     }, (cols, rows) => desktop.resizeTerminal(item.id, cols, rows),
-    () => desktop.readyTerminal(item.id), rendering.refresh,
+    () => desktop.readyTerminalView(item.id, view), rendering.refresh,
     (error) => setScrollError(errorMessage(error)), initialSynced);
     const scheduleFit = () => {
       cancelAnimationFrame(frame);
@@ -155,7 +205,7 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
     // Register prediction's capture listeners before the scroller, which stops
     // wheel propagation after taking ownership of the event.
     const predictor = bindTerminalPrediction(instance, surface.current,
-      data => desktop.writeTerminal(item.id, data),
+      data => { scrolling.current?.input(); return desktop.writeTerminal(item.id, data); },
       error => instance.writeln(`\r\n${errorMessage(error)}`),
       () => activeRef.current && document.visibilityState === 'visible');
     prediction.current = predictor;
@@ -163,21 +213,25 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
     const alerts = bindTerminalAlerts(instance, item.id);
     const scroller = bindTerminalScrolling(instance, surface.current, item.backend, item.id, desktop,
       (state) => { if (state.position < state.lines) predictor.reset(true); setScrollState(state); setScrollError(''); },
-      (error) => setScrollError(errorMessage(error)), () => activeRef.current);
+      (error) => setScrollError(errorMessage(error)), () => activeRef.current && document.visibilityState === 'visible');
     scrolling.current = scroller;
     scheduleFit();
     void document.fonts.ready.then(() => { if (!disposed) scheduleFit(); });
+    const output = bindTerminalOutput(view, (data, event, parsed) => {
+      rendering.observe(data);
+      if (event.replay) {
+        copyEvents.startReplay();
+        alerts.replay = true;
+        instance.write(data, () => {
+          if (!event.moreReplay) { copyEvents.finishReplay(); alerts.replay = false; }
+          parsed();
+        });
+      } else predictor.write(data, parsed);
+    }, through => desktop.ackTerminal(item.id, view, through), error => setScrollError(errorMessage(error)));
     const unsubscribe = desktop.onTerminalEvent((event: TerminalEvent) => {
       if (event.type === 'disconnected' && event.connectionId === item.connectionId) { alerts.stop(); copyEvents.stop(); predictor.stop(); return; }
       if (event.terminalId !== item.id) return;
-      if (event.type === 'data') {
-        const data = decodeTerminalData(event.data);
-        if (event.replay) {
-          copyEvents.startReplay();
-          alerts.replay = true;
-          instance.write(data, () => { copyEvents.finishReplay(); alerts.replay = false; });
-        } else predictor.write(data);
-      }
+      if (event.type === 'data') output.receive(event);
       if (event.type === 'error' || event.type === 'exit') { alerts.stop(); copyEvents.stop(); predictor.stop(); }
       if (event.type === 'error') instance.writeln(`\r\n\x1b[31m${event.message}\x1b[0m`);
       if (event.type === 'exit') instance.writeln('\r\n\x1b[90m[终端已关闭，可从会话列表重新进入仍在运行的会话]\x1b[0m');
@@ -185,7 +239,11 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
     const observer = new ResizeObserver(scheduleFit);
     observer.observe(surface.current);
     // Restoring a minimized window can invalidate the canvas without changing size.
-    const onVisible = () => { if (document.visibilityState === 'visible') scheduleFit(); };
+    const onVisible = () => {
+      graphics.current?.(modeRef.current);
+      scroller.visibilityChanged();
+      if (document.visibilityState === 'visible') scheduleFit();
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', scheduleFit);
     return () => {
@@ -197,8 +255,8 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', scheduleFit);
       alerts.dispose(); copyEvents.dispose(); scroller.dispose(); scrolling.current = null;
-      webgl?.dispose();
-      unsubscribe(); predictor.dispose(); prediction.current = null; instance.dispose(); terminal.current = null; fit.current = null;
+      releaseGraphics(); graphics.current = null;
+      unsubscribe(); output.dispose(); predictor.dispose(); prediction.current = null; instance.dispose(); terminal.current = null; fit.current = null;
     };
   }, [item.id, item.backend, clipboard.bind]);
 
@@ -222,24 +280,41 @@ export function TerminalView({ item, server, scope, active, focused, fontSize = 
   }, [fontSize]);
 
   useEffect(() => {
+    graphics.current?.(renderer);
+    scrolling.current?.visibilityChanged();
     if (active) fit.current?.();
     if (focused) terminal.current?.focus();
-  }, [active, focused, item.id]);
-  return <div className={`terminal-host ${active ? 'active' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
+  }, [active, focused, renderer, item.id]);
+  return <div className={`terminal-host ${active ? 'active' : ''}${scrollState.lines ? ' has-history' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
     <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
     {import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={() => prediction.current?.reset(true)}/>}
     <MobileKeys send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy} />
-    <input className="terminal-scrollbar" type="range" min={0} max={Math.max(1, scrollState.lines)} step={1}
-      value={scrollState.position} disabled={scrollState.lines === 0} aria-label="终端滚动条" aria-orientation="vertical"
-      aria-valuetext={scrollState.position === scrollState.lines ? '最新输出' : `历史第 ${scrollState.position + 1} 行`}
-      onChange={(event) => { prediction.current?.reset(true); scrolling.current?.setPosition(Number(event.target.value)); }} />
+    <div className="terminal-scroll-track">
+      <input className="terminal-scrollbar" type="range" min={0} max={Math.max(1, scrollState.lines)} step={1}
+        value={scrollState.position} disabled={scrollState.lines === 0} aria-label="终端滚动条" aria-orientation="vertical"
+        aria-valuetext={scrollState.position === scrollState.lines ? '最新输出' : `历史第 ${scrollState.position + 1} 行`}
+        onKeyDown={event => {
+          const delta = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 :
+            event.key === 'PageUp' ? -scrollState.rows : event.key === 'PageDown' ? scrollState.rows : 0;
+          if (!delta) return;
+          event.preventDefault();
+          prediction.current?.reset(true);
+          scrolling.current?.setPosition(Math.max(0, Math.min(scrollState.lines, scrollState.position + delta)));
+        }}
+        onChange={event => { prediction.current?.reset(true); scrolling.current?.setPosition(Number(event.target.value)); }} />
+    </div>
+    {(imageProgress || imageNotice) && <div className="drop-queue" role="status"><div>
+      <span>{imageProgress || imageNotice}</span>
+      {imageProgress && <button type="button" className="secondary" onClick={cancelImage}>取消</button>}
+    </div></div>}
     {scrollError && <div className="terminal-scroll-error" role="status">{scrollError}</div>}
     {clipboard.ui}
   </div>;
 }
 
-function Latency({ ms }: { ms?: number }) {
+function Latency({ id }: { id: string }) {
+  const ms = useLatency(id);
   return <b className={'latency ' + (!ms ? '' : ms < 100 ? 'fast' : ms < 250 ? 'moderate' : 'slow')}
     title="SSH 保活往返延迟，约每 10 秒测量一次">{ms ? ms + ' ms' : '测量中'}</b>;
 }
@@ -257,7 +332,7 @@ export function App() {
     if (detaching.current.has(item.key) || !item.id) return;
     detaching.current.add(item.key);
     setDetached(current => new Set(current).add(item.key));
-    try { await detachTerminal(JSON.stringify({ ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, wallpaperShade, predictionEnabled: predictionAllowed(item) })); }
+    try { await detachTerminal(JSON.stringify({ ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) })); }
     catch (error) { setDetached(current => { const next = new Set(current); next.delete(item.key); return next; }); setMessage(errorMessage(error)); }
     finally { detaching.current.delete(item.key); }
   }
@@ -286,6 +361,16 @@ export function App() {
     try { const saved = localStorage.getItem('nohop.wallpaperShade'); const value = saved === null ? 45 : Number(saved); return Number.isFinite(value) ? Math.min(90, Math.max(15, value)) : 45; } catch { return 45; }
   });
   useEffect(() => { try { localStorage.setItem('nohop.wallpaperShade', String(wallpaperShade)); } catch { /* Storage may be unavailable in a webview. */ } }, [wallpaperShade]);
+  const [renderer, setRenderer] = useState<RendererMode>(() => {
+    try {
+      const stored = localStorage.getItem('nohop.renderer');
+      if (stored === 'dom' || stored === 'webgl') return stored;
+    } catch { /* Fall back to hardware detection. */ }
+    return 'auto';
+  });
+  useEffect(() => {
+    try { localStorage.setItem('nohop.renderer', renderer); } catch { /* Optional preference. */ }
+  }, [renderer]);
   const [lowLatency, setLowLatency] = useState(() => {
     try { return localStorage.getItem('nohop.lowLatency') !== '0'; } catch { return true; }
   });
@@ -307,7 +392,7 @@ export function App() {
   }, []);
   const [message, setMessage] = useState('');
   const { servers, terminals, setTerminals, selected, setSelected, activeId, setActiveId, layout, setLayout,
-    latencies, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
+    takeRecoveredList, isCurrentConnection, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
   const editing = terminals.find(tab => tab.key === editingTab);
@@ -328,9 +413,9 @@ export function App() {
   useEffect(() => {
     detached.forEach(key => {
       const item = terminals.find(t => t.key === key);
-      void syncDetached(JSON.stringify(item ? { ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, wallpaperShade, predictionEnabled: predictionAllowed(item) } : { key, closed: true })).catch(error => setMessage(errorMessage(error)));
+      void syncDetached(JSON.stringify(item ? { ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) } : { key, closed: true })).catch(error => setMessage(errorMessage(error)));
     });
-  }, [terminals, detached, servers, predictionMode, fontSize, lowLatency, wallpaperShade]);
+  }, [terminals, detached, servers, predictionMode, fontSize, lowLatency, renderer, wallpaperShade]);
   const server = servers.find(s => s.input.connectionId === selected);
   const connected = server?.info ?? null;
   const tabsRef = useRef(terminals);
@@ -340,6 +425,7 @@ export function App() {
   activeKeyRef.current = active?.key;
   const [refreshing, setRefreshing] = useState(false);
   const [sessions, setSessions] = useState<PersistentSession[]>([]);
+  const [toolsShown, setToolsShown] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
   const activity = useActivity(servers, terminals, showConnections || fileServer || forwardServer || (active && detached.has(active.key)) ? undefined : active?.id,
     item => { setFileServer(null); setForwardServer(null); setShowConnections(false); activate(item); }, setMessage);
@@ -353,23 +439,7 @@ export function App() {
     directoryRequest.current++; setReadingDirectory(false); setCwd(value);
   }
   const [newName, setNewName] = useState('nohop-work'); const [cwd, setCwd] = useState('~');
-  const [homeDirectory, setHomeDirectory] = useState<RemoteDirectory | null>(null);
-  const homeFetchedFor = useRef<string | null>(null);
-  useEffect(() => {
-    editDirectory('~'); setHomeDirectory(null); homeFetchedFor.current = null;
-  }, [selected, connected, server?.input.local]);
-  const ensureHomeDirectory = useCallback(() => {
-    if (!selected || !connected || server?.input.local || homeFetchedFor.current === selected) return;
-    const targetId = selected;
-    homeFetchedFor.current = targetId;
-    void desktop.listFiles(targetId, '').then(directory => {
-      if (selectedRef.current === targetId) setHomeDirectory(directory);
-    }).catch(() => { if (homeFetchedFor.current === targetId) homeFetchedFor.current = null; /* Retry on focus; manual paths still work. */ });
-  }, [selected, connected, server?.input.local]);
-  // Preload working-directory folder suggestions as soon as the server connects,
-  // so completion is instant on focus. The fetch is non-blocking and never delays
-  // session creation; focus retries it if the connect-time load failed.
-  useEffect(() => { ensureHomeDirectory(); }, [ensureHomeDirectory]);
+  useEffect(() => { editDirectory('~'); }, [selected, connected]);
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [sshKeys, setSSHKeys] = useState<SSHKeyInfo[]>([]);
   const [showKeyManager, setShowKeyManager] = useState(false);
@@ -414,7 +484,7 @@ export function App() {
   const selectedRef = useRef(selected); selectedRef.current = selected;
   const refreshId = useRef(0);
   const refresh = useCallback(async () => {
-    if (selected !== selectedRef.current) return;
+    if (selected !== selectedRef.current || (connected && selected && !isCurrentConnection(selected, connected))) return;
     const id = ++refreshId.current;
     if (!connected) { setSessions([]); setRefreshing(false); return; }
     setRefreshing(true);
@@ -426,9 +496,17 @@ export function App() {
     } finally {
       if (id === refreshId.current) setRefreshing(false);
     }
-  }, [connected, selected]);
+  }, [connected, selected, isCurrentConnection]);
 
-  useEffect(() => { setSessions([]); void refresh(); }, [refresh]);
+  useEffect(() => {
+    const snapshot = connected && takeRecoveredList(connected);
+    if (snapshot) {
+      refreshId.current++;
+      setSessions(snapshot); setRefreshing(false);
+    } else {
+      setSessions([]); void refresh();
+    }
+  }, [refresh, connected, takeRecoveredList]);
 
   async function connect(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setMessage('正在连接…');
@@ -452,10 +530,14 @@ export function App() {
       if (info.backend === 'none') { setMessage('本机未安装 tmux / screen，请安装后重新连接。'); return; }
       const grid = estimateGrid();
       const opened = await desktop.openSession({ connectionId, name: 'nohop-work', cols: grid?.cols, rows: grid?.rows });
+      if (!isCurrentConnection(connectionId, info)) {
+        await desktop.closeTerminal(opened.terminalId).catch(() => undefined);
+        return;
+      }
       const item = { key: crypto.randomUUID(), connectionId, local: true, cwd: '', id: opened.terminalId, name: opened.sessionName, backend: opened.backend, cols: grid?.cols, rows: grid?.rows };
       setTerminals(current => [...current, item]); setActiveId(item.key); setMessage('');
       const currentSessions = await desktop.listSessions(connectionId);
-      if (selectedRef.current === connectionId) setSessions(currentSessions);
+      if (selectedRef.current === connectionId && isCurrentConnection(connectionId, info)) setSessions(currentSessions);
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
   }
@@ -639,6 +721,7 @@ export function App() {
     const existing = terminals.find(t => t.name === name && t.connectionId === selected);
     if (existing) {
       setCreating(false); activate(existing);
+      if (existing.restoreError) void retryTab(existing);
       return;
     }
     const openingKey = JSON.stringify([selected, name]);
@@ -647,16 +730,18 @@ export function App() {
     setBusy(true); setMessage(`正在进入 ${name}…`);
     try {
       let workingDirectory = create ? cwd.trim() : '';
+      // Linux resolves home-relative paths in the login shell. The ConPTY
+      // agent understands "~/" itself. No SFTP request gates session creation.
       if (create && !server?.input.local) {
-        const needsHome = !workingDirectory || workingDirectory === '~' || workingDirectory.startsWith('~/') || !/^(?:\/|[a-z]:[\\/])/i.test(workingDirectory);
-        if (needsHome) {
-          const home = homeDirectory ?? await desktop.listFiles(selected!, '');
-          workingDirectory = sessionDirectory(workingDirectory, home.path);
-        }
+        workingDirectory = sessionDirectory(workingDirectory, '~');
       } else if (server?.input.local && workingDirectory === '~') workingDirectory = '';
       const grid = estimateGrid();
-      const result = await desktop.openSession({ connectionId: selected!, name, cwd: workingDirectory, cols: grid?.cols, rows: grid?.rows });
-      const item = { key: crypto.randomUUID(), connectionId: selected!, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
+      const result = await desktop.openSession({ connectionId: selected, name, cwd: workingDirectory, cols: grid?.cols, rows: grid?.rows, existingOnly: !create });
+      if (!isCurrentConnection(selected, connected)) {
+        await desktop.closeTerminal(result.terminalId).catch(() => undefined);
+        return;
+      }
+      const item = { key: crypto.randomUUID(), connectionId: selected, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
       setTerminals(current => [...current, item]);
       setCreating(false);
       if (selectedRef.current === selected) { activate(item); setMessage(''); }
@@ -786,9 +871,12 @@ export function App() {
     const target = transferServer(source);
     try {
       const fromHome = /^~(?:[\\/]|$)/.test(path);
-      const base = fromHome || absoluteRemote(path) ? '' : await workingDirectory(tab);
-      let home = source === server ? homeDirectory?.path : undefined;
-      if (!home && (fromHome || (!base && !absoluteRemote(path)))) home = (await desktop.listFiles(target.id, '')).path;
+      let base = fromHome || absoluteRemote(path) ? '' : await workingDirectory(tab);
+      let home: string | undefined;
+      if (fromHome || (!absoluteRemote(base) && !absoluteRemote(path))) {
+        home = await homePath(target.id);
+        base = joinRemote(base, home, home);
+      }
       const resolved = joinRemote(path, base, home || '');
       const file = await desktop.fileMetadata(target.id, resolved);
       if (!tabsRef.current.some(t => t.id === tab.id)) return;
@@ -809,6 +897,7 @@ export function App() {
     ...sessions.filter(session => !terminals.some(t => t.connectionId === selected && t.name === session.name))
       .map(session => ({ server: serverName, name: session.name, opened: false, select: () => void open(session.name) })),
   ];
+  const covered = !!(fileServer || forwardServer || showConnections);
   const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
     className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
@@ -824,7 +913,7 @@ export function App() {
           <button className="row-main" aria-pressed={current} onClick={() => selectServer(s.input.connectionId)}>
             <span className="server-icon">{s.input.local ? <SquareTerminal size={18}/> : <Server size={18}/>}<i className={s.info ? 'online' : ''}/></span>
             <span><strong>{s.input.alias || s.input.host}</strong><small>{s.info ? `${s.info.platform === 'linux' ? 'Linux' : 'Windows'} · ${s.info.backend}` : s.status}
-              {s.info && !s.input.local && <Latency ms={latencies[s.input.connectionId]}/>}</small></span>
+              {s.info && !s.input.local && <Latency id={s.input.connectionId}/>}</small></span>
           </button>
           {!s.info && <button className="icon" title="重试连接" onClick={() => recover(s.input)}><RefreshCw size={15}/></button>}
           {current && <button className="icon danger" title="断开连接" aria-label="断开连接" onClick={() => void disconnect()}><LogOut size={16}/></button>}
@@ -850,7 +939,7 @@ export function App() {
         <button className="primary" disabled={!canCreate} title="Ctrl+Shift+T" onClick={() => startSession()}><Plus size={17}/>新建会话</button>
       </footer>
     </aside>
-    <section className="terminal-area" inert={showConnections || undefined}>
+    <section className={'terminal-area' + (toolsShown ? ' tools-expanded' : '')} inert={showConnections || undefined}>
       <div className="tab-bar">
         <button className="icon desktop-toggle" aria-label="切换侧栏" title="切换侧栏" aria-expanded={!collapsed} onClick={() => { setCollapsed(!collapsed); focusTerminal(); }}><PanelLeft size={17}/></button>
         <button className="icon mobile-menu" aria-label="服务器和会话" aria-expanded={sidebarOpen} onClick={() => { stackRef.current?.querySelector<HTMLTextAreaElement>('.focused textarea')?.blur(); setSidebarOpen(true); }}><PanelLeft size={18}/></button>
@@ -868,7 +957,7 @@ export function App() {
                 <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)} onDoubleClick={edit}>
                   <ActivityIcon value={state} unread={activity.records.some(n => n.id === item.id && n.unread)}/>
                   <span><span className="tab-server">{serverLabel(item.connectionId)} · </span>
-                    {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}</span>
+                    {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}{item.restoreError && ' · 恢复失败'}</span>
                 </button>
                 {active?.key === item.key && <button className="tab-action" title="标签命名与分组" aria-label="标签命名与分组" onClick={edit}><Pencil size={14}/></button>}
                 {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
@@ -879,14 +968,19 @@ export function App() {
         })}</nav>
         <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
         <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching(true)}><Search size={16}/><kbd>Ctrl ⇧ P</kbd></button>
+        <button type="button" className="icon compact-toggle" aria-label="工具和连接状态" aria-expanded={toolsShown}
+          title={message || server?.status} onClick={() => setToolsShown(value => !value)}>
+          <Ellipsis size={19}/><i className={connected ? 'online' : ''}/>{message && <b>!</b>}
+        </button>
+        <TransferButton queue={queue} open={showTransfers} pendingOnly/>
       </div>
       <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !detached.has(active.key) ? active.id : undefined}
         activity={<ActivityPanel feed={activity} server={server} active={active} onReturn={focusTerminal}/>}
         monitor={() => setMonitorId(selected!)}
         remote={remote} layout={layout} setLayout={setLayout} onReturn={focusTerminal}
-        files={() => setFileServer({ server: transferServer(server!), tab: active, home: homeDirectory?.path })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
+        files={() => setFileServer({ server: transferServer(server!), tab: active })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
         fontSize={fontSize} setFontSize={setFontSize} shade={wallpaperShade} setShade={setWallpaperShade}
-        lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
+        renderer={renderer} setRenderer={setRenderer} lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
       <div ref={stackRef} className={`terminal-stack layout-${layout}`}>
         {terminals.map(item => {
           const focused = active?.key === item.key;
@@ -894,10 +988,13 @@ export function App() {
           return <div key={item.key} className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''}`}>
             <div className="pane-title" onClick={() => activate(item)}>{serverLabel(item.connectionId)} · {tabDescription(item)}{activity.signals[item.id] && ' · ' + activityLabel(activity.signals[item.id])}</div>
             {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
-              : item.id ? <TerminalView key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused} active={visible} lowLatency={lowLatency} fontSize={fontSize}
+              : item.id ? <TerminalView key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
                 predictionEnabled={predictionAllowed(item)}
                 onFile={item.local ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => { setActiveId(item.key); setSelected(item.connectionId); }}/>
-                : <div className="terminal-empty">等待恢复远端会话…</div>}
+                : <div className="terminal-empty">{item.restoreError ? <>
+                  <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
+                  <button type="button" className="secondary" onClick={() => void retryTab(item)}>重试此标签</button>
+                </> : '等待恢复远端会话…'}</div>}
           </div>;
         })}
         {(!terminals.length || (!active && layout === 'single')) && <div className="terminal-empty welcome">
@@ -910,7 +1007,7 @@ export function App() {
         </div>}
       </div>
       <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${server?.status}` + (active && activity.signals[active.id] ? ' · ' + activityLabel(activity.signals[active.id]) : '')}</span>
-        {remote && selected && <Latency ms={latencies[selected]}/>}
+        {remote && selected && <Latency id={selected}/>}
         <TransferButton queue={queue} open={showTransfers}/>
         <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>
         {updates.button}
@@ -926,9 +1023,9 @@ export function App() {
       <form onSubmit={event => { event.preventDefault(); if (canCreate && !readingDirectory && newName.trim()) void open(newName.trim(), true); }}>
         <p>{serverName} · {connected?.backend}</p>
         <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
-        <label onFocusCapture={ensureHomeDirectory}>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
+        <label>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
           ? <input value={cwd} onChange={e => editDirectory(e.target.value)} placeholder="~" />
-          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={homeDirectory} home={homeDirectory?.path} value={cwd} onChange={editDirectory} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>
+          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={null} value={cwd} onChange={editDirectory} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>
         {message && <p className="message" role="status">{message}</p>}
         <footer><button className="secondary" type="button" disabled={busy} onClick={cancelSession}>取消</button>
           <button className="primary" disabled={!canCreate || readingDirectory || !newName.trim()}>{busy ? '正在进入…' : '创建并进入'}</button></footer>
@@ -939,7 +1036,7 @@ export function App() {
   return <>
     {forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name}
       onBack={() => { setForwardServer(null); focusTerminal(); }}/>}
-    {fileServer && <FileBrowser key={fileServer.server.id} location={fileServer} queue={queue} showTransfers={showTransfers}
+    {fileServer && <FilePage key={fileServer.server.id} location={fileServer} queue={queue} showTransfers={showTransfers}
       createHere={canCreate && selected === fileServer.server.id ? startSession : undefined}
       onBack={() => { setFileServer(null); focusTerminal(); }}/>}
     <div style={{ display: fileServer || forwardServer ? 'none' : 'contents' }}>

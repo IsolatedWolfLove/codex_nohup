@@ -2,6 +2,7 @@ package sshclient
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -16,18 +17,22 @@ import (
 	"sync"
 	"time"
 
+	"nohop-codex/internal/history"
+
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
 
 const (
-	maxHistory       = 2 * 1024 * 1024
+	maxHistory       = history.Limit
 	emitCoalesceWait = 3 * time.Millisecond
-	emitBatchLimit   = 64 * 1024
+	emitBatchLimit   = 128 * 1024
 )
 
 type terminal struct {
+	outputMu       sync.Mutex
+	flow           *outputFlow
 	mu             sync.Mutex
 	writeMu        sync.Mutex
 	scrollPane     string // Protected by writeMu; only modes entered by our scrollbar.
@@ -44,6 +49,7 @@ type terminal struct {
 	flushScheduled bool
 	flushTimer     *time.Timer
 	buffer         []byte
+	history        history.Window
 	exitError      string
 	emit           func(TerminalEvent)
 	id             string
@@ -59,8 +65,8 @@ func (t *terminal) flushLocked() {
 		t.pending = nil
 		return
 	}
-	t.emit(TerminalEvent{Type: "data", TerminalID: t.id, Data: base64.StdEncoding.EncodeToString(t.pending)})
-	t.pending = nil
+	t.sendDataLocked(t.pending, false, false)
+	t.pending = t.pending[:0]
 	t.lastEmit = time.Now()
 }
 
@@ -70,35 +76,6 @@ func (t *terminal) flushPending() {
 	t.flushLocked()
 }
 
-func (t *terminal) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return len(p), nil
-	}
-	if !t.ready || t.retainHistory {
-		t.buffer = append(t.buffer, p...)
-		if len(t.buffer) > maxHistory {
-			t.buffer = append([]byte(nil), t.buffer[len(t.buffer)-maxHistory:]...)
-		}
-	}
-	if !t.ready {
-		return len(p), nil
-	}
-	if t.coalesce <= 0 {
-		t.emit(TerminalEvent{Type: "data", TerminalID: t.id, Data: base64.StdEncoding.EncodeToString(p)})
-		return len(p), nil
-	}
-	wasEmpty := len(t.pending) == 0
-	t.pending = append(t.pending, p...)
-	if (wasEmpty && time.Since(t.lastEmit) >= t.coalesce) || len(t.pending) >= emitBatchLimit {
-		t.flushLocked()
-	} else if !t.flushScheduled {
-		t.flushScheduled = true
-		t.flushTimer = time.AfterFunc(t.coalesce, t.flushPending)
-	}
-	return len(p), nil
-}
 func (t *terminal) finish(err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -112,7 +89,12 @@ func (t *terminal) finish(err error) {
 	}
 	if t.ready {
 		t.flushLocked()
-		t.emitEnd()
+		if t.flow != nil {
+			t.fillReplayLocked()
+			t.flow.changed.Broadcast()
+		} else {
+			t.emitEnd()
+		}
 	}
 }
 func (t *terminal) emitEnd() {
@@ -121,45 +103,19 @@ func (t *terminal) emitEnd() {
 	}
 	t.emit(TerminalEvent{Type: "exit", TerminalID: t.id})
 }
-func (t *terminal) markReady() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.ready || t.closed {
-		return
-	}
-	if t.flushTimer != nil {
-		t.flushTimer.Stop()
-		t.flushTimer = nil
-	}
-	t.flushScheduled = false
-	t.pending = nil
-	// Replay and live data share this lock and the same event transport, preserving order.
-	if len(t.buffer) > 0 {
-		t.emit(TerminalEvent{Type: "data", TerminalID: t.id, Data: base64.StdEncoding.EncodeToString(t.buffer), Replay: true})
-		if !t.retainHistory {
-			t.buffer = nil
-		}
-	}
-	t.ready = true
-	if t.ended {
-		t.emitEnd()
-	}
-}
 func (t *terminal) close() {
 	t.mu.Lock()
 	t.closed = true
 	t.buffer = nil
-	t.pending = nil
-	t.flushScheduled = false
-	if t.flushTimer != nil {
-		t.flushTimer.Stop()
-		t.flushTimer = nil
-	}
+	t.history = history.Window{}
+	t.suspendLocked()
 	t.mu.Unlock()
 	_ = t.session.Close()
 }
 
 type connection struct {
+	scroll       scrollChannel
+	policy       transferPolicy
 	local        bool
 	client       *ssh.Client
 	proxy        *ssh.Client
@@ -420,6 +376,7 @@ func (c *Client) openURLs(message string) {
 }
 func (c *Client) monitor(conn *connection) {
 	_ = conn.client.Wait()
+	conn.scroll.close()
 	conn.closeResources("", nil)
 	conn.closeSFTP()
 	if conn.proxy != nil {
@@ -465,6 +422,7 @@ func (c *Client) keepalive(conn *connection) {
 				if current, _ := c.current(); current != conn {
 					return
 				}
+				conn.policy.observeRTT(elapsed)
 				c.emit(TerminalEvent{Type: "latency", LatencyMS: max(int64(1), elapsed.Round(time.Millisecond).Milliseconds())})
 				nextProbe.Reset(10 * time.Second)
 			case <-timer.C:
@@ -494,9 +452,12 @@ func (c *Client) disconnect() {
 		close(conn.done)
 	}
 	if conn != nil && !conn.local {
+		conn.scroll.close()
 		conn.closeResources("", nil)
-		conn.closeSFTP()
+		// A pending SFTP subsystem handshake holds sftpMu. Unblock it before
+		// waiting for the cached client, even if the remote has stopped replying.
 		_ = conn.client.Close()
+		conn.closeSFTP()
 		if conn.proxy != nil {
 			_ = conn.proxy.Close()
 		}
@@ -521,17 +482,32 @@ type commandResult struct {
 }
 
 func execCommand(client *ssh.Client, cmd string) (commandResult, error) {
+	return execCommandContext(context.Background(), client, cmd)
+}
+
+func execCommandContext(ctx context.Context, client *ssh.Client, cmd string) (commandResult, error) {
+	if err := ctx.Err(); err != nil {
+		return commandResult{}, err
+	}
 	session, err := client.NewSession()
 	if err != nil {
 		return commandResult{}, err
 	}
 	defer session.Close()
+	if err := ctx.Err(); err != nil {
+		return commandResult{}, err
+	}
 	var out, stderr bytes.Buffer
 	session.Stdout = &out
 	session.Stderr = &stderr
-	timer := time.AfterFunc(30*time.Second, func() { session.Close() })
-	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
+	defer stop()
 	err = session.Run(cmd)
+	if ctx.Err() != nil {
+		return commandResult{}, ctx.Err()
+	}
 	code := 0
 	if err != nil {
 		var exit *ssh.ExitError
@@ -550,87 +526,6 @@ func checked(result commandResult, err error) (commandResult, error) {
 		return result, fmt.Errorf("远端命令失败（%d）：%s", result.code, strings.TrimSpace(result.stderr))
 	}
 	return result, nil
-}
-func (c *Client) ensureAgent(conn *connection) (string, bool, error) {
-	conn.agentMu.Lock()
-	defer conn.agentMu.Unlock()
-	if conn.agentPath != "" {
-		return conn.agentPath, conn.winCmd, nil
-	}
-	winCmd := false
-	result, err := execConnectionCommand(conn, `if defined LOCALAPPDATA (echo %LOCALAPPDATA%\NohopCodex\nohop-agent.exe&if exist "%LOCALAPPDATA%\NohopCodex\nohop-agent.exe" (echo 1) else (echo 0))`)
-	if err == nil && result.code == 0 && !strings.Contains(result.stdout, "%LOCALAPPDATA%") && strings.TrimSpace(result.stdout) != "" {
-		winCmd = true
-	} else {
-		result, err = checked(execConnectionCommand(conn, psCommand(`$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\nohop-agent.exe'; [Console]::Out.WriteLine($p); [Console]::Out.Write([int](Test-Path -LiteralPath $p))`)))
-		if err != nil {
-			return "", false, err
-		}
-	}
-	parts := strings.SplitN(strings.ReplaceAll(strings.TrimSpace(result.stdout), "\r\n", "\n"), "\n", 2)
-	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || (parts[1] != "0" && parts[1] != "1") {
-		return "", false, errors.New("无法确定 Windows 代理目录")
-	}
-	remote := strings.TrimSpace(parts[0])
-	if parts[1] == "0" {
-		if len(c.agentBinary) == 0 {
-			return "", false, errors.New("缺少内嵌 Windows ConPTY 代理，请重新构建应用")
-		}
-		if winCmd {
-			dir := remote[:max(0, strings.LastIndexAny(remote, `\/`))]
-			if dir != "" {
-				if _, err = checked(execConnectionCommand(conn, `if not exist "`+dir+`" mkdir "`+dir+`"`)); err != nil {
-					return "", false, err
-				}
-			}
-		} else if _, err = checked(execConnectionCommand(conn, psCommand("New-Item -ItemType Directory -Force -Path (Split-Path "+psQuote(remote)+") | Out-Null"))); err != nil {
-			return "", false, err
-		}
-		ftp, err := sftp.NewClient(conn.client)
-		if err != nil {
-			return "", false, err
-		}
-		defer ftp.Close()
-		path := strings.ReplaceAll(remote, `\`, "/")
-		file, err := ftp.Create(path + ".upload")
-		if err != nil {
-			return "", false, err
-		}
-		_, copyErr := io.Copy(file, bytes.NewReader(c.agentBinary))
-		closeErr := file.Close()
-		if copyErr != nil {
-			return "", false, copyErr
-		}
-		if closeErr != nil {
-			return "", false, closeErr
-		}
-		if err = ftp.Rename(path+".upload", path); err != nil {
-			return "", false, err
-		}
-	}
-	// Every agent operation starts the daemon when needed; the following list or
-	// attach command also verifies that the binary can run.
-	conn.agentPath = remote
-	conn.winCmd = winCmd
-	return remote, winCmd, nil
-}
-func buildAgentCmd(path string, winCmd bool, args ...string) string {
-	if winCmd {
-		// All agent arguments under winCmd are safe ASCII flags/names or base64 (--cwd-b64).
-		return `"` + path + `" ` + strings.Join(args, " ")
-	}
-	quoted := make([]string, len(args))
-	for i, arg := range args {
-		quoted[i] = psQuote(arg)
-	}
-	return psCommand("& " + psQuote(path) + " " + strings.Join(quoted, " "))
-}
-func (c *Client) agentCommand(conn *connection, args ...string) (commandResult, error) {
-	path, winCmd, err := c.ensureAgent(conn)
-	if err != nil {
-		return commandResult{}, err
-	}
-	return checked(execConnectionCommand(conn, buildAgentCmd(path, winCmd, args...)))
 }
 func (c *Client) ListSessions() ([]PersistentSession, error) {
 	conn, err := c.current()
@@ -684,7 +579,9 @@ func (c *Client) OpenSession(input CreateSessionInput) (TerminalOpened, error) {
 			return TerminalOpened{}, e
 		}
 		args := []string{"attach", "--name", name, "--cols", strconv.Itoa(cols), "--rows", strconv.Itoa(rows)}
-		if cwd := strings.TrimSpace(input.Cwd); cwd != "" {
+		if input.ExistingOnly {
+			args = append(args, "--existing", "1")
+		} else if cwd := strings.TrimSpace(input.Cwd); cwd != "" {
 			if winCmd {
 				args = append(args, "--cwd-b64", base64.StdEncoding.EncodeToString([]byte(cwd)))
 			} else {
@@ -693,12 +590,16 @@ func (c *Client) OpenSession(input CreateSessionInput) (TerminalOpened, error) {
 		}
 		cmd = buildAgentCmd(path, winCmd, args...)
 	} else {
-		cmd, err = attachCommand(conn.info.Backend, name, input.Cwd)
+		cmd, err = sessionCommand(conn.info.Backend, name, input.Cwd, input.ExistingOnly)
 		if err != nil {
 			return TerminalOpened{}, err
 		}
 	}
 	session, err := conn.client.NewSession()
+	var rejected *ssh.OpenChannelError
+	if errors.As(err, &rejected) && conn.scroll.releaseIdle() {
+		session, err = conn.client.NewSession()
+	}
 	if err != nil {
 		return TerminalOpened{}, err
 	}
@@ -759,6 +660,9 @@ func (c *Client) WriteTerminal(id, data string) error {
 	if t == nil {
 		return errors.New("终端已经断开")
 	}
+	if conn, _ := c.current(); conn != nil && !conn.local {
+		conn.policy.input()
+	}
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	if t.scrollPane != "" {
@@ -784,7 +688,7 @@ func (c *Client) CloseTerminal(id string) {
 		t := c.terminals[id]
 		if t != nil {
 			t.mu.Lock()
-			t.ready = false
+			t.suspendLocked()
 			if t.ended {
 				delete(c.terminals, id)
 			}
@@ -795,13 +699,16 @@ func (c *Client) CloseTerminal(id string) {
 	}
 	t := c.terminals[id]
 	delete(c.terminals, id)
+	conn, last := c.conn, len(c.terminals) == 0
 	c.mu.Unlock()
 	if t != nil {
-		conn, _ := c.current()
 		t.writeMu.Lock()
 		_ = t.leaveHistory(conn)
 		t.writeMu.Unlock()
 		t.close()
+		if last && conn != nil {
+			conn.scroll.close()
+		}
 	}
 }
 func (c *Client) ResizeTerminal(id string, cols, rows int) error {
@@ -865,13 +772,7 @@ func (c *Client) KillSession(name string) error {
 func (c *Client) SuspendTerminalView(id string) {
 	if t := c.getTerminal(id); t != nil {
 		t.mu.Lock()
-		if t.flushTimer != nil {
-			t.flushTimer.Stop()
-			t.flushTimer = nil
-		}
-		t.flushScheduled = false
-		t.pending = nil
-		t.ready = false
+		t.suspendLocked()
 		t.mu.Unlock()
 	}
 }

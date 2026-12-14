@@ -94,9 +94,29 @@ func posixShellDirExpr(cwd string) string {
 }
 
 func attachCommand(backend, name, cwd string) (string, error) {
+	return sessionCommand(backend, name, cwd, false)
+}
+
+// Recovery must never create a replacement if a server session disappears
+// between list-sessions and attach.
+func sessionCommand(backend, name, cwd string, existingOnly bool) (string, error) {
 	name = normalizeName(name)
+	if existingOnly {
+		switch backend {
+		case "tmux":
+			return "exec tmux -u attach-session -t " + quoteSh("="+name), nil
+		case "screen":
+			return "exec screen -x " + quoteSh(name), nil
+		}
+	}
 	cwd = strings.TrimSpace(cwd)
 	dirExpr := posixShellDirExpr(cwd)
+	cd := ""
+	if cwd == "~" {
+		cd = `cd "$HOME" && `
+	} else if dirExpr != "" {
+		cd = "cd " + dirExpr + " && "
+	}
 	switch backend {
 	case "tmux":
 		dir := ""
@@ -107,13 +127,9 @@ func attachCommand(backend, name, cwd string) (string, error) {
 		// Keep new-session attached so its initial size comes from the client PTY.
 		target := quoteSh("=" + name)
 		status := "set-option -t " + quoteSh(name) + " status off"
-		return "if tmux has-session -t " + target + " 2>/dev/null; then exec tmux -u " + status + " \\; attach-session -t " + target + "; else exec tmux -u new-session -s " + quoteSh(name) + dir + " \\; " + status + "; fi", nil
+		return "if tmux has-session -t " + target + " 2>/dev/null; then exec tmux -u " + status + " \\; attach-session -t " + target + "; else " + cd + "exec tmux -u new-session -s " + quoteSh(name) + dir + " \\; " + status + "; fi", nil
 	case "screen":
-		dir := ""
-		if dirExpr != "" {
-			dir = "cd " + dirExpr + " && "
-		}
-		return dir + "exec screen -xRR -S " + quoteSh(name), nil
+		return cd + "exec screen -xRR -S " + quoteSh(name), nil
 	}
 	return "", errors.New("远端未安装 tmux 或 screen")
 }

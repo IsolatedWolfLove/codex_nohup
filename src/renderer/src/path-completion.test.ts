@@ -31,6 +31,13 @@ describe('remote path completion', () => {
 });
 
 describe('session working directory', () => {
+  it('keeps home-relative paths relative before any SFTP lookup', () => {
+    expect(completionTarget('~', '/elsewhere')).toEqual({ parent: '.', prefix: '' });
+    expect(completionTarget('~//project/sr', '/elsewhere')).toEqual({ parent: './project/', prefix: 'sr' });
+    expect(sessionDirectory('projects/sub', '~')).toBe('~/projects/sub');
+    expect(sessionDirectory('~//projects', '~')).toBe('~/projects');
+    expect(sessionDirectory('C:\\Dev', '~')).toBe('C:/Dev');
+  });
   it('completes home prefixes against the selected server home', () => {
     expect(completionTarget('~', '/home/alice', '/home/alice')).toEqual({ parent: '/home/alice/', prefix: '' });
     expect(completionTarget('~/pro', '/home/alice', '/home/alice')).toEqual({ parent: '/home/alice/', prefix: 'pro' });

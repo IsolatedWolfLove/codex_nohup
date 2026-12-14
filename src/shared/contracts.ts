@@ -47,6 +47,7 @@ export interface PersistentSession {
 }
 
 export interface CreateSessionInput {
+  existingOnly?: boolean;
   connectionId: string;
   name: string;
   cwd?: string;
@@ -72,7 +73,7 @@ export type TerminalEvent =
   | { type: 'ai'; terminalId: string; connectionId: string; tool: AITool; phase: AIPhase }
   | { type: 'ai-offline'; terminalId: string; connectionId: string }
   | { type: 'disconnected'; connectionId: string; terminalId: string }
-  | { type: 'data'; terminalId: string; data: string; replay?: boolean }
+  | { type: 'data'; terminalId: string; data: string; replay?: boolean; moreReplay?: boolean; through?: number; view?: string }
   | { type: 'exit'; terminalId: string }
   | { type: 'error'; terminalId: string; message: string };
 

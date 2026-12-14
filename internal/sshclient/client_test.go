@@ -2,10 +2,12 @@ package sshclient
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -42,12 +44,22 @@ func TestShellCommands(t *testing.T) {
 		t.Fatal("unsupported backend accepted")
 	}
 	tildeCmd, err := attachCommand("tmux", "work", "~")
-	if err != nil || strings.Contains(tildeCmd, " -c ") {
+	if err != nil || strings.Contains(tildeCmd, " -c ") || !strings.Contains(tildeCmd, `cd "$HOME" &&`) {
 		t.Fatal("tilde cwd should omit -c", tildeCmd, err)
 	}
 	subCmd, err := attachCommand("tmux", "work", "~/sub'dir")
 	if err != nil || !strings.Contains(subCmd, `-c "$HOME/"'sub'\''dir'`) {
 		t.Fatal("sub tilde cwd", subCmd, err)
+	}
+	for _, backend := range []string{"tmux", "screen"} {
+		relative, err := sessionCommand(backend, "work", "code $(echo no)", false)
+		if err != nil || !strings.Contains(relative, `cd "$HOME/"'code $(echo no)' &&`) {
+			t.Fatal("unsafe relative cwd", relative, err)
+		}
+		attach, err := sessionCommand(backend, "work", "/stale", true)
+		if err != nil || strings.Contains(attach, "/stale") || strings.Contains(attach, "new-session") || strings.Contains(attach, "RR") {
+			t.Fatal("recovery may create a new session", attach, err)
+		}
 	}
 	if got := buildAgentCmd(`C:\Users\a b\nohop-agent.exe`, true, "list"); got != `"C:\Users\a b\nohop-agent.exe" list` {
 		t.Fatal("winCmd direct buildAgentCmd:", got)
@@ -168,11 +180,13 @@ func TestHostKeyTrust(t *testing.T) {
 type fakeServer struct {
 	listener       net.Listener
 	mu             sync.Mutex
+	rejectNext     bool
 	commands       []string
 	connections    []*ssh.ServerConn
 	runCommand     func(string) (string, error)
 	aiStream       func(ssh.Channel)
 	resourceStream func(ssh.Channel)
+	scrollStream   func(ssh.Channel)
 }
 
 func startSSH(t *testing.T, public ssh.PublicKey) *fakeServer {
@@ -214,6 +228,14 @@ func startSSH(t *testing.T, public ssh.PublicKey) *fakeServer {
 				f.mu.Unlock()
 				go ssh.DiscardRequests(reqs)
 				for incoming := range channels {
+					f.mu.Lock()
+					reject := f.rejectNext
+					f.rejectNext = false
+					f.mu.Unlock()
+					if reject {
+						_ = incoming.Reject(ssh.ResourceShortage, "session limit")
+						continue
+					}
 					channel, requests, err := incoming.Accept()
 					if err != nil {
 						continue
@@ -248,10 +270,13 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 			runner := f.runCommand
 			stream := f.aiStream
 			resourceStream := f.resourceStream
+			scrollStream := f.scrollStream
 			f.mu.Unlock()
 			req.Reply(true, nil)
 			status := uint32(0)
 			switch {
+			case scrollStream != nil && cmd == "exec sh -c "+quoteSh(scrollScript()):
+				scrollStream(channel)
 			case resourceStream != nil && cmd == "exec sh -c "+quoteSh(linuxResources):
 				resourceStream(channel)
 			case stream != nil && cmd == "exec python3 -I -u -c "+quoteSh(aiListener):
@@ -286,6 +311,78 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 }
 func inputFor(f *fakeServer) ConnectInput {
 	return ConnectInput{Host: "127.0.0.1", Port: f.listener.Addr().(*net.TCPAddr).Port, Username: "test", AuthMethod: "password", Password: "secret"}
+}
+
+func TestCommandCancellationKeepsSSHAlive(t *testing.T) {
+	f := startSSH(t, nil)
+	entered := make(chan struct{})
+	f.mu.Lock()
+	f.resourceStream = func(ch ssh.Channel) {
+		close(entered)
+		_, _ = io.Copy(io.Discard, ch)
+	}
+	f.mu.Unlock()
+	c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+	defer c.Disconnect()
+	if _, err := c.Connect(inputFor(f)); err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := c.current()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := execCommandContext(ctx, conn.client, "exec sh -c "+quoteSh(linuxResources))
+		done <- err
+	}()
+	select {
+	case <-entered:
+		cancel()
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not start command")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled command did not return")
+	}
+	if _, err := c.ListSessions(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTerminalTakesIdleScrollChannelSlot(t *testing.T) {
+	server := startSSH(t, nil)
+	server.mu.Lock()
+	server.scrollStream = func(ch ssh.Channel) {
+		_, _ = io.WriteString(ch, "%1|100|0|24|0\n")
+		_, _ = io.Copy(io.Discard, ch)
+	}
+	server.mu.Unlock()
+	c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+	defer c.Disconnect()
+	if _, err := c.Connect(inputFor(server)); err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.OpenSession(CreateSessionInput{Name: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetTerminalScrollState(first.TerminalID); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	server.rejectNext = true
+	server.mu.Unlock()
+	if _, err := c.OpenSession(CreateSessionInput{Name: "second"}); err != nil {
+		t.Fatal("idle scroll channel not released", err)
+	}
+	if err := c.WriteTerminal(first.TerminalID, "still here"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSSHKeepaliveLatency(t *testing.T) {

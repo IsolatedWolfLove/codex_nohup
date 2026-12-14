@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"strings"
@@ -84,7 +83,7 @@ func readTextVersion(ftp *sftp.Client, remote string) (os.FileInfo, string, erro
 		return nil, "", err
 	}
 	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, textLimit+1))
+	content, err := readSized(file, info.Size(), textLimit)
 	if err != nil {
 		return nil, "", err
 	}
@@ -101,11 +100,20 @@ func (c *Client) SaveTextFile(ctx context.Context, remote, version, text string)
 	if textKind(remote) == "" || version == "" || !editableText(data) {
 		return "", errors.New("请先完整预览可编辑的 UTF-8 文件，保存内容不能超过 1 MiB")
 	}
-	ftp, windows, err := c.fileClient()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	conn, err := c.current()
+	if err != nil {
+		return "", err
+	}
+	ftp, windows, err := conn.fileClient()
 	if err != nil {
 		return "", err
 	}
 	defer ftp.Close()
+	stop := context.AfterFunc(ctx, func() { _ = ftp.Close() })
+	defer stop()
 	if windows {
 		remote = strings.ReplaceAll(remote, `\`, "/")
 	}
@@ -130,14 +138,14 @@ func (c *Client) SaveTextFile(ctx context.Context, remote, version, text string)
 	}
 	defer func() {
 		if temp != "" {
-			_ = ftp.Remove(temp)
+			conn.removePartial(ftp, temp)
 		}
 	}()
 	if !windows {
 		err = f.Chmod(0600)
 	}
 	if err == nil {
-		_, err = io.Copy(f, bytes.NewReader(data))
+		err = conn.streamFile(ctx, f, 0, int64(len(data)), bytes.NewReader(data), &downloadWriter{})
 	}
 	if err == nil && !windows {
 		err = f.Chmod(info.Mode().Perm())

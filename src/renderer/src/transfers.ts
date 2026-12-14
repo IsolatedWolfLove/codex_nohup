@@ -20,6 +20,10 @@ export interface Transfer {
 type Bridge = Pick<DesktopApi, 'stageDownload' | 'saveDownload' | 'selectUploads' | 'resumeUpload' | 'cancelDownload' |
   'forgetDownload' | 'forgetUpload' | 'onDownloadProgress'>;
 const storageKey = 'nohop.transfers.v1';
+// The durable snapshot changes on membership/server changes. Staging a
+// download only needs one bit; avoid serializing an entire large selection.
+const readyKey = (id: string) => storageKey + '.ready.' + id;
+const uploadDirectory = (task: Transfer) => JSON.stringify([task.server.id, task.path.slice(0, task.path.lastIndexOf('/'))]);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export const inProgress = (task: Transfer) => ['running', 'saving', 'cancelling'].includes(task.state);
@@ -35,7 +39,7 @@ function restore(raw: string | null): Transfer[] {
         !['download', 'folder', 'upload'].includes(record.kind) || typeof record.server?.id !== 'string' ||
         typeof record.server?.name !== 'string' || typeof record.server?.scope !== 'string') continue;
     const { id, path, kind, server } = record;
-    const staged = record.staged === true && kind !== 'upload';
+    const staged = kind !== 'upload' && (record.staged === true || localStorage.getItem(readyKey(id)) === '1');
     // No automatic replays of file writes from localStorage on app launch.
     tasks.push({ id, path, kind, server, staged, state: staged ? 'ready' : 'paused' });
     seen.add(id);
@@ -44,14 +48,15 @@ function restore(raw: string | null): Transfer[] {
 }
 
 // The workspace owns one queue. Pages subscribe to snapshots and never own
-// transfer lifetimes. One SFTP transfer runs at a time; native export can run
-// alongside it but only one system document picker may be active.
+// transfer lifetimes. Two independent hosts may transfer at once. Keep one
+// active transfer per connection/account, and only one native picker globally.
 export class TransferQueue {
   private items: Transfer[] = [];
   private listeners = new Set<() => void>();
   private servers: TransferServer[] = [];
   private migrated = new Set<string>();
-  private running = '';
+  private running = new Map<string, TransferServer>();
+  private uploaded = new Map<string, Transfer>();
   private saving = '';
   private picking = false;
   private loaded = false;
@@ -65,6 +70,11 @@ export class TransferQueue {
     return () => { this.listeners.delete(listener); };
   };
   snapshot = () => this.items;
+  warn(text: string) {
+    this.warning = text;
+    this.items = [...this.items];
+    this.publish();
+  }
   connect() {
     if (!this.loaded) {
       this.loaded = true;
@@ -73,13 +83,18 @@ export class TransferQueue {
       this.publish();
     }
     return this.api.onDownloadProgress(progress => {
-      if (progress.requestId !== this.running && progress.requestId !== this.saving) return;
+      if (!this.running.has(progress.requestId) && progress.requestId !== this.saving) return;
       const task = this.find(progress.requestId);
-      if (task && inProgress(task)) this.update(task.id, { progress: { ...task.progress, ...progress } }, false);
+      if (task && inProgress(task)) this.update(task.id, { progress: { ...task.progress, ...progress } });
     });
   }
+  onlineServers() { return this.servers; }
   setServers(servers: TransferServer[]) {
     this.servers = servers;
+    for (const id of this.running.keys()) {
+      const task = this.find(id);
+      if (task && !this.online(task)) void this.pause(id);
+    }
     for (const server of servers) {
       if (this.migrated.has(server.id)) continue;
       this.migrated.add(server.id);
@@ -123,10 +138,33 @@ export class TransferQueue {
       catch { this.warning = '无法保存最新传输记录，请检查本机存储空间'; }
     }
     for (const listener of this.listeners) listener();
+    // A batch can take minutes. Refresh the directory once the last upload
+    // finishes, even if the last item was cancelled, removed or failed.
+    for (const [key, task] of this.uploaded) {
+      if (this.items.some(t => t.kind === 'upload' && (t.state === 'queued' || inProgress(t)) && uploadDirectory(t) === key)) continue;
+      this.uploaded.delete(key);
+      this.onUploaded?.(task);
+    }
   }
-  private update(id: string, patch: Partial<Transfer>, persist = true) {
-    this.items = this.items.map(t => t.id === id ? { ...t, ...patch } : t);
-    this.publish(persist);
+  private update(id: string, patch: Partial<Transfer>) {
+    const before = this.find(id);
+    if (!before) return;
+    const next = { ...before, ...patch };
+    this.items = this.items.map(t => t.id === id ? next : t);
+    if (next.state === 'done' || next.server.id !== before.server.id || (before.staged && !next.staged)) {
+      this.publish(true);
+      if (before.staged && !next.staged) this.clearReady(id);
+      return;
+    }
+    if (next.staged && !before.staged) {
+      try { localStorage.setItem(readyKey(id), '1'); }
+      catch { this.publish(true); return; } // Fall back to the existing snapshot.
+    }
+    this.publish();
+  }
+  private clearReady(id: string) {
+    try { localStorage.removeItem(readyKey(id)); }
+    catch { this.warning = '无法移除传输缓存标记'; }
   }
   private enqueue(batch: Transfer[]) {
     if (!batch.length) return;
@@ -171,31 +209,34 @@ export class TransferQueue {
     } finally { this.picking = false; }
   }
   private pump() {
-    if (this.running) return;
-    const task = this.items.find(t => t.state === 'queued' && this.online(t));
-    if (!task) return;
-    this.running = task.id;
-    this.update(task.id, { state: 'running', error: undefined, progress: undefined });
-    void this.run(task);
+    while (this.running.size < 2) {
+      const busy = [...this.running.values()];
+      const task = this.items.find(t => t.state === 'queued' && this.online(t) &&
+        !busy.some(s => s.id === t.server.id || s.scope === t.server.scope));
+      if (!task) return;
+      this.running.set(task.id, task.server);
+      this.update(task.id, { state: 'running', error: undefined, progress: undefined });
+      void this.run(task);
+    }
   }
   private async run(task: Transfer) {
     const { id, server, kind, path } = task;
     try {
       if (kind === 'upload') {
         const destination = await this.api.resumeUpload(server.id, id);
+        this.uploaded.set(uploadDirectory(task), task);
         this.update(id, { state: 'done', destination });
-        this.onUploaded?.(task);
       } else {
         await this.api.stageDownload(server.id, path, id, kind === 'folder');
         const cancelled = this.find(id)?.state === 'cancelling';
         this.update(id, { state: 'ready', staged: true, progress: undefined });
-        if (!cancelled && !this.items.some(t => t.state === 'queued')) this.onReady?.(this.find(id)!);
+        if (!cancelled && this.running.size === 1 && !this.items.some(t => t.state === 'queued')) this.onReady?.(this.find(id)!);
       }
     } catch (error) {
       const paused = this.find(id)?.state === 'cancelling';
       this.update(id, { state: paused ? 'paused' : 'failed', error: paused ? undefined : message(error) });
     } finally {
-      this.running = '';
+      this.running.delete(id);
       this.pump();
     }
   }
@@ -218,7 +259,14 @@ export class TransferQueue {
         this.update(id, { state: 'ready', destination, error: '已保存，缓存清理失败 · ' + message(error) });
       }
     } catch (error) {
-      this.update(id, { state: 'ready', error: this.find(id)?.state === 'cancelling' ? undefined : message(error), progress: undefined });
+      const reason = message(error);
+      // A missing staged file needs a new transfer. Picker cancellation or
+      // a failed destination write should keep the local copy available.
+      if (/未找到下载记录|缓存已失效|本地缓存不完整/.test(reason)) {
+        this.update(id, { state: 'failed', staged: false, error: reason, progress: undefined });
+      } else {
+        this.update(id, { state: 'ready', error: this.find(id)?.state === 'cancelling' ? undefined : reason, progress: undefined });
+      }
     } finally { this.saving = ''; }
   }
   retry(id: string) {
@@ -250,6 +298,7 @@ export class TransferQueue {
         else await this.api.forgetDownload(id);
       }
       this.items = this.items.filter(t => t.id !== id);
+      if (task.staged) this.clearReady(id);
       this.publish(true);
     } catch (error) { this.update(id, { state: task.state === 'queued' ? 'paused' : task.state, error: message(error) }); }
     this.pump();

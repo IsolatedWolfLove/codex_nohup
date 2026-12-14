@@ -9,6 +9,7 @@ type Backend = {
   ListSessions: DesktopApi['listSessions']; OpenSession: DesktopApi['openSession'];
   KillSession: DesktopApi['killSession']; WriteTerminal: DesktopApi['writeTerminal'];
   ResizeTerminal: DesktopApi['resizeTerminal']; CloseTerminal: DesktopApi['closeTerminal'];
+  ReadyTerminalView: DesktopApi['readyTerminalView']; AckTerminal: DesktopApi['ackTerminal'];
   ReadyTerminal: DesktopApi['readyTerminal']; ChoosePrivateKey: DesktopApi['choosePrivateKey'];
   GetTerminalScrollState: DesktopApi['getTerminalScrollState']; ScrollTerminal: DesktopApi['scrollTerminal'];
   TerminalSnapshot: DesktopApi['terminalSnapshot'];
@@ -17,6 +18,8 @@ type Backend = {
   ListPortForwards: DesktopApi['listPortForwards']; StartPortForward: DesktopApi['startPortForward'];
   StopPortForward: DesktopApi['stopPortForward'];
   ListFiles: DesktopApi['listFiles']; DownloadFile: DesktopApi['downloadFile'];
+  ListFilesTask: DesktopApi['listFilesTask']; ResolveHome: DesktopApi['resolveHome'];
+  SetTransferMode: DesktopApi['setTransferMode'];
   FileMetadata: DesktopApi['fileMetadata']; SaveTextFile: DesktopApi['saveTextFile'];
   ListTemporaryFiles: DesktopApi['listTemporaryFiles']; CleanTemporaryFiles: DesktopApi['cleanTemporaryFiles'];
   SelectUploads: DesktopApi['selectUploads']; ResumeUpload: DesktopApi['resumeUpload']; ForgetUpload: DesktopApi['forgetUpload'];
@@ -24,6 +27,7 @@ type Backend = {
   DownloadFolder: DesktopApi['downloadFolder']; CancelDownload: DesktopApi['cancelDownload'];
   ForgetDownload: DesktopApi['forgetDownload']; PreviewFile: DesktopApi['previewFile'];
   UploadImage: DesktopApi['uploadImage'];
+  UploadImageTask: DesktopApi['uploadImageTask'];
   UploadFile: DesktopApi['uploadFile']; DeleteFile: DesktopApi['deleteFile'];
   ConfirmKill: DesktopApi['confirmKill'];
   ClipboardGetImage: DesktopApi['clipboardGetImage'];
@@ -54,6 +58,8 @@ export const desktop: DesktopApi = {
   writeTerminal: (id, data) => window.go.main.App.WriteTerminal(id, data),
   resizeTerminal: (id, cols, rows) => window.go.main.App.ResizeTerminal(id, cols, rows),
   closeTerminal: (id) => window.go.main.App.CloseTerminal(id),
+  readyTerminalView: (id, view) => window.go.main.App.ReadyTerminalView(id, view),
+  ackTerminal: (id, view, through) => window.go.main.App.AckTerminal(id, view, through),
   readyTerminal: (id) => window.go.main.App.ReadyTerminal(id),
   getTerminalScrollState: (id) => window.go.main.App.GetTerminalScrollState(id),
   terminalSnapshot: (id, joinWrapped) => window.go.main.App.TerminalSnapshot(id, joinWrapped),
@@ -65,6 +71,9 @@ export const desktop: DesktopApi = {
   startPortForward: (id, input) => window.go.main.App.StartPortForward(id, input),
   stopPortForward: (connectionId, id) => window.go.main.App.StopPortForward(connectionId, id),
   listFiles: (id, path) => window.go.main.App.ListFiles(id, path),
+  listFilesTask: (id, path, requestId) => window.go.main.App.ListFilesTask(id, path, requestId),
+  resolveHome: id => window.go.main.App.ResolveHome(id),
+  setTransferMode: (id, mode) => window.go.main.App.SetTransferMode(id, mode),
   fileMetadata: (id, path) => window.go.main.App.FileMetadata(id, path),
   saveTextFile: (id, path, version, text) => window.go.main.App.SaveTextFile(id, path, version, text),
   listTemporaryFiles: id => window.go.main.App.ListTemporaryFiles(id),
@@ -86,6 +95,7 @@ export const desktop: DesktopApi = {
   forgetDownload: (requestId) => window.go.main.App.ForgetDownload(requestId),
   previewFile: (id, path, requestId) => window.go.main.App.PreviewFile(id, path, requestId),
   uploadImage: (id, data) => window.go.main.App.UploadImage(id, data),
+  uploadImageTask: (id, data, requestId) => window.go.main.App.UploadImageTask(id, data, requestId),
   choosePrivateKey: () => window.go.main.App.ChoosePrivateKey(),
   confirmKill: (name) => window.go.main.App.ConfirmKill(name),
   clipboardGetImage: () => window.go.main.App.ClipboardGetImage(),

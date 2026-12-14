@@ -107,14 +107,23 @@ func (c *Client) openLocalSession(conn *connection, input CreateSessionInput) (T
 			}
 		}
 		c.mu.Unlock()
+		if input.ExistingOnly {
+			return TerminalOpened{}, errors.New("本机会话已结束")
+		}
 	}
-	process, err := startLocalProcess(conn.info.Backend, name, input.Cwd, dimension(input.Cols, 120), dimension(input.Rows, 32))
+	process, err := startLocalProcess(conn.info.Backend, name, input.Cwd, dimension(input.Cols, 120), dimension(input.Rows, 32), input.ExistingOnly)
 	if err != nil {
 		return TerminalOpened{}, err
 	}
 	id := uuid.NewString()
 	t := &terminal{id: id, name: name, session: process, stdin: process, emit: c.emit, retainHistory: true, coalesce: emitCoalesceWait}
 	c.mu.Lock()
+	if c.conn != conn {
+		c.mu.Unlock()
+		_ = process.Close()
+		_ = process.Wait()
+		return TerminalOpened{}, errors.New("连接已经断开")
+	}
 	c.terminals[id] = t
 	c.mu.Unlock()
 	go func() {

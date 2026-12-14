@@ -113,12 +113,21 @@ func prepareDownload(ctx context.Context, root, requestID string, source downloa
 	if err := os.MkdirAll(ready, 0700); err != nil {
 		return "", err
 	}
+	if dir, err := os.Lstat(ready); err != nil || !dir.IsDir() {
+		return "", errors.New("本地缓存目录异常，请移除记录后重试")
+	}
 	completed := filepath.Join(ready, name)
-	if info, err := os.Stat(completed); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(completed); err == nil {
+		if !info.Mode().IsRegular() {
+			return "", errors.New("本地缓存异常，请移除记录后重试")
+		}
 		if source.Folder || info.Size() == source.File.Size {
 			return completed, ctx.Err()
 		}
-		return "", errors.New("本地下载缓存不完整，请移除记录后重试")
+		// Never resume from a damaged completed file. Retry into the separate
+		// partial file, then atomically replace only on successful completion.
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	flags := os.O_CREATE | os.O_RDWR
 	if source.Folder {
@@ -127,6 +136,10 @@ func prepareDownload(ctx context.Context, root, requestID string, source downloa
 	file, err := os.OpenFile(partial, flags, 0600)
 	if err != nil {
 		return "", err
+	}
+	if source.Folder {
+		// ZIP files cannot be resumed. Never leave a partial archive on failure.
+		defer os.Remove(partial)
 	}
 	offset, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
@@ -257,13 +270,17 @@ func (a *App) stageDownload(ctx context.Context, id, remote, requestID string, f
 	if err != nil {
 		return "", err
 	}
-	info, err := c.FileMetadata(ctx, remote)
+	task, err := c.OpenDownload(ctx, remote)
+	if task != nil {
+		defer task.Close()
+	}
 	if ctx.Err() != nil {
 		return "", errors.New("已取消下载，进度已保留")
 	}
 	if err != nil {
 		return "", err
 	}
+	info := task.Metadata()
 	if info.IsDir != folder {
 		return "", errors.New("文件类型已变化，请刷新列表后重试")
 	}
@@ -281,15 +298,8 @@ func (a *App) stageDownload(ctx context.Context, id, remote, requestID string, f
 	progress := func(done, total int64, speed float64) {
 		a.emit("download:progress", map[string]any{"requestId": requestID, "stage": stage, "transferred": done, "total": total, "bytesPerSecond": speed})
 	}
-	server, err := c.FileSourceIdentity()
-	if err != nil {
-		return "", err
-	}
-	staged, err := prepareDownload(ctx, root, requestID, downloadSource{ConnectionID: id, Server: server, File: info, Folder: folder}, func(dest io.Writer, offset int64) error {
-		if folder {
-			return c.DownloadDirectory(ctx, info.Path, dest, progress)
-		}
-		return c.DownloadFileRange(ctx, info.Path, dest, offset, &info, progress)
+	staged, err := prepareDownload(ctx, root, requestID, downloadSource{ConnectionID: id, Server: task.Server(), File: info, Folder: folder}, func(dest io.Writer, offset int64) error {
+		return task.Transfer(dest, offset, progress)
 	})
 	if ctx.Err() != nil {
 		return "", errors.New("已取消下载，进度已保留")

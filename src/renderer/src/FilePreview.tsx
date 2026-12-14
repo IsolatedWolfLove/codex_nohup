@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Download, Pencil, Save, X } from 'lucide-react';
@@ -68,12 +68,12 @@ function PdfPreview({ data }: { data: string }) {
   </div>;
 }
 
-export function MarkdownPreview({ text }: { text: string }) {
+export const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: string }) {
   return <article className="markdown-preview"><Markdown remarkPlugins={[remarkGfm]} components={{
     img: ({ alt }) => <span className="preview-image-placeholder">[图片：{alt || '外部图片未加载'}]</span>,
     a: ({ children, href }) => <span className="preview-link" title={href}>{children}</span>,
   }}>{text}</Markdown></article>;
-}
+});
 
 export function FilePreview({ connectionId, path, onClose, onSaved, onDownload }: {
   connectionId: string; path: string; onClose: () => void; onSaved?: () => void; onDownload?: () => void;
@@ -102,7 +102,7 @@ export function FilePreview({ connectionId, path, onClose, onSaved, onDownload }
     setImage(url);
     return () => URL.revokeObjectURL(url);
   }, [preview]);
-  const original = preview?.data.replace(/\r\n?/g, '\n');
+  const original = useMemo(() => preview?.version ? preview.data.replace(/\r\n?/g, '\n') : undefined, [preview]);
   const dirty = draft !== undefined && draft !== original;
   function leave(action: 'close' | 'cancel' | 'reload', discard = false) {
     if (saving) return;

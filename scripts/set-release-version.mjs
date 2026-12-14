@@ -23,4 +23,8 @@ await updateJson('package-lock.json', true);
 const wails = JSON.parse(await readFile('wails.json', 'utf8'));
 wails.info.productVersion = version.split('-')[0];
 await writeFile('wails.json', `${JSON.stringify(wails, null, 2)}\n`);
+const windows = await readFile('scripts/windows.manifest', 'utf8');
+const identity = /<assemblyIdentity version="\d+\.\d+\.\d+\.\d+"/;
+if (!identity.test(windows)) throw new Error('无法更新 Windows 清单版本');
+await writeFile('scripts/windows.manifest', windows.replace(identity, `<assemblyIdentity version="${wails.info.productVersion}.0"`));
 console.log(`构建版本已设置为 ${version}`);

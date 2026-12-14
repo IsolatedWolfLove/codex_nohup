@@ -105,6 +105,35 @@ describe('workspace transfers', () => {
     expect(api.forgetUpload).toHaveBeenCalledExactlyOnceWith('ssh', 'native-1', true);
     expect(storage.size).toBe(0);
   });
+  it('refreshes a directory once when the last upload fails after a successful file', async () => {
+    const { queue, api } = fixture();
+    const uploaded = vi.fn();
+    queue.onUploaded = uploaded;
+    let reject!: (reason: Error) => void;
+    api.resumeUpload.mockResolvedValueOnce('/work/A').mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    await queue.upload(host, '/work');
+    await vi.waitFor(() => expect(queue.snapshot()[1].state).toBe('running'));
+    expect(uploaded).not.toHaveBeenCalled();
+    reject(Error('write failed'));
+    await vi.waitFor(() => expect(uploaded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: '/work/A' })));
+  });
+  it('keeps a failed export ready but lets the user re-download a missing cache', async () => {
+    const { queue, api, pending } = fixture();
+    queue.download(host, [files[0]]);
+    const [task] = queue.snapshot();
+    pending[0].resolve();
+    await Promise.resolve();
+    api.saveDownload.mockRejectedValueOnce(Error('磁盘已满')).mockRejectedValueOnce(Error('本地缓存不完整，请重新下载'));
+    await queue.save(task.id);
+    expect(queue.snapshot()[0]).toMatchObject({ state: 'ready', staged: true });
+    await queue.save(task.id);
+    expect(queue.snapshot()[0]).toMatchObject({ state: 'failed', staged: false });
+    expect(fixture().queue.snapshot()[0]).toMatchObject({ state: 'paused', staged: false });
+    expect(api.stageDownload).toHaveBeenCalledTimes(1);
+    queue.retry(task.id);
+    expect(api.stageDownload).toHaveBeenCalledTimes(2);
+    expect(api.stageDownload).toHaveBeenLastCalledWith(host.id, task.path, task.id, false);
+  });
   it('imports the old single transfer record only once, without auto-restarting', () => {
     storage.set('nohop.download.ssh', JSON.stringify({ id: 'original', folder: false, path: '/old' }));
     const { queue, api } = fixture();
@@ -122,5 +151,72 @@ describe('workspace transfers', () => {
     await expect(queue.upload(host, '/work')).rejects.toThrow('无法保存');
     expect(api.forgetUpload).toHaveBeenCalledTimes(2);
     expect(queue.snapshot()).toEqual([]);
+  });
+});
+
+describe('multi-server transfer scheduling', () => {
+  const other = { ...host, id: 'b', scope: 'b@example.net' };
+  const third = { ...host, id: 'c', scope: 'c@example.net' };
+  it('allows two independent connections, orders each host, and routes progress by request', async () => {
+    const { queue, api, pending, progress } = fixture();
+    const alias = { ...host, id: 'another-alias' };
+    queue.setServers([host, alias, other, third]);
+    queue.download(host, files);
+    queue.download(alias, [files[0]]);
+    queue.download(other, [files[0]]);
+    queue.download(third, [files[0]]);
+    const [one, two, , b, c] = queue.snapshot();
+    expect(queue.snapshot().map(t => t.state)).toEqual(['running', 'queued', 'queued', 'running', 'queued']);
+    progress({ requestId: b.id, stage: 'downloading', transferred: 7 });
+    expect(queue.snapshot()[3].progress?.transferred).toBe(7);
+    expect(queue.snapshot()[0].progress).toBeUndefined();
+    pending[1].resolve();
+    await Promise.resolve();
+    expect(api.stageDownload).toHaveBeenLastCalledWith(third.id, c.path, c.id, false);
+    pending[0].resolve();
+    await Promise.resolve();
+    expect(api.stageDownload).toHaveBeenLastCalledWith(host.id, two.path, two.id, true);
+    expect(queue.snapshot()[0]).toMatchObject({ id: one.id, state: 'ready' });
+  });
+
+  it('persists one snapshot plus tiny completion markers and recovers offline', async () => {
+    const { queue, api } = fixture();
+    let bytes = 0, writes = 0;
+    const original = localStorage.setItem;
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      writes++;
+      bytes += value.length;
+      original(key, value);
+    });
+    api.stageDownload.mockResolvedValue(undefined);
+    const n = 1000;
+    queue.download(host, Array.from({ length: n }, (_, i) => ({ path: '/item-' + i, isDir: false })));
+    await vi.waitFor(() => expect(queue.snapshot().at(-1)?.state).toBe('ready'));
+    expect(writes).toBe(n + 1);
+    expect(bytes).toBeLessThan(300_000);
+    const restart = fixture();
+    expect(restart.api.stageDownload).not.toHaveBeenCalled();
+    expect(restart.queue.snapshot().filter(item => item.state === 'ready')).toHaveLength(n);
+  });
+
+  it('keeps an offline peer paused and never opens two native pickers', async () => {
+    const { queue, api, pending } = fixture();
+    queue.setServers([host, other]);
+    queue.download(host, files);
+    queue.download(other, [files[0]]);
+    const [a, , b] = queue.snapshot();
+    queue.setServers([other]);
+    expect(api.cancelDownload).toHaveBeenCalledExactlyOnceWith(a.id);
+    pending[0].reject(Error('disconnect'));
+    pending[1].resolve();
+    await Promise.resolve();
+    expect(queue.snapshot().map(t => t.state)).toEqual(['paused', 'paused', 'ready']);
+    let finish!: (name: string) => void;
+    api.saveDownload.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const saving = queue.save(b.id);
+    await expect(queue.upload(other, '/work')).rejects.toThrow('文件选择');
+    finish('');
+    await saving;
+    expect(queue.snapshot()[2].state).toBe('ready');
   });
 });

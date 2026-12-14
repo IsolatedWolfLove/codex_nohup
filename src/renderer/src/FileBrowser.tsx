@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUp, Copy, Download, File, Folder, History, RefreshCw, SquareTerminal, Star, Trash2, Upload } from 'lucide-react';
 import { ContextMenu, type MenuPosition } from './ContextMenu';
 import { desktop } from './desktop-api';
+import { homePath, requestDirectory } from './directory-requests';
 import { bytes } from './DownloadStatus';
 import type { RemoteDirectory, RemoteFile } from '../../shared/contracts';
 import { FilePreview } from './FilePreview';
@@ -31,6 +32,9 @@ interface Props {
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
+const pageSize = 50;
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' });
+
 export function FileBrowser({ location, queue, showTransfers, createHere, onBack }: Props) {
   const { server, tab, home } = location;
   const { id, scope } = server;
@@ -49,12 +53,38 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
   const [selected, setSelected] = useState(new Set<string>());
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [page, setPage] = useState(0);
+  const [filter, setFilter] = useState('');
+  const [uploadRefresh, setUploadRefresh] = useState<{ path: string }>();
+  const [expanded, setExpanded] = useState(false);
+  const browser = useRef<HTMLElement>(null);
+  const reading = useRef<ReturnType<typeof requestDirectory> | undefined>(undefined);
   const generation = useRef(0);
   const mounted = useRef(true);
   const current = directory?.path || '';
   const starred = shortcuts.favorites.includes(current);
   const busy = loading || mutating;
-  const all = !!directory?.entries.length && selected.size === directory.entries.length;
+  const matches = useMemo(() => {
+    const value = filter.trim().toLocaleLowerCase();
+    const files = directory?.entries ?? [];
+    return value ? files.filter(item => item.name.toLocaleLowerCase().includes(value)) : files;
+  }, [directory, filter]);
+  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const index = Math.min(pages - 1, page);
+  const rows = useMemo(() => matches.slice(index * pageSize, (index + 1) * pageSize), [matches, index]);
+  const all = matches.length > 0 && selected.size >= matches.length && matches.every(file => selected.has(file.path));
+  function changePage(value: number) {
+    setPage(Math.max(0, Math.min(pages - 1, value)));
+    setMenu(undefined);
+    browser.current?.scrollTo(0, 0);
+  }
+  const pager = pages > 1 && <nav aria-label="文件分页" className="file-pages">
+    <button type="button" disabled={busy || index === 0} onClick={() => changePage(index - 1)}>上一页</button>
+    <select aria-label="文件页码" disabled={busy} value={index} onChange={event => changePage(Number(event.target.value))}>
+      {Array.from({ length: pages }, (_, i) => <option key={i} value={i}>{i + 1} / {pages}</option>)}
+    </select>
+    <button type="button" disabled={busy || index === pages - 1} onClick={() => changePage(index + 1)}>下一页</button>
+  </nav>;
 
   function remember(action: 'visit' | 'star' | 'clear', value = current) {
     try { setShortcuts(updateShortcuts(scope, value, action)); }
@@ -62,20 +92,33 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
   }
   async function load(target: string, fallback = false, refresh = false) {
     const request = ++generation.current;
+    reading.current?.release();
+    const read = (path: string) => {
+      const entry = requestDirectory(id, path);
+      reading.current = entry;
+      return entry.result.finally(() => {
+        entry.release();
+        if (reading.current === entry) reading.current = undefined;
+      });
+    };
     const valid = () => mounted.current && generation.current === request;
     setLoading(true); setError(''); setMenu(undefined);
     if (!refresh) { setDeleting(undefined); setStatus(''); setShowPaths(false); }
     try {
       let result: RemoteDirectory;
-      try { result = await desktop.listFiles(id, target); }
+      try {
+        if (/^~(?:[\\/]|$)/.test(target)) target = target.replace(/^~[\\/]*/, '') || '.';
+        result = await read(target);
+      }
       catch (e) {
         if (!fallback || !target || !valid()) throw e;
-        result = await desktop.listFiles(id, '');
+        result = await read('');
         if (valid()) setStatus('无法进入终端目录，已回到登录目录 · ' + message(e));
       }
       if (!valid()) return;
       setDirectory(result); setPath(result.path);
       if (!refresh) {
+        setFilter(''); setPage(0); browser.current?.scrollTo(0, 0);
         setFilePath(''); setSelected(new Set()); remember('visit', result.path);
       } else {
         setSelected(prev => new Set(result.entries.filter(f => prev.has(f.path)).map(f => f.path)));
@@ -90,7 +133,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
       const initial = location.path ?? await workingDirectory(tab);
       if (mounted.current && generation.current === request) await load(initial, true);
     })();
-    return () => { mounted.current = false; generation.current++; };
+    return () => { mounted.current = false; generation.current++; reading.current?.release(); };
   }, [location]);
 
   useEffect(() => {
@@ -101,15 +144,25 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
           !document.querySelector('dialog[open], .modal-backdrop')) void queue.save(task.id);
     };
     queue.onUploaded = task => {
-      if (task.server.id === id && !busy && !temporary && task.path === current.replace(/\/$/, '') + '/' + task.path.split('/').pop()) {
-        void load(current, false, true);
+      if (task.server.id === id && task.path === current.replace(/\/$/, '') + '/' + task.path.split('/').pop()) {
+        setUploadRefresh({ path: current });
       }
     };
     return () => { queue.onReady = undefined; queue.onUploaded = undefined; };
   }, [queue, id, current, busy, temporary, preview, mutating, picking]);
 
+  useEffect(() => {
+    if (!uploadRefresh || busy || temporary) return;
+    if (uploadRefresh.path !== current) { setUploadRefresh(undefined); return; }
+    const timer = window.setTimeout(() => {
+      setUploadRefresh(undefined);
+      void load(current, false, true);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [uploadRefresh, current, busy, temporary]);
+
   async function resolve(value: string) {
-    const base = (!value || value.startsWith('~') || !current) && !home ? (await desktop.listFiles(id, '')).path : home || '';
+    const base = (!value || value.startsWith('~') || !current) && !home ? await homePath(id) : home || '';
     return joinRemote(value, current, base);
   }
   function openFile(file: RemoteFile) {
@@ -147,11 +200,13 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
     } finally { if (mounted.current) { setDeleting(undefined); setMutating(false); } }
   }
 
-  return <main className="files-page file-browser">
+  return <main ref={browser} className={`files-page file-browser${expanded ? ' tools-expanded' : ''}`}>
     <header className="files-header">
       <button onClick={() => { if (!temporary) onBack(); else { setTemporary(false); void load(current, false, true); } }} disabled={mutating}>
         <ArrowLeft size={16}/>{temporary ? '返回文件' : '返回终端'}</button>
       <div><h1>{temporary ? '临时文件清理' : 'SFTP 文件'}</h1><small>{server.name}</small></div>
+      {!temporary && <button className="compact-toggle" aria-label="更多文件操作" aria-expanded={expanded} type="button"
+        onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '更多'}</button>}
       <TransferButton queue={queue} open={showTransfers}/>
     </header>
     {temporary ? <TemporaryFiles id={id} server={server.name} onBusy={setMutating}/> :
@@ -190,15 +245,27 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
         <FileTransferSummary queue={queue} open={showTransfers} id={id}/>
         {error && <p className="message" role="alert">{error}</p>}
         {status && <p className="files-status" role="status">{status}</p>}
+        {((directory?.entries.length ?? 0) > pageSize || filter) && <div className="file-navigation">
+          <input type="search" value={filter} placeholder="筛选本目录" aria-label="筛选本目录" onChange={event => {
+            setFilter(event.target.value); setPage(0);
+          }}/>
+          {pager}
+        </div>}
         <div className="file-selection">
-          <label><input type="checkbox" aria-label="选择全部文件" checked={all} disabled={busy || !directory?.entries.length}
-            onChange={() => setSelected(new Set(all ? [] : directory?.entries.map(f => f.path)))}/>
-            {loading ? '正在读取目录…' : selected.size ? '已选 ' + selected.size + ' 项' : (directory?.entries.length ?? 0) + ' 个项目'}</label>
+          <label><input type="checkbox" aria-label={filter ? '选择全部匹配文件' : '选择全部文件'} checked={all} disabled={busy || !matches.length}
+            onChange={() => setSelected(previous => {
+              const next = new Set(previous);
+              for (const file of matches) {
+                if (all) next.delete(file.path); else next.add(file.path);
+              }
+              return next;
+            })}/>
+            {loading ? '正在读取目录…' : selected.size ? '已选 ' + selected.size + ' 项' : (filter ? '匹配 ' : '') + matches.length + ' 个项目'}</label>
           {selected.size ? <button disabled={busy} onClick={() => download(directory!.entries.filter(f => selected.has(f.path)))}><Download size={15}/>下载所选</button> :
             <small>同名上传不会覆盖</small>}
         </div>
         <div className="files-list" aria-busy={loading}>
-          {directory?.entries.map(entry => <div className="files-row" key={entry.path} onContextMenu={event => {
+          {rows.map(entry => <div className="files-row" key={entry.path} onContextMenu={event => {
             event.preventDefault();
             if (!busy) setMenu({ x: event.clientX, y: event.clientY, file: entry });
           }}>
@@ -212,7 +279,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
               {entry.isDir ? <Folder size={18}/> : <File size={18}/>}<span>{entry.name}</span>
             </button>
             <span className="files-size">{entry.isDir ? '文件夹' : bytes(entry.size)}</span>
-            <time className="files-date">{entry.modified ? new Date(entry.modified * 1000).toLocaleString() : ''}</time>
+            <time className="files-date">{entry.modified ? Math.abs(entry.modified) <= 8640000000000 ? dates.format(entry.modified * 1000) : '—' : ''}</time>
             <div className="files-actions">
               {entry.isDir && createHere && <button disabled={busy} title="在此处打开终端" aria-label={'在此处打开终端 ' + entry.name}
                 onClick={() => createHere(entry.path)}><SquareTerminal size={15}/></button>}
@@ -221,8 +288,9 @@ export function FileBrowser({ location, queue, showTransfers, createHere, onBack
               <button className="danger" title="删除" disabled={busy} aria-label={'删除 ' + entry.name} onClick={() => setDeleting(entry)}><Trash2 size={15}/></button>
             </div>
           </div>)}
-          {!loading && directory?.entries.length === 0 && <p className="empty">此目录为空</p>}
+          {!loading && directory && matches.length === 0 && <p className="empty">{filter ? '没有匹配的文件' : '此目录为空'}</p>}
         </div>
+        {rows.length > 8 && pager}
         {menu && <ContextMenu position={menu} title="文件操作" close={() => setMenu(undefined)}>
           {menu.file.isDir && createHere && <button role="menuitem" onClick={() => createHere(menu.file.path)}><SquareTerminal size={15}/>在此处打开终端</button>}
           {menu.file.isDir ? <>

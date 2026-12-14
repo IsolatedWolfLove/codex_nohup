@@ -59,6 +59,34 @@ func TestDownloadCacheResumeAndSourceValidation(t *testing.T) {
 	}
 }
 
+func TestRetryTruncatedDownload(t *testing.T) {
+	root := t.TempDir()
+	source := downloadSource{ConnectionID: "a", File: sshclient.RemoteFile{Name: "data", Size: 6}}
+	stage := func(w io.Writer, offset int64) error {
+		if offset != 0 {
+			t.Fatal("resumed from damaged bytes")
+		}
+		_, err := io.WriteString(w, "123456")
+		return err
+	}
+	path, err := prepareDownload(context.Background(), root, "id", source, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := completedDownload(root, "id"); err == nil {
+		t.Fatal("accepted truncated download")
+	}
+	if _, err := prepareDownload(context.Background(), root, "id", source, stage); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(path); err != nil || string(content) != "123456" {
+		t.Fatal(string(content), err)
+	}
+}
+
 func TestArchiveRetryStartsFreshAndExportCancellation(t *testing.T) {
 	root := t.TempDir()
 	source := downloadSource{ConnectionID: "server", Folder: true, File: sshclient.RemoteFile{Name: "folder", Path: "/work/folder", IsDir: true}}

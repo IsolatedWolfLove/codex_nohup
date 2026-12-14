@@ -19,7 +19,7 @@ func TestParsePaneScrollState(t *testing.T) {
 	if err != nil || state.Position != 80 || !state.mode {
 		t.Fatal(state, err)
 	}
-	for _, invalid := range []string{"", "||||", "%1|bad|0|24|0", "%1|-1|0|24|0"} {
+	for _, invalid := range []string{"", "||||", "%1|bad|0|24|0", "%1|-1|0|24|0", "%1\nmove abc 0|10|1|24|0"} {
 		if _, err := parsePaneScrollState(invalid); err == nil {
 			t.Fatalf("accepted %q", invalid)
 		}
@@ -27,6 +27,11 @@ func TestParsePaneScrollState(t *testing.T) {
 }
 
 func TestTmuxHistoryScrollbar(t *testing.T) {
+	t.Run("single-command fallback", func(t *testing.T) { testTmuxHistory(t, false) })
+	t.Run("streaming", func(t *testing.T) { testTmuxHistory(t, true) })
+}
+
+func testTmuxHistory(t *testing.T, streaming bool) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
 	}
@@ -54,6 +59,14 @@ func TestTmuxHistoryScrollbar(t *testing.T) {
 	}
 	server := startSSH(t, nil)
 	server.mu.Lock()
+	if streaming {
+		server.scrollStream = func(channel ssh.Channel) {
+			script := strings.ReplaceAll(scrollScript(), "tmux ", "tmux -S "+quoteSh(socket)+" ")
+			command := exec.Command("sh", "-c", script)
+			command.Stdin, command.Stdout, command.Stderr = channel, channel, channel.Stderr()
+			_ = command.Run()
+		}
+	}
 	server.runCommand = func(cmd string) (string, error) {
 		cmd = strings.ReplaceAll(cmd, "tmux ", "tmux -S "+quoteSh(socket)+" ")
 		output, err := exec.Command("sh", "-c", cmd).CombinedOutput()
@@ -134,5 +147,25 @@ func TestTmuxHistoryScrollbar(t *testing.T) {
 	}
 	if strings.TrimSpace(tmux("display-message", "-p", "-t", "work:", "#{pane_in_mode}")) != "0" {
 		t.Fatal("closing left history mode active")
+	}
+	if streaming {
+		conn, _ := client.current()
+		if conn.scroll.releaseIdle() {
+			t.Fatal("last terminal left a controller running")
+		}
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		count := 0
+		for _, cmd := range server.commands {
+			if cmd == "exec sh -c "+quoteSh(scrollScript()) {
+				count++
+			}
+			if strings.HasPrefix(cmd, "s=$(tmux") || strings.HasPrefix(cmd, "tmux send-keys") {
+				t.Fatal("working controller unexpectedly fell back to one-shot commands")
+			}
+		}
+		if count != 1 {
+			t.Fatalf("expected a single controller, got %d", count)
+		}
 	}
 }

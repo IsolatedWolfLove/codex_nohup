@@ -6,14 +6,17 @@ import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 import { App, TerminalView } from './App';
 import { useEffect, useState } from 'react';
+import type { RendererMode } from './terminal-rendering';
 import type { OpenTerminal } from './use-workspace';
 import { installNativeRuntime, closeNativeWindow } from './native-runtime';
 
-type DetachedTerminal = OpenTerminal & { server: string; scope: string; predictionEnabled?: boolean; lowLatency?: boolean; fontSize?: number; wallpaperShade?: number };
+type DetachedTerminal = OpenTerminal & { renderer?: RendererMode; server: string; scope: string; predictionEnabled?: boolean; lowLatency?: boolean; fontSize?: number; wallpaperShade?: number };
 function Detached({ initial }: { initial: DetachedTerminal }) {
  const [item, setItem] = useState(initial);
  useEffect(() => window.runtime.EventsOn('terminal:updated', (payload: string) => { const next = JSON.parse(payload); if (next.key === initial.key) { if (next.closed) void closeNativeWindow(); else setItem(next); } }), [initial.key]);
- return <div className={`detached-terminal ${item.lowLatency === false ? "with-wallpaper" : ""}`} style={{ "--terminal-shade": (item.wallpaperShade ?? 45) / 100 } as React.CSSProperties}><div className="detached-heading"><strong>{tabDescription(item)}</strong><button disabled={!item.id} onClick={() => openCopyMode(item.id)}>复制模式</button><button onClick={() => void closeNativeWindow()}>放回主窗口</button></div>{item.id ? <TerminalView key={item.id} item={item} server={item.server} scope={item.scope} fontSize={item.fontSize} lowLatency={item.lowLatency} predictionEnabled={item.predictionEnabled === true} active focused onFocus={() => {}} /> : <div className="terminal-empty">正在恢复连接…</div>}</div>;
+ return <div className={`detached-terminal ${item.lowLatency === false ? "with-wallpaper" : ""}`} style={{ "--terminal-shade": (item.wallpaperShade ?? 45) / 100 } as React.CSSProperties}><div className="detached-heading"><strong>{tabDescription(item)}</strong><button disabled={!item.id} onClick={() => openCopyMode(item.id)}>复制模式</button><button onClick={() => void closeNativeWindow()}>放回主窗口</button></div>{item.id ? <TerminalView key={item.id} item={item} server={item.server} scope={item.scope} renderer={item.renderer} fontSize={item.fontSize} lowLatency={item.lowLatency} predictionEnabled={item.predictionEnabled === true} active focused onFocus={() => {}} /> : <div className="terminal-empty">{item.restoreError
+   ? <><p role="alert">{item.restoreError}</p><button className="secondary" onClick={() => void closeNativeWindow()}>放回主窗口重试</button></>
+   : '正在恢复连接…'}</div>}</div>;
 }
 
 async function start() {
@@ -23,7 +26,12 @@ async function start() {
   } else { installNativeRuntime(); }
   const detachedPayload = new URLSearchParams(location.search).get('terminal');
   const detached = detachedPayload ? JSON.parse(detachedPayload) as DetachedTerminal : null;
-  const resize = () => document.documentElement.style.setProperty('--app-height', `${window.visualViewport?.height ?? window.innerHeight}px`);
+  const resize = () => {
+    const height = window.visualViewport?.height ?? window.innerHeight;
+    document.documentElement.style.setProperty('--app-height', `${height}px`);
+    const touch = import.meta.env.MODE === 'android' || window.matchMedia('(pointer: coarse)').matches;
+    document.documentElement.classList.toggle('short-screen', touch && height <= 420);
+  };
   resize();
   window.visualViewport?.addEventListener('resize', resize);
   window.addEventListener('resize', resize);
