@@ -39,12 +39,16 @@ func TestTmuxHistoryScrollbar(t *testing.T) {
 		}
 		return string(output)
 	}
-	tmux("-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "sh")
+	// Start output at column zero. Sending keys to an interactive shell can
+	// race its first prompt, shifting the wrap point by the prompt width.
+	tmux("-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "80", "-y", "24",
+		"sh", "-c", "printf '%090d\\n' 1; seq 1 300; echo history-ready; exec cat")
 	t.Cleanup(func() { _ = exec.Command("tmux", "-S", socket, "kill-server").Run() })
-	tmux("send-keys", "-t", "work:", "printf '%090d\\n' 1; seq 1 300", "Enter")
-	for i := 0; i < 100; i++ {
-		if strings.TrimSpace(tmux("display-message", "-p", "-t", "work:", "#{history_size}")) != "0" {
-			break
+	// Wait for tmux to render the entire fixture before measuring history.
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(tmux("capture-pane", "-p", "-t", "work:"), "history-ready") {
+		if time.Now().After(deadline) {
+			t.Fatal("tmux did not finish rendering the test history")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
