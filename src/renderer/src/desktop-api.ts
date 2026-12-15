@@ -119,6 +119,7 @@ export const desktop: DesktopApi = {
   deleteSSHKey: (name) => window.go.main.App.DeleteSSHKey(name),
   submitCredential: (id, value, cancelled) => window.go.main.App.SubmitCredential(id, value, cancelled),
   onCredentialRequest: (callback) => window.runtime.EventsOn('credential:request', callback),
+  onCredentialCancel: (callback) => window.runtime.EventsOn('credential:cancel', callback),
   onAuthUrl: (callback) => window.runtime.EventsOn('auth:url', callback),
   onDownloadProgress: (callback) => {
     const off = window.runtime.EventsOn('download:progress', callback);

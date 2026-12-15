@@ -13,13 +13,13 @@ import (
 )
 
 // A real SSH transport exercises both direct-tcpip and forwarded-tcpip channels.
-func testForwardClient(t *testing.T) *Client {
+func startForwardServer(t *testing.T) (*net.TCPAddr, <-chan struct{}) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { _ = listener.Close() })
 	config := &ssh.ServerConfig{NoClientAuth: true}
 	config.AddHostKey(signer(t))
 	done := make(chan struct{})
@@ -135,7 +135,13 @@ func testForwardClient(t *testing.T) *Client {
 			}()
 		}
 	}()
-	transport, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	return listener.Addr().(*net.TCPAddr), done
+}
+
+func testForwardClient(t *testing.T) *Client {
+	t.Helper()
+	address, done := startForwardServer(t)
+	transport, err := ssh.Dial("tcp", address.String(), &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.InsecureIgnoreHostKey()})
 	if err != nil {
 		t.Fatal(err)
 	}

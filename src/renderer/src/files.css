@@ -49,10 +49,6 @@
 .transfer-button.pending, .transfer-button:hover { color: var(--accent); }
 .transfer-button b { background: var(--selected); padding: 0 4px; border-radius: 5px; }
 .status .transfer-button { padding-inline: 4px; }
-.scenery .transfer-button { position: absolute; left: 4%; top: 10%; background: #0c1928c9; border: 1px solid var(--edge); padding: 4px 10px; border-radius: 7px; }
-@media (max-width: 720px), (pointer: coarse) {
-  .scenery .transfer-button { top: 10px; }
-}
 .file-browser .transfer-summary { display: flex; gap: 10px; width: 100%; background: var(--selected); border-color: #315854; color: var(--accent); }
 .transfer-summary span { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .transfer-summary strong { flex: none; font-size: 12px; }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,7 +45,7 @@ func (a *App) startup(ctx context.Context) {
 	a.clients = map[string]*sshclient.Client{}
 }
 func (a *App) newClient(id string) *sshclient.Client {
-	return sshclient.New(func(event sshclient.TerminalEvent) {
+	return sshclient.NewWithAuth(func(event sshclient.TerminalEvent) {
 		event.ConnectionID = id
 		if event.TerminalID != "" {
 			event.TerminalID = id + ":" + event.TerminalID
@@ -54,36 +55,49 @@ func (a *App) newClient(id string) *sshclient.Client {
 		}
 		a.emit("terminal:event", event)
 	}, windowsAgent,
-		func(host string, remoteAddr net.Addr, key ssh.PublicKey) error {
+		func(ctx context.Context, host string, remoteAddr net.Addr, key ssh.PublicKey) error {
 			base, err := os.UserConfigDir()
 			if err != nil {
 				return err
 			}
 			return sshclient.HostKeyCallback(filepath.Join(base, "NohopCodex", "known_hosts"), func(host, fingerprint string) bool {
-				_, err := a.requestCredential("hostkey", fmt.Sprintf("服务器：%s\n主机密钥指纹：%s\n\n确认信任此服务器并保存密钥？", host, fingerprint), false)
+				_, err := a.requestCredential(ctx, "hostkey", fmt.Sprintf("服务器：%s\n主机密钥指纹：%s\n\n确认信任此服务器并保存密钥？", host, fingerprint), false)
 				return err == nil
 			})(host, remoteAddr, key)
 		}, a.requestCredential, func(url string) { a.openURL(url); a.emit("auth:url", url) })
 }
-func (a *App) requestCredential(kind, prompt string, secret bool) (string, error) {
-	id := uuid.NewString()
+func (a *App) requestCredential(ctx context.Context, kind, prompt string, secret bool) (string, error) {
+	req := credentialRequest{ID: uuid.NewString(), Kind: kind, Prompt: prompt, Secret: secret}
+	return a.awaitCredential(ctx, req, a.emit)
+}
+
+func (a *App) awaitCredential(ctx context.Context, req credentialRequest, emit func(string, any)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	ch := make(chan credentialResponse, 1)
 	a.credentialMu.Lock()
-	a.credentials[id] = ch
+	a.credentials[req.ID] = ch
 	a.credentialMu.Unlock()
-	a.emit("credential:request", credentialRequest{ID: id, Kind: kind, Prompt: prompt, Secret: secret})
+	defer func() {
+		a.credentialMu.Lock()
+		delete(a.credentials, req.ID)
+		a.credentialMu.Unlock()
+	}()
+	emit("credential:request", req)
 	var response credentialResponse
 	select {
 	case response = <-ch:
+	case <-ctx.Done():
 	case <-a.ctx.Done():
-		a.credentialMu.Lock()
-		delete(a.credentials, id)
-		a.credentialMu.Unlock()
-		return "", a.ctx.Err()
 	}
-	a.credentialMu.Lock()
-	delete(a.credentials, id)
-	a.credentialMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		emit("credential:cancel", req.ID)
+		return "", err
+	}
+	if err := a.ctx.Err(); err != nil {
+		return "", err
+	}
 	if response.cancelled {
 		return "", errors.New("已取消认证")
 	}
@@ -117,26 +131,28 @@ func (a *App) shutdown(context.Context) {
 }
 func (a *App) Connect(input sshclient.ConnectInput) (sshclient.ConnectionInfo, error) {
 	if input.Alias != "" && !input.Local {
-		content, err := a.GetSSHConfig()
+		cfg, err := a.loadSSHConfig()
 		if err != nil {
-			return sshclient.ConnectionInfo{}, err
+			return sshclient.ConnectionInfo{}, fmt.Errorf("SSH 配置读取失败：%w", err)
 		}
-		host := resolveSSHHost(content, input.Alias)
+		// Only saved hosts carry an alias. Never resolve a missing entry as
+		// a literal DNS destination when restoring sessions and forwards.
+		if !slices.ContainsFunc(cfg.aliases, func(name string) bool { return strings.EqualFold(name, input.Alias) }) {
+			return sshclient.ConnectionInfo{}, fmt.Errorf("SSH 配置中找不到主机 %q，请检查 Host 和 Include 后重试", input.Alias)
+		}
+		host, err := cfg.resolve(input.Alias)
+		if err != nil {
+			return sshclient.ConnectionInfo{}, fmt.Errorf("SSH 配置错误：%w", err)
+		}
 		input.Host, input.Port, input.Username = host.Host, host.Port, host.User
 		input.PrivateKeyPath, input.AuthMethod = host.Identity, "auto"
 		input.PrivateKeyPaths = host.Identities
-		if jumpName := strings.TrimSpace(strings.Split(host.ProxyJump, ",")[0]); jumpName != "" && strings.ToLower(jumpName) != "none" {
-			jumpAlias, jumpUser, jumpPort := parseProxyJump(jumpName)
-			jump := resolveSSHHost(content, jumpAlias)
-			if jumpUser != "" {
-				jump.User = jumpUser
-			}
-			if jumpPort != 0 {
-				jump.Port = jumpPort
-			}
-			input.ProxyJumpHost, input.ProxyJumpPort = jump.Host, jump.Port
-			input.ProxyJumpUser, input.ProxyJumpKey = jump.User, jump.Identity
-			input.ProxyJumpKeys = jump.Identities
+		input.ProxyJumps, err = cfg.proxyJumps(input.Alias, host.ProxyJump)
+		if err != nil {
+			return sshclient.ConnectionInfo{}, fmt.Errorf("SSH 配置错误：%w", err)
+		}
+		if strings.EqualFold(host.ProxyJump, "none") {
+			input.ProxyJumpHost = ""
 		}
 	}
 	id := input.ConnectionID

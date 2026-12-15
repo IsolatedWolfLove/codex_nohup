@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { desktop } from './desktop-api';
+import { errorMessage } from './error-message';
 import type { UpdateInfo } from '../../shared/contracts';
 import { Dialog } from './TerminalTools';
 
 const preference = 'nohop.update.auto';
 const interval = 6 * 60 * 60 * 1000;
-const errorMessage = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 export function useUpdates(onReturn: () => void) {
   const [packageName, setPackageName] = useState('');
@@ -89,5 +89,5 @@ export function useUpdates(onReturn: () => void) {
         <button className="secondary" onClick={() => void launch()}>GitHub 发布页<ExternalLink size={14}/></button></footer>
     </section>
   </Dialog>;
-  return { button, dialog };
+  return { button, dialog, version };
 }

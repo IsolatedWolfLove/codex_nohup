@@ -70,8 +70,11 @@ func addSSHCommand(content, alias, command string) (string, error) {
 	if !sshAliasPattern.MatchString(alias) {
 		return "", fmt.Errorf("别名只能包含文字、数字、下划线、点和连字符，且不能以点或连字符开头")
 	}
-	_, aliases := parseSSHConfig(content)
-	for _, existing := range aliases {
+	cfg, err := parseSSHConfig(content)
+	if err != nil {
+		return "", err
+	}
+	for _, existing := range cfg.aliases {
 		if strings.EqualFold(existing, alias) {
 			return "", fmt.Errorf("别名 %s 已存在，请使用其他别名或编辑配置", alias)
 		}
@@ -151,7 +154,10 @@ func addSSHCommand(content, alias, command string) (string, error) {
 	if strings.Contains(destination, ":") && net.ParseIP(destination) == nil {
 		return "", fmt.Errorf("端口请通过 -p 指定")
 	}
-	inherited := resolveSSHHost(content, destination)
+	inherited, err := cfg.resolve(destination)
+	if err != nil {
+		return "", err
+	}
 	if values["hostname"] == "" {
 		values["hostname"] = inherited.Host
 	}
@@ -167,9 +173,6 @@ func addSSHCommand(content, alias, command string) (string, error) {
 	}
 	if values["proxyjump"] == "" {
 		values["proxyjump"] = inherited.ProxyJump
-	}
-	if strings.Contains(values["proxyjump"], ",") {
-		return "", fmt.Errorf("目前仅支持一台跳板机")
 	}
 	if len(identities) == 0 {
 		identities = inherited.Identities
@@ -197,7 +200,21 @@ func addSSHCommand(content, alias, command string) (string, error) {
 		block.WriteString("\nHost *\n")
 		block.WriteString(content)
 	}
-	return block.String(), nil
+	// The new alias can also be a jump with a different user or port.
+	// Resolve both ends against the configuration that will be saved.
+	updated := block.String()
+	final, err := parseSSHConfig(updated)
+	if err != nil {
+		return "", err
+	}
+	host, err := final.resolve(alias)
+	if err != nil {
+		return "", err
+	}
+	if _, err := final.proxyJumps(alias, host.ProxyJump); err != nil {
+		return "", err
+	}
+	return updated, nil
 }
 
 func (a *App) AddSSHHost(alias, command string) error {

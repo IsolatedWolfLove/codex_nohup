@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { desktop } from './desktop-api';
+import { errorMessage } from './error-message';
 import { setLatency } from './latency';
-import { restoreTabs } from './recovery';
+import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import { invalidateDirectories } from './directory-requests';
 import type { ConnectInput, ConnectionInfo, PersistentSession } from '../../shared/contracts';
 import { readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
@@ -9,7 +10,6 @@ import { portForwardStore } from './port-forward-store';
 
 export interface OpenTerminal extends SavedTab { restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
 export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string }
-const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined) {
   const [servers, setServers] = useState<ServerConnection[]>([]);
@@ -35,14 +35,14 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   }, []);
   const [initialized, setInitialized] = useState(false);
   const state = useRef({ servers, selected, activeId }); state.current = { servers, selected, activeId };
-  const jobs = useRef(new Map<string, { cancelled: boolean; timer?: ReturnType<typeof setTimeout> }>());
+  const jobs = useRef(new Map<string, RecoveryJob>());
   const mounted = useRef(false);
   const isCurrentConnection = useCallback((id: string, info: ConnectionInfo) =>
     mounted.current && connections.current.get(id) === info, []);
 
   function cancelRecovery(id: string) {
     const job = jobs.current.get(id);
-    if (job) { job.cancelled = true; clearTimeout(job.timer); jobs.current.delete(id); }
+    if (job) { job.cancel(); jobs.current.delete(id); }
     connections.current.delete(id);
     invalidateDirectories(id);
     setLatency(id);
@@ -70,16 +70,18 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       await attach(input, info, [tab], sessions);
     } catch (error) {
       if (connections.current.get(tab.connectionId) === info) {
-        setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: errorText(error) } : t));
+        setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: errorMessage(error) } : t));
       }
     }
   }
 
   function recover(input: ConnectInput) {
     const id = input.connectionId;
-    if (jobs.current.has(id)) return;
+    const existing = jobs.current.get(id);
+    if (existing) { existing.retryNow(); return; }
+    if (connections.current.has(id)) return;
     cancelRecovery(id);
-    const job = { cancelled: false } as { cancelled: boolean; timer?: ReturnType<typeof setTimeout> };
+    const job = new RecoveryJob();
     jobs.current.set(id, job);
     let attempt = 0;
     setTerminals(items => items.map(t => t.connectionId === id ? { ...t, id: '', restoreError: undefined } : t));
@@ -94,27 +96,27 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         info = { ...await desktop.connect(input) };
       } catch (error) {
         if (job.cancelled) return;
-        report(`${input.alias || input.host}：${errorText(error)}`);
-        if (/取消|cancel|host key|known_hosts|主机密钥|密钥.*变化/i.test(errorText(error))) {
+        report(`${input.alias || input.host}：${errorMessage(error)}`);
+        if (requiresManualRetry(errorMessage(error))) {
           setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status: '恢复已暂停，请手动重试' } : s));
           jobs.current.delete(id);
           return;
         }
         const delay = reconnectDelay(attempt++);
         setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status: `${delay / 1000} 秒后重连` } : s));
-        job.timer = setTimeout(() => void run(), delay);
+        job.schedule(delay, run);
         return;
       }
       if (job.cancelled) return;
       connections.current.set(id, info);
       if (!input.local) {
         void portForwardStore.restore(id, () => connections.current.get(id) !== info)
-          .catch(error => { if (connections.current.get(id) === info) report(`端口转发恢复失败：${errorText(error)}`); });
+          .catch(error => { if (connections.current.get(id) === info) report(`端口转发恢复失败：${errorMessage(error)}`); });
       }
       let sessions: PersistentSession[] = [];
       let listError = '';
       try { sessions = await desktop.listSessions(id); }
-      catch (error) { listError = '读取会话失败 · ' + errorText(error); }
+      catch (error) { listError = '读取会话失败 · ' + errorMessage(error); }
       if (job.cancelled) return;
       // The selected sidebar can use the reply immediately. Other servers
       // should get a fresh listing when the user eventually switches to them.
@@ -157,7 +159,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     });
     return () => {
       mounted.current = false; off();
-      jobs.current.forEach(job => { job.cancelled = true; clearTimeout(job.timer); }); jobs.current.clear();
+      jobs.current.forEach(job => job.cancel()); jobs.current.clear();
       connections.current.forEach((_, id) => { invalidateDirectories(id); setLatency(id); }); connections.current.clear();
     };
   }, []);
@@ -177,7 +179,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
           if (!server.info || server.input.local || jobs.current.has(id)) continue;
           const info = server.info;
           try { await portForwardStore.restore(id, () => cancelled || !isCurrentConnection(id, info)); }
-          catch (error) { if (!cancelled) report(`端口转发恢复失败：${errorText(error)}`); }
+          catch (error) { if (!cancelled) report(`端口转发恢复失败：${errorMessage(error)}`); }
         }
       } finally { pending = false; }
     };

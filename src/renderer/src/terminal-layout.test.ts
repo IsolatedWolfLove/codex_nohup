@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bindTerminalLayout } from './terminal-layout';
+import type { Terminal } from '@xterm/xterm';
+import { bindTerminalLayout, estimateTerminalGrid, rememberTerminalCellSize } from './terminal-layout';
 
 function fixture() {
   let size: { cols: number; rows: number } | null = { cols: 100, rows: 30 };
@@ -78,5 +79,32 @@ describe('terminal layout synchronization', () => {
     layout.fit();
     await vi.waitFor(() => expect(resize).toHaveBeenCalledWith(120, 40));
     layout.dispose();
+  });
+});
+
+describe('initial terminal dimensions', () => {
+  it('waits for visibility and uses the workspace bounds before the first fit', () => {
+    const stack = { clientWidth: 896, clientHeight: 606, querySelector: () => null } as unknown as HTMLElement;
+    expect(estimateTerminalGrid(null)).toBeUndefined();
+    expect(estimateTerminalGrid({ clientWidth: 0 } as HTMLElement)).toBeUndefined();
+    expect(estimateTerminalGrid(stack)).toEqual({ cols: 100, rows: 30 });
+  });
+
+  it('reuses measured cell dimensions, clamps the grid and tolerates missing metrics', () => {
+    const cell = { width: 10, height: 20 };
+    const terminal = { _core: { _renderService: { dimensions: { css: { cell } } } } } as unknown as Terminal;
+    const surface = { clientWidth: 720, clientHeight: 480 };
+    const stack = { clientWidth: 900, clientHeight: 640, querySelector: () => surface } as unknown as HTMLElement;
+    try {
+      rememberTerminalCellSize(terminal);
+      rememberTerminalCellSize({} as Terminal);
+      expect(estimateTerminalGrid(stack)).toEqual({ cols: 72, rows: 24 });
+      surface.clientWidth = 1;
+      surface.clientHeight = 20000;
+      expect(estimateTerminalGrid(stack)).toEqual({ cols: 20, rows: 500 });
+    } finally {
+      Object.assign(cell, { width: 8.4, height: 18 });
+      rememberTerminalCellSize(terminal);
+    }
   });
 });

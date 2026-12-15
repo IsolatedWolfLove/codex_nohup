@@ -2,6 +2,39 @@ import type { PersistentSession, TerminalOpened } from '../../shared/contracts';
 import type { DesktopApi } from '../../shared/desktop-api';
 import type { SavedTab } from './workspace';
 
+export function requiresManualRetry(message: string) {
+  return /取消|cancel|host key|known_hosts|主机密钥|密钥.*变化|SSH 配置/i.test(message);
+}
+
+export class RecoveryJob {
+  cancelled = false;
+  private timer?: ReturnType<typeof setTimeout>;
+  private pending?: () => void;
+
+  schedule(delay: number, connect: () => void) {
+    if (this.cancelled) return;
+    clearTimeout(this.timer);
+    // Manual and timed retries consume the same callback before starting
+    // the next connect, so repeated clicks cannot race the timer.
+    const retry = () => {
+      if (this.pending !== retry) return;
+      this.pending = undefined;
+      clearTimeout(this.timer);
+      connect();
+    };
+    this.pending = retry;
+    this.timer = setTimeout(retry, delay);
+  }
+
+  retryNow() { this.pending?.(); }
+
+  cancel() {
+    this.cancelled = true;
+    this.pending = undefined;
+    clearTimeout(this.timer);
+  }
+}
+
 interface Recovery {
   sessions: PersistentSession[];
   grid?: { cols: number; rows: number };

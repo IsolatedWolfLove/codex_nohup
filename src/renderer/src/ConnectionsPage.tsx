@@ -1,0 +1,95 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ConnectInput, SSHHost, SSHKeyInfo } from '../../shared/contracts';
+import { ConnectionCenter } from './ConnectionCenter';
+import { AddHost, ConfigEditor, QuickConnect } from './ConnectionForms';
+import { KeyManager } from './KeyManager';
+import { desktop } from './desktop-api';
+import { errorMessage } from './error-message';
+
+interface Props {
+  busy: boolean;
+  message: string;
+  version: string;
+  actions: ReactNode;
+  report: (message: string) => void;
+  onBack?: () => void;
+  onLocal: () => void;
+  connect: (input: ConnectInput) => Promise<void>;
+}
+
+const isAndroid = import.meta.env.MODE === 'android';
+
+export function ConnectionsPage({ busy, message, version, actions, report, onBack, onLocal, connect }: Props) {
+  const [hosts, setHosts] = useState<SSHHost[]>([]);
+  const [keys, setKeys] = useState<SSHKeyInfo[]>([]);
+  const [dialog, setDialog] = useState<'manual' | 'add' | 'keys' | 'config'>();
+  const [config, setConfig] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [configError, setConfigError] = useState('');
+  const hostRequest = useRef(0);
+
+  const loadKeys = useCallback(async () => {
+    try {
+      const result = await desktop.listSSHKeys();
+      setKeys(result);
+      return result;
+    } catch (error) { report(errorMessage(error)); return []; }
+  }, [report]);
+
+  const loadHosts = useCallback(async () => {
+    const id = ++hostRequest.current;
+    setLoading(true);
+    setConfigError('');
+    try {
+      const result = await desktop.listSSHHosts();
+      if (hostRequest.current === id) setHosts(result);
+    } catch (error) {
+      if (hostRequest.current !== id) return;
+      setHosts([]);
+      setConfigError(errorMessage(error) || (import.meta.env.DEV ? '' : '请检查主配置和 Include 引用的文件。'));
+    } finally {
+      if (hostRequest.current === id) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHosts();
+    if (isAndroid) void loadKeys();
+  }, [loadHosts, loadKeys]);
+
+  const savedHost = (alias: string) => connect({
+    connectionId: crypto.randomUUID(), alias, host: alias, port: 22, username: '', authMethod: 'auto',
+  });
+
+  async function editConfig() {
+    try { setConfig(await desktop.getSSHConfig()); setDialog('config'); }
+    catch (error) { report(errorMessage(error)); }
+  }
+
+  function close() {
+    setDialog(undefined);
+    report('');
+  }
+
+  return <main className={`login-shell ${onBack ? 'connection-overlay' : ''}`}>
+    <ConnectionCenter hosts={hosts} busy={busy} loading={loading} message={message}
+      configError={configError} onReload={loadHosts}
+      version={version} updateButton={actions} onBack={onBack} onLocal={onLocal}
+      onManual={() => { report(''); setDialog('manual'); }} onHost={savedHost}
+      onKeys={isAndroid ? () => setDialog('keys') : undefined} onEdit={editConfig}
+      onAdd={() => setDialog('add')}/>
+    {dialog === 'manual' && <QuickConnect busy={busy} message={message} close={close}
+      connect={connect} keys={keys} refreshKeys={loadKeys}/>}
+    {dialog === 'add' && <AddHost keys={keys} close={close} saved={async alias => {
+      close();
+      await loadHosts();
+      await savedHost(alias);
+    }}/>}
+    {dialog === 'keys' && <KeyManager sshKeys={keys} loadKeys={loadKeys} close={close}/>}
+    {dialog === 'config' && <ConfigEditor original={config} close={close} saved={() => {
+      setDialog(undefined);
+      report('SSH 配置已保存');
+      void loadHosts();
+    }}/>}
+  </main>;
+}

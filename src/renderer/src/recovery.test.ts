@@ -1,11 +1,62 @@
-import { describe, expect, it, vi } from 'vitest';
-import { restoreTabs } from './recovery';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import type { SavedTab } from './workspace';
 import type { PersistentSession, TerminalOpened } from '../../shared/contracts';
 
 const tabs: SavedTab[] = Array.from({ length: 6 }, (_, i) => ({ key: 'k' + i, name: 't' + i, connectionId: 'c', cwd: '~' }));
 const sessions: PersistentSession[] = tabs.map(tab => ({ name: tab.name, backend: 'tmux', attached: false }));
 const opened = (name: string): TerminalOpened => ({ sessionName: name, terminalId: 'id-' + name, backend: 'tmux' });
+
+describe('connection retries', () => {
+  it('pauses on missing aliases or configuration errors while retrying network failures', () => {
+    expect(requiresManualRetry('SSH 配置中找不到主机 "prod"，请检查 Host 和 Include 后重试')).toBe(true);
+    expect(requiresManualRetry('SSH 配置错误：dev 的 ProxyJump 配置错误')).toBe(true);
+    expect(requiresManualRetry('未信任服务器主机密钥')).toBe(true);
+    expect(requiresManualRetry('第 2 台跳板机 gateway 连接失败：i/o timeout')).toBe(false);
+  });
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('immediately skips the countdown once and ignores clicks during a connection', async () => {
+    const job = new RecoveryJob();
+    let finish!: () => void;
+    const connect = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    job.schedule(30000, connect);
+    vi.advanceTimersByTime(1000);
+    expect(connect).not.toHaveBeenCalled();
+    job.retryNow();
+    expect(connect).toHaveBeenCalledOnce();
+    job.retryNow();
+    vi.advanceTimersByTime(30000);
+    expect(connect).toHaveBeenCalledOnce();
+    finish();
+    await connect.mock.results[0].value;
+  });
+
+  it('keeps the next automatic retry independent of a skipped timeout', () => {
+    const job = new RecoveryJob();
+    const connect = vi.fn();
+    job.schedule(1000, () => job.schedule(2000, connect));
+    job.retryNow();
+    vi.advanceTimersByTime(1999);
+    expect(connect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    job.retryNow();
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it('stops both timed and manual retries after disconnect or unmount', () => {
+    const job = new RecoveryJob();
+    const connect = vi.fn();
+    job.schedule(1000, connect);
+    job.cancel();
+    job.retryNow();
+    job.schedule(1000, connect);
+    vi.runAllTimers();
+    expect(connect).not.toHaveBeenCalled();
+  });
+});
 
 describe('workspace recovery', () => {
   it('bounds concurrency, publishes the active tab first and isolates a slow or failed PTY', async () => {

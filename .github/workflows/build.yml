@@ -39,6 +39,11 @@ jobs:
           CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
       - run: go test -race ./internal/...
       - run: npm run build
+      # The app package embeds the renderer and Windows agent. Use the
+      # headless Wails backend so PR checks do not need GTK or a display.
+      - run: npm run agent:win
+      - name: Test SSH configuration, connection routing and file tasks
+        run: go test -race -tags server,purego .
 
   package:
     name: Package ${{ matrix.target }}

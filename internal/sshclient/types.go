@@ -1,22 +1,23 @@
 package sshclient
 
 type ConnectInput struct {
-	Local           bool     `json:"local"`
-	ConnectionID    string   `json:"connectionId"`
-	PrivateKeyPaths []string `json:"privateKeyPaths,omitempty"`
-	ProxyJumpKeys   []string `json:"proxyJumpKeys,omitempty"`
-	Alias           string   `json:"alias"`
-	Host            string   `json:"host"`
-	Port            int      `json:"port"`
-	Username        string   `json:"username"`
-	AuthMethod      string   `json:"authMethod"`
-	Password        string   `json:"password"`
-	PrivateKeyPath  string   `json:"privateKeyPath"`
-	Passphrase      string   `json:"passphrase"`
-	ProxyJumpHost   string   `json:"proxyJumpHost"`
-	ProxyJumpPort   int      `json:"proxyJumpPort"`
-	ProxyJumpUser   string   `json:"proxyJumpUser"`
-	ProxyJumpKey    string   `json:"proxyJumpKey"`
+	ProxyJumps      []SSHHost `json:"-"` // Resolved from the current config on every reconnect.
+	Local           bool      `json:"local"`
+	ConnectionID    string    `json:"connectionId"`
+	PrivateKeyPaths []string  `json:"privateKeyPaths,omitempty"`
+	ProxyJumpKeys   []string  `json:"proxyJumpKeys,omitempty"`
+	Alias           string    `json:"alias"`
+	Host            string    `json:"host"`
+	Port            int       `json:"port"`
+	Username        string    `json:"username"`
+	AuthMethod      string    `json:"authMethod"`
+	Password        string    `json:"password"`
+	PrivateKeyPath  string    `json:"privateKeyPath"`
+	Passphrase      string    `json:"passphrase"`
+	ProxyJumpHost   string    `json:"proxyJumpHost"`
+	ProxyJumpPort   int       `json:"proxyJumpPort"`
+	ProxyJumpUser   string    `json:"proxyJumpUser"`
+	ProxyJumpKey    string    `json:"proxyJumpKey"`
 }
 type SSHHost struct {
 	Identities []string `json:"identities,omitempty"`

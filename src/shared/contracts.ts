@@ -16,7 +16,7 @@ export interface ConnectInput {
   proxyJumpUser?: string;
   proxyJumpKey?: string;
 }
-export interface SSHHost { alias: string; host: string; user?: string; port: number; identity?: string }
+export interface SSHHost { alias: string; host: string; user?: string; port: number; identity?: string; proxyJump?: string }
 export interface SSHKeyInfo {
   name: string;
   path: string;

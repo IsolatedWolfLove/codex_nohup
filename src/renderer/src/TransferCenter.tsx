@@ -121,6 +121,7 @@ function TransferItem({ queue, task, saving }: { queue: TransferQueue; task: Tra
     {paused && !online && <p>重新连接 {server.name} 后可继续。</p>}
     {confirm && !active && <div className="transfer-confirm" role="alert">
       <p>{upload ? '移除此上传记录？可同时清理远端未完成的 .part 文件，已上传成功的文件会保留。' : '移除记录及本机缓存？未保存的下载进度将丢失。'}</p>
+      {upload && <div className="transfer-source">临时文件 <code>{task.path.slice(0, task.path.lastIndexOf('/') + 1)}.nohop-upload-{id}.part</code></div>}
       <div className="transfer-actions">
         <button className="secondary" onClick={() => setConfirm(false)}>取消</button>
         {upload && <button className="secondary" onClick={() => { setConfirm(false); void queue.discard(id, false); }}>仅移除记录</button>}

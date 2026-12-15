@@ -20,7 +20,6 @@
 .row-main .latency { margin-left: 8px; }
 .update-button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #bbcee1; font-size: 12px; line-height: 18px; }
 .update-button:hover { color: var(--accent); }
-.scenery .update-button { position: absolute; right: 4%; top: 10%; background: #0c1928c9; border: 1px solid var(--edge); padding: 4px 10px; border-radius: 7px; }
 .status .update-button { margin-left: auto; }
 .status small + .update-button { margin-left: 8px; }
 .update-button.available { color: var(--accent); font-weight: 600; }
@@ -40,8 +39,6 @@
 }
 @media (max-width: 720px), (pointer: coarse) {
   .status .update-button { margin-left: auto; min-height: 27px; }
-  .scenery:has(.update-button) { padding-top: 46px; }
-  .scenery .update-button { top: 10px; }
   .tab-bar .tab-select { padding: 0 6px; }
   .group-toggle span { max-width: 72px; }
 }

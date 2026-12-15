@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,7 +20,6 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 )
 
 const (
@@ -118,7 +116,9 @@ type connection struct {
 	policy       transferPolicy
 	local        bool
 	client       *ssh.Client
-	proxy        *ssh.Client
+	proxies      []*ssh.Client
+	fileRoute    []filePeer
+	closeOnce    sync.Once
 	info         ConnectionInfo
 	agentMu      sync.Mutex
 	agentPath    string
@@ -133,24 +133,47 @@ type connection struct {
 	done         chan struct{}
 }
 type Client struct {
-	op          sync.Mutex // Serializes connect/disconnect and remote control operations.
-	mu          sync.Mutex
-	urlMu       sync.Mutex
-	conn        *connection
-	forwards    map[string]*portForward
-	terminals   map[string]*terminal
-	writingTemp sync.Map // UUIDs of screenshots and dropped files still being written.
-	emit        func(TerminalEvent)
-	agentBinary []byte
-	hostKey     ssh.HostKeyCallback
-	credential  func(kind, prompt string, secret bool) (string, error)
-	openURL     func(string)
-	seenURLs    map[string]struct{}
+	op            sync.Mutex // Serializes connect/disconnect and remote control operations.
+	mu            sync.Mutex
+	urlMu         sync.Mutex
+	conn          *connection
+	cancelConnect context.CancelFunc
+	forwards      map[string]*portForward
+	terminals     map[string]*terminal
+	writingTemp   sync.Map // UUIDs of screenshots and dropped files still being written.
+	emit          func(TerminalEvent)
+	agentBinary   []byte
+	hostKey       HostKeyVerifier
+	credential    CredentialCallback
+	openURL       func(string)
+	seenURLs      map[string]struct{}
 }
 
+type HostKeyVerifier func(context.Context, string, net.Addr, ssh.PublicKey) error
+type CredentialCallback func(context.Context, string, string, bool) (string, error)
+
 func New(emit func(TerminalEvent), binary []byte, hostKey ssh.HostKeyCallback, credential func(string, string, bool) (string, error), openURL func(string)) *Client {
+	var verify HostKeyVerifier
+	if hostKey != nil {
+		verify = func(_ context.Context, host string, remote net.Addr, key ssh.PublicKey) error {
+			return hostKey(host, remote, key)
+		}
+	}
+	var request CredentialCallback
+	if credential != nil {
+		request = func(_ context.Context, kind, prompt string, secret bool) (string, error) {
+			return credential(kind, prompt, secret)
+		}
+	}
+	return NewWithAuth(emit, binary, verify, request, openURL)
+}
+
+// NewWithAuth gives every hop its own cancellation scope for interactive prompts.
+func NewWithAuth(emit func(TerminalEvent), binary []byte, hostKey HostKeyVerifier, credential CredentialCallback, openURL func(string)) *Client {
 	if credential == nil {
-		credential = func(string, string, bool) (string, error) { return "", errors.New("认证信息不可用") }
+		credential = func(context.Context, string, string, bool) (string, error) {
+			return "", errors.New("认证信息不可用")
+		}
 	}
 	if openURL == nil {
 		openURL = func(string) {}
@@ -176,132 +199,31 @@ func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
 	if input.Port < 1 || input.Port > 65535 {
 		return ConnectionInfo{}, errors.New("端口必须在 1–65535 之间")
 	}
-	var auths []ssh.AuthMethod
-	switch input.AuthMethod {
-	case "password":
-		if input.Password != "" {
-			auths = append(auths, ssh.Password(input.Password))
-		} else {
-			auths = append(auths, ssh.PasswordCallback(func() (string, error) {
-				return c.credential("password", fmt.Sprintf("请输入 %s@%s 的密码", input.Username, input.Host), true)
-			}))
-		}
-	case "privateKey":
-		keyPath := expandUserPath(input.PrivateKeyPath)
-		data, err := os.ReadFile(keyPath)
-		if err != nil {
-			return ConnectionInfo{}, err
-		}
-		var signer ssh.Signer
-		if input.Passphrase != "" {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(input.Passphrase))
-		} else {
-			signer, err = ssh.ParsePrivateKey(data)
-			var encrypted *ssh.PassphraseMissingError
-			if errors.As(err, &encrypted) {
-				pass, promptErr := c.credential("passphrase", "请输入私钥口令："+keyPath, true)
-				if promptErr != nil {
-					return ConnectionInfo{}, promptErr
-				}
-				signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(pass))
-			}
-		}
-		if err != nil {
-			return ConnectionInfo{}, err
-		}
-		auths = append(auths, ssh.PublicKeys(signer))
-	case "agent":
-		socket, err := dialAgent()
-		if err != nil {
-			return ConnectionInfo{}, err
-		}
-		defer socket.Close()
-		_ = socket.SetDeadline(time.Now().Add(30 * time.Second))
-		signers, err := agent.NewClient(socket).Signers()
-		if err != nil {
-			return ConnectionInfo{}, err
-		}
-		if len(signers) == 0 {
-			return ConnectionInfo{}, errors.New("SSH Agent 中没有可用密钥")
-		}
-		auths = append(auths, ssh.PublicKeys(signers...))
-	case "auto":
-		methods, cleanups, err := c.autoAuthMethods(input)
-		for _, cleanup := range cleanups {
-			defer cleanup()
-		}
-		if err != nil {
-			return ConnectionInfo{}, err
-		}
-		auths = append(auths, methods...)
-	default:
-		return ConnectionInfo{}, errors.New("不支持的认证方式")
-	}
-	if c.hostKey == nil {
-		return ConnectionInfo{}, errors.New("缺少主机密钥校验器")
-	}
-	address := net.JoinHostPort(input.Host, strconv.Itoa(input.Port))
-	var raw net.Conn
-	var proxyClient *ssh.Client
-	var err error
-	if input.ProxyJumpHost != "" {
-		jumpInput := ConnectInput{Host: input.ProxyJumpHost, Port: input.ProxyJumpPort, Username: input.ProxyJumpUser, AuthMethod: "auto", PrivateKeyPath: input.ProxyJumpKey, PrivateKeyPaths: input.ProxyJumpKeys}
-		if jumpInput.Port == 0 {
-			jumpInput.Port = 22
-		}
-		jumpAuths, cleanups, authErr := c.autoAuthMethods(jumpInput)
-		if authErr != nil {
-			return ConnectionInfo{}, fmt.Errorf("跳板机认证配置失败：%w", authErr)
-		}
-		for _, cleanup := range cleanups {
-			defer cleanup()
-		}
-		jumpAddress := net.JoinHostPort(jumpInput.Host, strconv.Itoa(jumpInput.Port))
-		jumpRaw, dialErr := net.DialTimeout("tcp", jumpAddress, 20*time.Second)
-		if dialErr != nil {
-			return ConnectionInfo{}, fmt.Errorf("连接跳板机 %s 失败：%w", jumpAddress, dialErr)
-		}
-		_ = jumpRaw.SetDeadline(time.Now().Add(2 * time.Minute))
-		jumpConn, jumpChannels, jumpRequests, handshakeErr := ssh.NewClientConn(jumpRaw, jumpAddress, c.sshClientConfig(jumpInput, jumpAuths))
-		if handshakeErr != nil {
-			jumpRaw.Close()
-			return ConnectionInfo{}, fmt.Errorf("跳板机 SSH 握手失败：%w", handshakeErr)
-		}
-		_ = jumpRaw.SetDeadline(time.Time{})
-		proxyClient = ssh.NewClient(jumpConn, jumpChannels, jumpRequests)
-		raw, err = proxyClient.Dial("tcp", address)
-		if err != nil {
-			proxyClient.Close()
-			return ConnectionInfo{}, fmt.Errorf("通过跳板机连接 %s 失败：%w", address, err)
-		}
-	} else {
-		raw, err = net.DialTimeout("tcp", address, 20*time.Second)
-		if err != nil {
-			return ConnectionInfo{}, err
-		}
-	}
-	_ = raw.SetDeadline(time.Now().Add(2 * time.Minute)) // Allows time for the first-host confirmation dialog.
-	config := c.sshClientConfig(input, auths)
-	sc, ch, req, err := ssh.NewClientConn(raw, address, config)
-	if err != nil {
-		raw.Close()
-		if proxyClient != nil {
-			proxyClient.Close()
-		}
-		return ConnectionInfo{}, err
-	}
-	_ = raw.SetDeadline(time.Time{})
-	client := ssh.NewClient(sc, ch, req)
-	conn := &connection{client: client, proxy: proxyClient, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.mu.Lock()
+	c.cancelConnect = cancel
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.cancelConnect = nil
+		c.mu.Unlock()
+		cancel()
+	}()
+	conn := &connection{done: make(chan struct{})}
 	ok := false
 	defer func() {
 		if !ok {
-			client.Close()
-			if proxyClient != nil {
-				proxyClient.Close()
-			}
+			conn.closeTransport()
 		}
 	}()
+	if err := c.dialChain(ctx, conn, input); err != nil {
+		return ConnectionInfo{}, err
+	}
+	client := conn.client
+	// A server may accept SSH but never acknowledge a probe's NewSession.
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelProbe()
+	stopProbe := context.AfterFunc(probeCtx, conn.closeTransport)
 	type probeOutcome struct {
 		res commandResult
 		err error
@@ -318,6 +240,10 @@ func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
 	}()
 	linuxOut := <-linuxCh
 	winOut := <-winCh
+	stopProbe()
+	if err := probeCtx.Err(); err != nil {
+		return ConnectionInfo{}, fmt.Errorf("检测远端环境失败：%w", err)
+	}
 	info := ConnectionInfo{Platform: "linux", Host: input.Host, Backend: "none"}
 	if linuxOut.err == nil && linuxOut.res.code == 0 {
 		info.Backend = parseBackend(linuxOut.res.stdout)
@@ -339,13 +265,16 @@ func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
 	return info, nil
 }
 
-func (c *Client) sshClientConfig(input ConnectInput, auths []ssh.AuthMethod) *ssh.ClientConfig {
+func (c *Client) sshClientConfig(ctx context.Context, input ConnectInput, auths []ssh.AuthMethod) *ssh.ClientConfig {
+	verify := func(host string, remote net.Addr, key ssh.PublicKey) error {
+		return c.hostKey(ctx, host, remote, key)
+	}
 	keyboard := ssh.KeyboardInteractive(func(_ string, instruction string, questions []string, echoes []bool) ([]string, error) {
 		c.openURLs(instruction)
 		answers := make([]string, len(questions))
 		for i, question := range questions {
 			c.openURLs(question)
-			answer, err := c.credential("interactive", strings.TrimSpace(instruction+"\n"+question), i >= len(echoes) || !echoes[i])
+			answer, err := c.credential(ctx, "interactive", strings.TrimSpace(instruction+"\n"+question), i >= len(echoes) || !echoes[i])
 			if err != nil {
 				return nil, err
 			}
@@ -354,7 +283,7 @@ func (c *Client) sshClientConfig(input ConnectInput, auths []ssh.AuthMethod) *ss
 		return answers, nil
 	})
 	auths = append(auths, keyboard)
-	return &ssh.ClientConfig{User: input.Username, Auth: auths, HostKeyCallback: c.hostKey, Timeout: 20 * time.Second, BannerCallback: func(message string) error { c.openURLs(message); return nil }}
+	return &ssh.ClientConfig{User: input.Username, Auth: auths, HostKeyCallback: verify, Timeout: 20 * time.Second, BannerCallback: func(message string) error { c.openURLs(message); return nil }}
 }
 
 func (c *Client) openURLs(message string) {
@@ -379,9 +308,7 @@ func (c *Client) monitor(conn *connection) {
 	conn.scroll.close()
 	conn.closeResources("", nil)
 	conn.closeSFTP()
-	if conn.proxy != nil {
-		_ = conn.proxy.Close()
-	}
+	conn.closeTransport()
 	close(conn.done)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -416,7 +343,7 @@ func (c *Client) keepalive(conn *connection) {
 				elapsed := time.Since(started)
 				timer.Stop()
 				if err != nil {
-					conn.client.Close()
+					conn.closeTransport()
 					return
 				}
 				if current, _ := c.current(); current != conn {
@@ -426,7 +353,7 @@ func (c *Client) keepalive(conn *connection) {
 				c.emit(TerminalEvent{Type: "latency", LatencyMS: max(int64(1), elapsed.Round(time.Millisecond).Milliseconds())})
 				nextProbe.Reset(10 * time.Second)
 			case <-timer.C:
-				conn.client.Close()
+				conn.closeTransport()
 				return
 			}
 		}
@@ -456,17 +383,25 @@ func (c *Client) disconnect() {
 		conn.closeResources("", nil)
 		// A pending SFTP subsystem handshake holds sftpMu. Unblock it before
 		// waiting for the cached client, even if the remote has stopped replying.
-		_ = conn.client.Close()
+		conn.closeTransport()
 		conn.closeSFTP()
-		if conn.proxy != nil {
-			_ = conn.proxy.Close()
-		}
 	}
 	for _, f := range forwards {
 		f.close()
 	}
 }
-func (c *Client) Disconnect() { c.op.Lock(); defer c.op.Unlock(); c.disconnect() }
+func (c *Client) Disconnect() {
+	// A pending Connect owns op. Cancel network I/O before waiting on it.
+	c.mu.Lock()
+	cancel := c.cancelConnect
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	c.op.Lock()
+	defer c.op.Unlock()
+	c.disconnect()
+}
 func (c *Client) current() (*connection, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

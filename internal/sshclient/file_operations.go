@@ -3,6 +3,7 @@ package sshclient
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -29,6 +30,16 @@ func (c *Client) FileSourceIdentity() (string, error) {
 }
 
 func (conn *connection) sourceIdentity() string {
+	// Forwarded SSH channels report 0.0.0.0:0 for every destination. Bind
+	// transfers to all verified jumps and the target in connection order.
+	if conn.fileRoute != nil {
+		hash := sha256.New()
+		for _, peer := range conn.fileRoute {
+			fmt.Fprintf(hash, "%q %q %q\n", peer.address, peer.user, peer.fingerprint)
+		}
+		return fmt.Sprintf("proxy-v1:%x", hash.Sum(nil))
+	}
+	// Preserve existing direct-connection manifests across upgrades.
 	return conn.info.Host + "|" + conn.client.User() + "|" + conn.client.RemoteAddr().String()
 }
 

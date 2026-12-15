@@ -68,6 +68,7 @@ export interface DesktopApi {
   deleteSSHKey(name: string): Promise<void>;
   submitCredential(id: string, value: string, cancelled: boolean): Promise<void>;
   onCredentialRequest(callback: (request: CredentialRequest) => void): () => void;
+  onCredentialCancel(callback: (id: string) => void): () => void;
   onAuthUrl(callback: (url: string) => void): () => void;
   onDownloadProgress(callback: (progress: DownloadProgress) => void): () => void;
   onTerminalEvent(callback: (event: TerminalEvent) => void): () => void;

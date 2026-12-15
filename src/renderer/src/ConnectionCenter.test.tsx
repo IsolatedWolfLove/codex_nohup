@@ -1,11 +1,41 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ConnectionCenter } from './ConnectionCenter';
+import type { SSHHost } from '../../shared/contracts';
+import { ConnectionCenter, visibleHosts } from './ConnectionCenter';
 
 const actions = {
   onHost: vi.fn(), onLocal: vi.fn(), onEdit: vi.fn(), onManual: vi.fn(), onAdd: vi.fn(),
 };
 const hosts = [{ alias: 'dev', host: 'example.org', user: 'test', port: 2222 }];
+const routed: SSHHost[] = [
+  ...hosts,
+  { alias: 'west', host: '2001:db8::7', user: 'deploy', port: 2200, proxyJump: 'gateway,bastion' },
+  { alias: 'east', host: '[2001:db8::8]', port: 22, proxyJump: 'NONE' },
+  { alias: 'build', host: 'build.example.org', port: 22, proxyJump: 'gateway' },
+];
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('SSH host filtering', () => {
+  it('moves pinned hosts ahead of others while retaining config order within both groups', () => {
+    const pins = new Set(['build', 'removed', 'west']);
+    expect(visibleHosts(routed, '', pins).map(h => h.alias)).toEqual(['west', 'build', 'dev', 'east']);
+    expect(visibleHosts(routed, 'example.org', pins).map(h => h.alias)).toEqual(['build', 'dev']);
+    expect(routed.map(h => h.alias)).toEqual(['dev', 'west', 'east', 'build']);
+  });
+
+  it('matches any jump in a chain but treats ProxyJump none as direct', () => {
+    expect(visibleHosts(routed, '  GATEWAY ', new Set()).map(h => h.alias)).toEqual(['west', 'build']);
+    expect(visibleHosts(routed, 'Bastion', new Set()).map(h => h.alias)).toEqual(['west']);
+    expect(visibleHosts(routed, 'none', new Set())).toEqual([]);
+  });
+
+  it('searches by alias, user, port, raw IPv6 address and bracketed endpoint', () => {
+    for (const query of ['WEST', 'DEPLOY', '2200', '2001:db8::7', 'deploy@[2001:db8::7]:2200']) {
+      expect(visibleHosts(routed, query, new Set())).toEqual([routed[1]]);
+    }
+  });
+});
 
 describe('connection center', () => {
   it('shows a local entry and searchable SSH addresses on desktop', () => {
@@ -22,5 +52,47 @@ describe('connection center', () => {
     expect(html).not.toContain('搜索 SSH 主机');
     expect(html).toContain('还没有 SSH 主机');
     expect(html).toContain('快速连接');
+  });
+  it('shows a jump chain in order and brackets IPv6 addresses exactly once', () => {
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={routed} message=""/>);
+    expect(html).toContain('<code>deploy@[2001:db8::7]:2200</code>');
+    expect(html).toContain('<code>[2001:db8::8]:22</code>');
+    expect(html).toContain('经 gateway → bastion');
+    expect(html).not.toContain('经 NONE');
+    expect(html).toContain('直连');
+  });
+  it('restores list view, pin state and ordering from this device', () => {
+    const saved = new Map([['nohop.hostView', 'list'], ['nohop.pinnedHosts', '["east"]']]);
+    vi.stubGlobal('localStorage', { getItem: (key: string) => saved.get(key) ?? null });
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={routed} message=""/>);
+    expect(html).toContain('<ul class="host-list">');
+    expect(html).toContain('aria-label="取消置顶 east" aria-pressed="true"');
+    expect(html).toContain('aria-label="置顶 dev" aria-pressed="false"');
+    expect(html).toMatch(/<strong>east<\/strong>.*?<strong>dev<\/strong>/s);
+  });
+  it('falls back to the grid if device storage is unavailable', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw Error('unavailable'); } });
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={hosts} message=""/>);
+    expect(html).toContain('<ul class="host-grid">');
+    expect(html).toContain('置顶 dev');
+  });
+  it('waits for SSH config before suggesting the first host', () => {
+    const empty = <ConnectionCenter {...actions} busy={false} hosts={[]} message=""/>;
+    const loading = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={[]} message="" loading/>);
+    expect(loading).toContain('正在读取 SSH 配置');
+    expect(loading).not.toContain('还没有 SSH 主机');
+    expect(loading).not.toContain('添加第一台主机');
+    const html = renderToStaticMarkup(empty);
+    expect(html).toContain('添加第一台主机');
+    expect(html).not.toContain('正在读取 SSH 配置');
+    expect(html).not.toContain('主机视图');
+  });
+  it('shows a recovery action instead of an empty list when an include is broken', () => {
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={[]} message=""
+      configError="Include 循环引用" onReload={vi.fn()}/>);
+    expect(html).toContain('role="alert">Include 循环引用');
+    expect(html).toContain('重新读取');
+    expect(html).toContain('编辑配置');
+    expect(html).not.toContain('添加第一台主机');
   });
 });

@@ -2,6 +2,7 @@ package sshclient
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,16 +18,18 @@ import (
 
 // All identities must share one publickey method: x/crypto/ssh only tries
 // the first AuthMethod for each protocol name.
-func (c *Client) autoAuthMethods(input ConnectInput) ([]ssh.AuthMethod, []func(), error) {
+func (c *Client) autoAuthMethods(ctx context.Context, input ConnectInput) ([]ssh.AuthMethod, []func(), error) {
 	var signers []ssh.Signer
 	var cleanups []func()
 	if socket, err := dialAgent(); err == nil {
+		stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
 		_ = socket.SetDeadline(time.Now().Add(30 * time.Second))
 		if keys, err := agent.NewClient(socket).Signers(); err == nil && len(keys) > 0 {
 			_ = socket.SetDeadline(time.Time{}) // Host-key confirmation may take longer than key enumeration.
 			signers = append(signers, keys...)
-			cleanups = append(cleanups, func() { _ = socket.Close() })
+			cleanups = append(cleanups, func() { stop(); _ = socket.Close() })
 		} else {
+			stop()
 			_ = socket.Close()
 		}
 	}
@@ -72,7 +75,7 @@ func (c *Client) autoAuthMethods(input ConnectInput) ([]ssh.AuthMethod, []func()
 				pass := input.Passphrase
 				if pass == "" {
 					var err error
-					pass, err = c.credential("passphrase", "请输入私钥口令："+path, true)
+					pass, err = c.credential(ctx, "passphrase", "请输入私钥口令："+path, true)
 					if err != nil {
 						return nil, err
 					}
@@ -106,7 +109,7 @@ func (c *Client) autoAuthMethods(input ConnectInput) ([]ssh.AuthMethod, []func()
 		auths = append(auths, ssh.PublicKeys(signers...))
 	}
 	auths = append(auths, ssh.PasswordCallback(func() (string, error) {
-		return c.credential("password", fmt.Sprintf("请输入 %s@%s 的密码", input.Username, input.Host), true)
+		return c.credential(ctx, "password", fmt.Sprintf("请输入 %s@%s 的密码", input.Username, input.Host), true)
 	}))
 	return auths, cleanups, nil
 }

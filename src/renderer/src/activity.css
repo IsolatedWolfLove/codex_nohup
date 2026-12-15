@@ -12,7 +12,7 @@
 .feed-bell b { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 1px 3px; border-radius: 9px; color: var(--canvas); background: var(--accent); font: 600 10px/1.2 system-ui; }
 .feed-tabs { display: flex; border-radius: 8px; background: var(--canvas); padding: 4px; margin-bottom: 14px; }
 .feed-tabs button { flex: 1; padding: 7px 2px; font-size: 13px; color: var(--muted); border-radius: 6px; }
-.feed-tabs [aria-pressed=true] { color: var(--accent); background: #214447; }
+.feed-tabs [aria-pressed=true] { color: var(--accent); background: var(--selected); }
 .feed-title, .integration, .history-search, .history-list section > div { display: flex; gap: 8px; align-items: center; }
 .feed-title { justify-content: space-between; overflow-wrap: anywhere; }
 .feed-title small, .integration small, .feed-list small, .feed-tabs + section > small { font-size: 12px; display: block; color: var(--muted); }
@@ -25,7 +25,7 @@
 .feed-list time { float: right; font-size: 12px; color: var(--muted); }
 .feed-list .unread strong { color: var(--accent); }
 .layout-toolbar > button.activity-toast { display: block; position: fixed; z-index: 35; bottom: 36px; right: 12px; text-align: left; width: min(330px, 90vw); height: auto; padding: 14px 18px; background: #162932; color: var(--text); border: 1px solid #296158; border-radius: 10px; font-size: 14px; box-shadow: 0 8px 26px #0008; overflow-wrap: anywhere; }
-.layout-toolbar > button.activity-toast:not(:disabled):hover { background: #214447; }
+.layout-toolbar > button.activity-toast:not(:disabled):hover { background: var(--selected); }
 .activity-toast small { display: block; color: var(--accent); font-size: 13px; margin-top: 5px; }
 .history-search input { min-width: 0; flex: 1; }
 .history-list { max-height: 52vh; overflow-y: auto; }

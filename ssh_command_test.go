@@ -27,11 +27,11 @@ func TestAddSSHCommand(t *testing.T) {
 			if !strings.HasSuffix(result, original) {
 				t.Fatal("original config changed")
 			}
-			host := resolveSSHHost(result, "工作服务器")
+			host := mustResolveSSHHost(t, result, "工作服务器")
 			if host.Host != tc.host || host.User != tc.user || host.Port != tc.port || host.Identity != tc.key || host.ProxyJump != tc.jump {
 				t.Fatalf("unexpected host: %#v", host)
 			}
-			before, after := resolveSSHHost(original, "old"), resolveSSHHost(result, "old")
+			before, after := mustResolveSSHHost(t, original, "old"), mustResolveSSHHost(t, result, "old")
 			if before.Host != after.Host || before.User != after.User || before.Port != after.Port {
 				t.Fatal("existing host changed")
 			}
@@ -39,11 +39,25 @@ func TestAddSSHCommand(t *testing.T) {
 	}
 }
 
+func TestAddSSHCommandChecksNewDestination(t *testing.T) {
+	result, err := addSSHCommand("", "dev", "ssh -J gateway,dev:22 -p 2222 dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := mustResolveSSHHost(t, result, "dev")
+	if host.Port != 2222 || host.ProxyJump != "gateway,dev:22" {
+		t.Fatalf("wrong imported route: %#v", host)
+	}
+	if _, err := addSSHCommand("", "dev", "ssh -J gateway,dev:2222 -p 2222 dev"); err == nil || !strings.Contains(err.Error(), "循环") {
+		t.Fatalf("expected a loop through the new destination: %v", err)
+	}
+}
+
 func TestAddSSHCommandRejectsInvalidInput(t *testing.T) {
 	for _, command := range []string{
 		"ssh", "sh alice@example.com", "ssh -p", "ssh -p0 host", "ssh -p65536 host",
 		"ssh host remote-command", "ssh host; touch /tmp/file", "ssh -o ProxyCommand=evil host",
-		"ssh -i \"unfinished host", "ssh host\nHost injected", "ssh -J one,two host",
+		"ssh -i \"unfinished host", "ssh host\nHost injected", "ssh -J one,,two host",
 		"ssh user@host:2222", "ssh -F custom host", "ssh -i '' host",
 	} {
 		if _, err := addSSHCommand("", "work", command); err == nil {

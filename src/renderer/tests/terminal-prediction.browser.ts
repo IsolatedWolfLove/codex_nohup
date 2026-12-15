@@ -6,6 +6,7 @@ import cliEchoes from './cli-echoes.json';
 import { bindTerminalScrolling } from '../src/terminal-scrolling';
 import { runCopyTests } from './terminal-copy.browser';
 import { runAttachmentTests } from './terminal-attachments.browser';
+import { runTerminalThroughput } from './terminal-throughput.browser';
 
 declare global { interface Window { runPredictionTests: () => Promise<unknown> } }
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -283,13 +284,16 @@ window.runPredictionTests = async () => {
   check(!predicted(), 'The batched echo must clear the entire preview');
   scenarios.push('15 pending characters reuse cells with one layout measurement');
 
+  const throughput = await runTerminalThroughput();
+  scenarios.push('1 MiB ANSI and CJK stream parsed by xterm with the DOM renderer');
+
   // Leave a representative Chinese overlay visible for screenshot inspection.
   binding.reset(); await output('\r\x1b[K> ');
   key('a', 65); await wait(100); await output('a');
   await compose('你好，世界');
   check(predicted() === '你好，世界', 'Repeated IME sessions must retain a validated phase');
   await wait(30);
-  const result = { passed: scenarios.length, localLatencyMs: Math.round(localLatencyMs * 100) / 100, scenarios };
+  const result = { passed: scenarios.length, localLatencyMs: Math.round(localLatencyMs * 100) / 100, throughput, scenarios };
   document.querySelector('#result')!.textContent = JSON.stringify(result, null, 2);
   // The runner closes the page immediately after its screenshot; cleanup is
   // also exercised explicitly without leaving handlers/timers on a dead xterm.
