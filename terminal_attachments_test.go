@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestTerminalAttachmentTokens(t *testing.T) {
@@ -18,12 +20,28 @@ func TestTerminalAttachmentTokens(t *testing.T) {
 		}
 	}
 	batch, err := a.registerAttachments("host:one", files)
-	if err != nil || len(batch) != 2 || batch[0].Name != filepath.Base(files[0]) || batch[1].Size != 3 || batch[0].ID == batch[1].ID {
+	if err != nil || len(batch) != len(files) || batch[0].ID == batch[1].ID {
 		t.Fatalf("unexpected preview %#v %v", batch, err)
 	}
+	// Verify the wire fields, not substrings. TempDir's basename ("001")
+	// can also appear in a perfectly valid opaque attachment ID.
 	payload, err := json.Marshal(batch)
-	if err != nil || strings.Contains(string(payload), filepath.Base(dir)) {
-		t.Fatal("the renderer should receive metadata only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previews []map[string]any
+	if err := json.Unmarshal(payload, &previews); err != nil {
+		t.Fatal(err)
+	}
+	if len(previews) != len(files) {
+		t.Fatalf("got %d previews, want %d", len(previews), len(files))
+	}
+	for i, preview := range previews {
+		id := batch[i].ID
+		if uuid.Validate(id) != nil || len(preview) != 3 || preview["id"] != id ||
+			preview["name"] != filepath.Base(files[i]) || preview["size"] != float64(3) {
+			t.Fatalf("preview %d must contain only a UUID, base name and file size", i)
+		}
 	}
 	for _, tt := range []struct{ term, token string }{
 		{"host:two", batch[0].ID}, {"other:one", batch[0].ID}, {"host:one", files[0]},

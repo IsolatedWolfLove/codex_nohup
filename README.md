@@ -253,6 +253,11 @@ npm run test:terminal-browser
 - Linux 远端目录为 `~/.local/share/nohop-codex/images/`，文件权限为 `0600`；Windows 为 `%LOCALAPPDATA%\NohopCodex\images\`。
 - 上传的截图会保留在服务器，便于 AI 后续读取，可在「SFTP 文件 → 临时文件」清理。AI 本身须支持图片输入及文件路径读取。
 
+## v3.6.3 更新
+
+- 修复发布检查偶发失败的问题。附件测试现在逐项验证文件 ID、文件名和大小，避免把随机 ID 中的数字误判为本地目录名。
+- 此版本包含下列 v3.6.2 的界面、性能测试和 SSH 配置更新。
+
 ## v3.6.2 更新
 
 - 重做桌面和 Android 连接页及终端工作区。主机可置顶、切换网格与列表，也能按跳板名筛选。

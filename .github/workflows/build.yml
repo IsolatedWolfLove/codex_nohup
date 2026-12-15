@@ -43,7 +43,14 @@ jobs:
       # headless Wails backend so PR checks do not need GTK or a display.
       - run: npm run agent:win
       - name: Test SSH configuration, connection routing and file tasks
-        run: go test -race -tags server,purego .
+        shell: bash
+        run: |
+          # Expose failing test names in check annotations even without log access.
+          set -o pipefail
+          go test -race -tags server,purego . | awk '
+            { print }
+            /^--- FAIL: Test[[:alnum:]_]+ / { print "::error title=Go test failed::" $3 }
+          '
 
   package:
     name: Package ${{ matrix.target }}
