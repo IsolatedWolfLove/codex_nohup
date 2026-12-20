@@ -65,7 +65,7 @@ export function WorkspaceSidebar({ servers, sessions, terminals, selected, activ
     })}{!sessions.length && <p className="empty">{refreshing ? '正在读取会话…' : '还没有持久会话'}</p>}</div>
     <footer>
       {local && backend === 'local' && <p className="local-session-note">关闭标签后继续运行。断开本机或退出应用会结束会话。</p>}
-      <button className="primary" disabled={!canCreate} title="Ctrl+Shift+T" onClick={create}><Plus size={17}/>新建会话<kbd>Ctrl ⇧ T</kbd></button>
+      <button className="primary" disabled={!canCreate} title="Ctrl+Shift+T" onClick={() => create()}><Plus size={17}/>新建会话<kbd>Ctrl ⇧ T</kbd></button>
     </footer>
   </aside>;
 }

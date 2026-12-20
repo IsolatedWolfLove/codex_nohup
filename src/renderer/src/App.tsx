@@ -196,9 +196,10 @@ export function App() {
   }
   function startSession(directory?: string) {
     if (!canCreate) return;
+    const initial = typeof directory === 'string' ? directory : '';
     setFileServer(null);
-    editDirectory(directory || active?.cwd || '~');
-    if (!directory && active?.id && active.backend === 'tmux') {
+    editDirectory(initial || active?.cwd || '~');
+    if (!initial && active?.id && active.backend === 'tmux') {
       const request = directoryRequest.current;
       setReadingDirectory(true);
       void workingDirectory(active).then(value => {
@@ -377,7 +378,7 @@ export function App() {
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
       refreshing={refreshing} canCreate={canCreate} inert={showConnections} selectServer={selectServer} close={() => setSidebarOpen(false)}
       onConnect={() => { setSidebarOpen(false); setMessage(''); setShowConnections(true); }}
-      disconnect={disconnect} retry={recover} refresh={refresh} create={startSession}
+      disconnect={disconnect} retry={recover} refresh={refresh} create={() => startSession()}
       open={name => { setSidebarOpen(false); void open(name); }} kill={kill}/>
     <section className={'terminal-area' + (toolsShown ? ' tools-expanded' : '')} inert={showConnections || undefined}>
       <div className="tab-bar">
