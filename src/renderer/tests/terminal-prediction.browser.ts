@@ -222,15 +222,16 @@ window.runPredictionTests = async () => {
   scenarios.push('Soft keyboard punctuation, backspace and Enter');
 
   // Linux WebKitGTK (IBus/Fcitx5) commits Chinese punctuation without
-  // composition, often with keyCode 0, Shift held, early keyup or empty inputType.
+  // composition, often with keyCode 0, Shift held, early keyup, empty/
+  // insertFromComposition inputType, isComposing true or null data.
   const beforeLinuxPunct = sent.length;
   textarea.dispatchEvent(new KeyboardEvent('keydown', { key: '，', keyCode: 0, bubbles: true }));
   textarea.value += '，';
-  insertText('，');
+  textarea.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition', data: '，', isComposing: true, bubbles: true, composed: true }));
   textarea.dispatchEvent(new KeyboardEvent('keyup', { key: '，', keyCode: 0, bubbles: true }));
   textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Unidentified', keyCode: 0, bubbles: true }));
   textarea.value += '。';
-  insertText('。');
+  textarea.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: null, bubbles: true, composed: true }));
   textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Unidentified', keyCode: 0, bubbles: true }));
   textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', keyCode: 16, shiftKey: true, bubbles: true }));
   textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, shiftKey: true, bubbles: true }));
@@ -240,6 +241,13 @@ window.runPredictionTests = async () => {
   textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Process', keyCode: 229, bubbles: true }));
   textarea.value += '！';
   textarea.dispatchEvent(new InputEvent('input', { inputType: '', data: '！', bubbles: true, composed: true }));
+  // Shift+Tab with IME/Linux keyCode 229 or 0 must stay in the terminal and send CSI Z.
+  const shiftTabIme = new KeyboardEvent('keydown', { key: 'Process', code: 'Tab', keyCode: 229, shiftKey: true, bubbles: true, cancelable: true });
+  textarea.dispatchEvent(shiftTabIme);
+  check(shiftTabIme.defaultPrevented, 'Shift+Tab with IME keyCode 229 must call preventDefault');
+  const shiftTabLinux = new KeyboardEvent('keydown', { key: 'Unidentified', code: 'Tab', keyCode: 0, shiftKey: true, bubbles: true, cancelable: true });
+  textarea.dispatchEvent(shiftTabLinux);
+  check(shiftTabLinux.defaultPrevented, 'Shift+Tab with keyCode 0 must call preventDefault');
   // A regular key already handled by xterm must not be sent twice if input also fires.
   textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', keyCode: 65, which: 65, bubbles: true, cancelable: true }));
   textarea.value += 'a';
@@ -247,8 +255,8 @@ window.runPredictionTests = async () => {
   textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', keyCode: 65, bubbles: true }));
   await wait(5);
   const linuxPunct = sent.slice(beforeLinuxPunct).join('');
-  check(linuxPunct === '，。？！a', `Linux WebKitGTK punctuation sent ${JSON.stringify(linuxPunct)}`);
-  scenarios.push('Linux WebKitGTK Chinese punctuation without composition and deduplicated key input');
+  check(linuxPunct === '，。？！\x1b[Z\x1b[Za', `Linux WebKitGTK punctuation/Shift+Tab sent ${JSON.stringify(linuxPunct)}`);
+  scenarios.push('Linux WebKitGTK Chinese punctuation, Shift+Tab and deduplicated key input');
 
   // Real PTY captures: input was typed into the named CLI versions; no network
   // request or account is needed to replay these deterministic render traces.

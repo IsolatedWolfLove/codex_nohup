@@ -253,6 +253,11 @@ npm run test:terminal-browser
 - Linux 远端目录为 `~/.local/share/nohop-codex/images/`，文件权限为 `0600`；Windows 为 `%LOCALAPPDATA%\NohopCodex\images\`。
 - 上传的截图会保留在服务器，便于 AI 后续读取，可在「SFTP 文件 → 临时文件」清理。AI 本身须支持图片输入及文件路径读取。
 
+## v3.6.6 更新
+
+- 修复终端内 `Shift+Tab` / `Tab` 快捷键在 Linux WebKitGTK 与输入法开启时被抢占焦点的问题，确保稳定转发 `\x1b[Z` / `\t` 至终端。
+- 进一步修复 Linux 桌面端（WebKitGTK + IBus/Fcitx5）中文 `？`、`，`、`。` 等标点无法输入的问题：兼容 `insertFromComposition`、`insertReplacementText`、无 `compositionstart` 的 `isComposing: true`、`data` 为空时的 `textarea.value` 增量提取，以及按具体按键去重避免误吞快打标点。
+
 ## v3.6.5 更新
 
 - 修复 Linux 桌面端（WebKitGTK + IBus/Fcitx5）下中文标点符号无法输入显示的问题：统一转发不经过 composition 的 `input` 文本提交，并正确识别 `keyCode: 0` / `Unidentified` 按键与去重已处理的普通按键。
