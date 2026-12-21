@@ -14,7 +14,14 @@ export function bindTerminalInput(terminal: Terminal, surface: HTMLElement, hook
   const capture = { capture: true, signal: controller.signal };
   let composing = false;
   let imeKey: 'candidate' | 'process' | undefined;
+  let keyHandled = false;
   let commit: { text: string; length: number } | undefined;
+
+  const isImeProcessKey = (event: KeyboardEvent) =>
+    event.keyCode === 229 || event.key === 'Process' || event.key === 'Unidentified' ||
+    (event.keyCode === 0 && !event.key.startsWith('UIKeyInput'));
+  const isTextInsert = (inputType: string) =>
+    inputType === 'insertText' || inputType === '' || inputType === 'insertCompositionText';
 
   const position = () => {
     if (!composing || !view) return;
@@ -24,6 +31,7 @@ export function bindTerminalInput(terminal: Terminal, surface: HTMLElement, hook
       fontFamily: terminal.options.fontFamily, fontSize: `${terminal.options.fontSize}px` });
   };
   const render = terminal.onRender(position);
+  const key = terminal.onKey(() => { keyHandled = true; });
   const clear = () => {
     composing = false;
     commit = undefined;
@@ -34,8 +42,9 @@ export function bindTerminalInput(terminal: Terminal, surface: HTMLElement, hook
   surface.addEventListener('keydown', event => {
     if (event.target !== textarea) return;
     commit = undefined;
+    keyHandled = false;
     if (composing || event.isComposing) imeKey = 'candidate';
-    else if (event.keyCode === 229 || event.key === 'Process') imeKey = 'process';
+    else if (isImeProcessKey(event)) imeKey = 'process';
     else imeKey = undefined;
     // Enter and arrows can belong to the candidate window. Do not cancel
     // the native default action, just keep them out of xterm's key handler.
@@ -45,7 +54,7 @@ export function bindTerminalInput(terminal: Terminal, surface: HTMLElement, hook
   surface.addEventListener('keypress', event => {
     if (event.target === textarea && (imeKey || composing || event.isComposing)) event.stopPropagation();
   }, capture);
-  surface.addEventListener('keyup', () => { imeKey = undefined; }, capture);
+  surface.addEventListener('keyup', () => { imeKey = undefined; keyHandled = false; }, capture);
 
   surface.addEventListener('compositionstart', event => {
     if (event.target !== textarea) return;
@@ -80,22 +89,34 @@ export function bindTerminalInput(terminal: Terminal, surface: HTMLElement, hook
     commit = undefined;
     // Some WebViews also report the committed edit as insertText. A new
     // keystroke or another insertion, even of identical text, is independent.
-    if (composing || input.isComposing || (last && input.inputType === 'insertText' &&
+    if (composing || input.isComposing || (last && isTextInsert(input.inputType) &&
         input.data === last.text && textarea.value.length === last.length)) {
       event.stopPropagation();
       return;
     }
+    if (keyHandled) {
+      keyHandled = false;
+      if (isTextInsert(input.inputType)) event.stopPropagation();
+      return;
+    }
     hooks.textInput(input.inputType);
+    if (isTextInsert(input.inputType) && input.data) {
+      // Linux WebKitGTK (IBus/Fcitx5) commits Chinese punctuation via input
+      // without composition, often with keyCode 0 or while Shift is held.
+      // Forward it here so xterm's _inputEvent cannot drop it on _keyDownSeen.
+      event.stopPropagation();
+      terminal.input(input.data, true);
+      return;
+    }
     if (imeKey !== 'process') return;
-    // Punctuation and soft-keyboard edits can arrive without composition.
+    // Soft-keyboard edits can arrive without composition.
     event.stopPropagation();
-    if (input.inputType === 'insertText' && input.data) terminal.input(input.data, true);
-    else if (input.inputType === 'deleteContentBackward') terminal.input('\x7f', true);
+    if (input.inputType === 'deleteContentBackward') terminal.input('\x7f', true);
     else if (input.inputType === 'insertLineBreak') terminal.input('\r', true);
   }, capture);
-  surface.addEventListener('focusout', () => { imeKey = undefined; clear(); }, capture);
+  surface.addEventListener('focusout', () => { imeKey = undefined; keyHandled = false; clear(); }, capture);
   return {
     get composing() { return composing; },
-    dispose() { controller.abort(); render.dispose(); clear(); },
+    dispose() { controller.abort(); render.dispose(); key.dispose(); clear(); },
   };
 }

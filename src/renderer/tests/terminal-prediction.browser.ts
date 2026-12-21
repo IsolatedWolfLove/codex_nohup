@@ -221,6 +221,35 @@ window.runPredictionTests = async () => {
   check(sent.slice(beforeSoftKeys).join('') === '，\x7f。\r', 'Soft keyboard edits must preserve order and send a single Enter');
   scenarios.push('Soft keyboard punctuation, backspace and Enter');
 
+  // Linux WebKitGTK (IBus/Fcitx5) commits Chinese punctuation without
+  // composition, often with keyCode 0, Shift held, early keyup or empty inputType.
+  const beforeLinuxPunct = sent.length;
+  textarea.dispatchEvent(new KeyboardEvent('keydown', { key: '，', keyCode: 0, bubbles: true }));
+  textarea.value += '，';
+  insertText('，');
+  textarea.dispatchEvent(new KeyboardEvent('keyup', { key: '，', keyCode: 0, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Unidentified', keyCode: 0, bubbles: true }));
+  textarea.value += '。';
+  insertText('。');
+  textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Unidentified', keyCode: 0, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', keyCode: 16, shiftKey: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, shiftKey: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', keyCode: 16, bubbles: true }));
+  textarea.value += '？';
+  insertText('？');
+  textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'Process', keyCode: 229, bubbles: true }));
+  textarea.value += '！';
+  textarea.dispatchEvent(new InputEvent('input', { inputType: '', data: '！', bubbles: true, composed: true }));
+  // A regular key already handled by xterm must not be sent twice if input also fires.
+  textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', keyCode: 65, which: 65, bubbles: true, cancelable: true }));
+  textarea.value += 'a';
+  insertText('a');
+  textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', keyCode: 65, bubbles: true }));
+  await wait(5);
+  const linuxPunct = sent.slice(beforeLinuxPunct).join('');
+  check(linuxPunct === '，。？！a', `Linux WebKitGTK punctuation sent ${JSON.stringify(linuxPunct)}`);
+  scenarios.push('Linux WebKitGTK Chinese punctuation without composition and deduplicated key input');
+
   // Real PTY captures: input was typed into the named CLI versions; no network
   // request or account is needed to replay these deterministic render traces.
   terminal.resize(80, 24);
