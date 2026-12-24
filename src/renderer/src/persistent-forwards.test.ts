@@ -21,6 +21,19 @@ function setup() {
 }
 
 describe('persistent SSH port forwards', () => {
+  it('retains distinct rules from duplicate host entries without starting any listeners during migration', async () => {
+    const { store, live, api } = setup();
+    await store.start('first', local);
+    await store.start('duplicate', local);
+    await store.start('duplicate', remote);
+    live.clear();
+    api.startPortForward.mockClear();
+    store.mergeSaved('duplicate', 'first');
+    store.mergeSaved('duplicate', 'first');
+    expect(api.startPortForward).not.toHaveBeenCalled();
+    await store.restore('first');
+    expect(live.get('first')?.map(rule => rule.direction)).toEqual(['local', 'remote']);
+  });
   it('saves both directions and rebuilds new runtime IDs after a transport disconnect', async () => {
     const { store, live, api, data } = setup();
     await store.start('a', local); await store.start('a', remote);

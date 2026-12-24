@@ -45,6 +45,14 @@ export class PersistentForwards {
     try { this.storage().setItem(storageKey(id), JSON.stringify(rules)); }
     catch { throw new Error('无法保存端口转发规则，请检查本机存储空间'); }
   }
+  // Run before workspace recovery, while no listeners are being started.
+  mergeSaved(from: string, into: string) {
+    const previous = this.read(from);
+    if (!previous.length) return;
+    const current = this.read(into);
+    const merged = new Map([...current, ...previous].map(value => [forwardKey(value), value]));
+    if (merged.size > current.length) this.save(into, [...merged.values()]);
+  }
   private rememberRunning(id: string, saved: PortForwardInput[], running: PortForward[]) {
     const merged = new Map(saved.map(value => [forwardKey(value), value]));
     for (const value of running) merged.set(forwardKey(value), rule(value));

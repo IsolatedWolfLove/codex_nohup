@@ -37,7 +37,7 @@ type transferPolicy struct {
 }
 
 func (c *Client) SetTransferMode(mode string) error {
-	if mode != "auto" && mode != "interactive" && mode != "throughput" {
+	if mode == "" || transferLimit(mode) == 0 {
 		return errors.New("未知传输策略")
 	}
 	conn, err := c.current()
@@ -122,6 +122,12 @@ type transferPacket struct {
 // lets us change it while typing, without re-opening the file. Only the owner
 // reads the source, writes the destination and reports contiguous progress.
 func (conn *connection) streamFile(ctx context.Context, file *sftp.File, offset, size int64, source io.Reader, writer *downloadWriter) error {
+	return conn.streamPackets(ctx, []*sftp.File{file}, offset, size, source, writer)
+}
+
+// Packets may arrive out of order. Only advance progress after committing
+// the entire prefix, so a download cache is always safe to resume by length.
+func (conn *connection) streamPackets(ctx context.Context, files []*sftp.File, offset, size int64, source io.Reader, writer *downloadWriter) error {
 	dir, limit := downstream, readWindow
 	if source != nil {
 		dir, limit = upstream, writeWindow
@@ -131,9 +137,14 @@ func (conn *connection) streamFile(ctx context.Context, file *sftp.File, offset,
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	limit = min(256, limit*len(files))
 	slots := make([]transferPacket, limit)
+	lane := 0
+	budget := func() int {
+		return min(limit, conn.policy.window(dir)*min(len(files), conn.policy.parallelism()))
+	}
 	next, head, active := offset, 0, 0
-	window := conn.policy.window(dir)
+	window := budget()
 	probe, initial := window, true
 	var first, last time.Time
 	count := 0
@@ -154,6 +165,8 @@ func (conn *connection) streamFile(ctx context.Context, file *sftp.File, offset,
 				}
 			}
 			pos := next
+			file := files[lane]
+			lane = (lane + 1) % len(files)
 			wg.Go(func() {
 				var n int
 				if source == nil {
@@ -210,10 +223,10 @@ func (conn *connection) streamFile(ctx context.Context, file *sftp.File, offset,
 			if count >= probe && count > 1 {
 				conn.policy.observePackets(dir, last.Sub(first)/time.Duration(count-1), initial)
 				first, count, initial = last, 1, false
-				probe = max(12, conn.policy.window(dir))
+				probe = max(12, budget())
 			}
 		}
-		window = conn.policy.window(dir)
+		window = budget()
 	}
 	return ctx.Err()
 }

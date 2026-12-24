@@ -82,8 +82,7 @@ export function ConnectionsPage({ busy, message, version, actions, report, onBac
       connect={connect} keys={keys} refreshKeys={loadKeys}/>}
     {dialog === 'add' && <AddHost keys={keys} close={close} saved={async alias => {
       close();
-      await loadHosts();
-      await savedHost(alias);
+      await Promise.all([loadHosts(), savedHost(alias)]);
     }}/>}
     {dialog === 'keys' && <KeyManager sshKeys={keys} loadKeys={loadKeys} close={close}/>}
     {dialog === 'config' && <ConfigEditor original={config} close={close} saved={() => {

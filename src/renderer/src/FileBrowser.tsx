@@ -9,7 +9,7 @@ import { FilePreview } from './FilePreview';
 import { RemotePathInput } from './RemotePathInput';
 import { canPreview } from './file-preview';
 import { joinRemote, readShortcuts, updateShortcuts, workingDirectory } from './remote-paths';
-import { FileTransferSummary, TransferButton } from './TransferCenter';
+import { DownloadAction, FileTransferSummary, TransferButton } from './TransferCenter';
 import { TemporaryFiles } from './TemporaryFiles';
 import { Dialog } from './TerminalTools';
 import type { TransferQueue, TransferServer } from './transfers';
@@ -153,16 +153,22 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
   useEffect(() => {
     // Only prompt when the user is still viewing this server's file page.
     // In the terminal leave completed files ready for export in the queue.
+    let prompt: number | undefined;
     queue.onReady = task => {
-      if (task.server.id === id && !temporary && !preview && !mutating && !picking && document.visibilityState === 'visible' &&
-          !document.querySelector('dialog[open], .modal-backdrop')) void queue.save(task.id);
+      if (task.server.id !== id || temporary || preview || mutating || picking) return;
+      // Leave time to click the next row, even when the first file is tiny.
+      window.clearTimeout(prompt);
+      prompt = window.setTimeout(() => {
+        if (document.visibilityState !== 'visible' || document.querySelector('dialog[open], .modal-backdrop')) return;
+        if (!queue.snapshot().some(t => t.id !== task.id && ['running', 'queued', 'ready'].includes(t.state))) void queue.save(task.id);
+      }, 750);
     };
     queue.onUploaded = task => {
       if (task.server.id === id && task.path === current.replace(/\/$/, '') + '/' + task.path.split('/').pop()) {
         setUploadRefresh({ path: current });
       }
     };
-    return () => { queue.onReady = undefined; queue.onUploaded = undefined; };
+    return () => { window.clearTimeout(prompt); queue.onReady = undefined; queue.onUploaded = undefined; };
   }, [queue, id, current, busy, temporary, preview, mutating, picking]);
 
   useEffect(() => {
@@ -189,8 +195,8 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
   }
   function download(entries: { path: string; isDir: boolean }[]) {
     try {
-      const count = queue.download(server, entries);
-      setStatus('已添加 ' + count + ' 个下载任务，可返回终端继续工作'); setError('');
+      queue.download(server, entries);
+      setStatus(''); setError('');
       setSelected(new Set());
     } catch (e) { setError(message(e)); }
   }
@@ -300,8 +306,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
             <div className="files-actions">
               {entry.isDir && createHere && <button disabled={busy} title="在此处打开终端" aria-label={'在此处打开终端 ' + entry.name}
                 onClick={() => createHere(entry.path)}><SquareTerminal size={15}/></button>}
-              <button disabled={busy} title={entry.isDir ? '打包 ZIP' : '下载'} aria-label={(entry.isDir ? '打包 ZIP ' : '下载 ') + entry.name}
-                onClick={() => download([entry])}><Download size={15}/><span>{entry.isDir ? '打包 ZIP' : '下载'}</span></button>
+              <DownloadAction queue={queue} id={id} file={entry} busy={busy} start={() => download([entry])} open={showTransfers}/>
               <button className="danger" title="删除" disabled={busy} aria-label={'删除 ' + entry.name} onClick={() => setDeleting(entry)}><Trash2 size={15}/></button>
             </div>
           </div>)}

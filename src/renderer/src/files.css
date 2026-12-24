@@ -50,6 +50,7 @@
 .transfer-button b { background: var(--selected); padding: 0 4px; border-radius: 5px; }
 .status .transfer-button { padding-inline: 4px; }
 .file-browser .transfer-summary { display: flex; gap: 10px; width: 100%; background: var(--selected); border-color: #315854; color: var(--accent); }
+.file-browser .transfer-summary.empty-summary { color: var(--muted); background: transparent; border-color: var(--line); }
 .transfer-summary span { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .transfer-summary strong { flex: none; font-size: 12px; }
 .transfer-summary progress { width: 20%; height: 7px; accent-color: var(--accent); }

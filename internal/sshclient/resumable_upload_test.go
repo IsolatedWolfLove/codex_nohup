@@ -164,3 +164,47 @@ func TestUploadQueueResume(t *testing.T) {
 		t.Fatal("bad upload published")
 	}
 }
+
+func TestResumeUploadWithOutOfOrderTail(t *testing.T) {
+	c, root := testSFTPClient(t)
+	server, _ := c.FileSourceIdentity()
+	id := uuid.NewString()
+	part := filepath.Join(root, ".nohop-upload-"+id+".part")
+	data := bytes.Repeat([]byte("abcdef"), 50000)
+	local := filepath.Join(t.TempDir(), "resume.bin")
+	if err := os.WriteFile(local, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, _ := f.Stat()
+	const confirmed = 65539
+	resume := func() (string, error) {
+		return c.ResumeUploadFrom(t.Context(), server, root, id, info.Name(), f, info.Size(), info.ModTime().UnixNano(), confirmed, nil)
+	}
+	// One acknowledged packet, a hole, and another packet further ahead.
+	partial := bytes.Clone(data[:200000])
+	clear(partial[confirmed : confirmed+packetBytes])
+	partial[0] ^= 1
+	if err := os.WriteFile(part, partial, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resume(); !errors.Is(err, errPrefixChanged) {
+		t.Fatal("accepted damaged confirmed bytes", err)
+	}
+	partial[0] = data[0]
+	if err := os.WriteFile(part, partial, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := resume()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("did not repair unacknowledged bytes", err)
+	}
+}

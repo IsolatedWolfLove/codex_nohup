@@ -246,7 +246,7 @@ func (conn *connection) downloadFileRange(ctx context.Context, ftp *sftp.Client,
 	}
 	writer := &downloadWriter{dest: dest, total: info.Size(), transferred: offset, initial: offset, started: time.Now(), progress: progress}
 	writer.report(true)
-	if err := conn.streamFile(ctx, file, offset, info.Size(), nil, writer); err != nil {
+	if err := conn.streamBulk(ctx, file, remote, info, offset, info.Size(), nil, writer); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

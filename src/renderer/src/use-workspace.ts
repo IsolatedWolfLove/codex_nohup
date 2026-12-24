@@ -138,6 +138,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     let saved = null;
     try { saved = readWorkspace(localStorage.getItem(workspaceKey)); } catch { /* Storage can be disabled. */ }
     if (saved) {
+      for (const [from, into] of saved.mergedIds) {
+        try { portForwardStore.mergeSaved(from, into); }
+        catch (error) { report('合并端口转发规则失败 · ' + errorMessage(error)); }
+      }
       const restoredServers = saved.servers.map(input => ({ input, info: null, status: '等待恢复…' }));
       const restoredTabs = saved.tabs.map(tab => ({ ...tab, id: '', backend: 'none' }));
       state.current = { servers: restoredServers, selected: saved.selected, activeId: saved.active };

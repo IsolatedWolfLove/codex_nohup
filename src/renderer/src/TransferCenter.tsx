@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, ArrowUpDown, Check, CircleAlert, Pause, Play, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ArrowUpDown, Check, CircleAlert, Clock, LoaderCircle, Pause, Play, Save, Trash2, X } from 'lucide-react';
 import { desktop } from './desktop-api';
 import { Dialog } from './TerminalTools';
-import { DownloadStatus } from './DownloadStatus';
-import { TransferQueue, transferName, inProgress, type Transfer, type TransferServer } from './transfers';
+import { bytes, DownloadStatus } from './DownloadStatus';
+import { TransferQueue, transferName, inProgress, maxTransfers, type TransferMode, type Transfer, type TransferServer } from './transfers';
 import type { ServerConnection } from './use-workspace';
 
 export function transferServer(server: ServerConnection): TransferServer {
@@ -11,17 +11,17 @@ export function transferServer(server: ServerConnection): TransferServer {
   return { id: connectionId, name: alias || host, scope: JSON.stringify([alias || '', server.info?.host || host, port, username]) };
 }
 
-type TransferMode = 'auto' | 'interactive' | 'throughput';
 const modeKey = (server: TransferServer) => 'nohop.transferMode.' + server.scope;
 function readMode(server: TransferServer): TransferMode {
   try {
     const saved = localStorage.getItem(modeKey(server));
+    if (saved && /^custom:([1-9]|1[0-6])$/.test(saved)) return saved as TransferMode;
     if (saved === 'interactive' || saved === 'throughput') return saved;
   } catch { /* Use the automatic policy when storage is disabled. */ }
   return 'auto';
 }
 
-function TransferPolicy({ server }: { server: TransferServer }) {
+function TransferPolicy({ server, queue }: { server: TransferServer; queue: TransferQueue }) {
   const [mode, setMode] = useState(() => readMode(server));
   const [error, setError] = useState('');
   const [changing, setChanging] = useState(false);
@@ -29,6 +29,7 @@ function TransferPolicy({ server }: { server: TransferServer }) {
     setChanging(true); setError('');
     try {
       await desktop.setTransferMode(server.id, next);
+      queue.setMode(server, next);
       setMode(next);
       try { localStorage.setItem(modeKey(server), next); }
       catch { setError('仅对本次连接生效'); }
@@ -38,7 +39,9 @@ function TransferPolicy({ server }: { server: TransferServer }) {
   return <div>
     <label className="transfer-policy"><span>{server.name}</span>
       <select value={mode} disabled={changing} aria-label={server.name + ' 传输策略'} onChange={event => void change(event.target.value as TransferMode)}>
-        <option value="auto">自动调节</option><option value="interactive">交互优先</option><option value="throughput">速度优先</option>
+        <option value="auto">自动调节 · 4 项</option><option value="interactive">交互优先 · 1 项</option><option value="throughput">速度优先 · 8 项</option>
+        <optgroup label="自定义并发上限">{Array.from({ length: maxTransfers }, (_, i) =>
+          <option key={i} value={'custom:' + (i + 1)}>并行 {i + 1} 项</option>)}</optgroup>
       </select>
     </label>
     {error && <small role="status">{error}</small>}
@@ -54,8 +57,12 @@ export function useTransfers(servers: ServerConnection[]) {
     for (const server of online) {
       if (previous.some(s => s.id === server.id && s.scope === server.scope)) continue;
       const mode = readMode(server);
+      queue.setMode(server, mode);
       if (mode !== 'auto') void desktop.setTransferMode(server.id, mode).catch(() => {
-        if (queue.onlineServers().includes(server)) queue.warn('传输策略恢复失败，当前连接使用自动调节');
+        if (queue.onlineServers().some(s => s.id === server.id && s.scope === server.scope)) {
+          queue.setMode(server, 'auto');
+          queue.warn('传输策略恢复失败，当前连接使用自动调节');
+        }
       });
     }
     queue.setServers(online);
@@ -84,13 +91,18 @@ export function TransferButton({ queue, open, pendingOnly }: ButtonProps & { pen
 export function FileTransferSummary({ queue, open, id }: ButtonProps & { id: string }) {
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot);
   const pending = tasks.filter(task => task.server.id === id && task.state !== 'done');
-  if (!pending.length) return null;
-  const active = pending.find(inProgress);
+  if (!pending.length) return <button className="transfer-summary empty-summary" onClick={open}>
+    <ArrowUpDown size={16}/><span>可连续下载多个文件，也可勾选后批量下载</span><strong>传输中心</strong>
+  </button>;
+  const running = pending.filter(inProgress);
+  const active = running.length === 1 ? running[0] : undefined;
+  const queued = pending.filter(t => t.state === 'queued').length;
   const ready = pending.filter(t => t.state === 'ready').length;
-  const label = [ready && ready + ' 个待保存', pending.some(t => t.state === 'failed') && '有任务失败'].filter(Boolean).join(' · ');
+  const speed = running.reduce((sum, t) => sum + (t.state === 'running' ? t.progress?.bytesPerSecond || 0 : 0), 0);
+  const label = [speed > 0 && bytes(speed) + '/s', queued && queued + ' 项排队', ready && ready + ' 个待保存', pending.some(t => t.state === 'failed') && '有任务失败'].filter(Boolean).join(' · ');
   return <button className="transfer-summary" onClick={open}>
     <ArrowUpDown size={16}/>
-    <span>{active ? transferName(active) : '未完成的传输'}{label && ' · ' + label}</span>
+    <span>{running.length > 1 ? running.length + ' 项进行中' : active ? transferName(active) : '未完成的传输'}{label && ' · ' + label}</span>
     {active?.progress?.total ? <progress aria-label="传输进度" max={active.progress.total} value={active.progress.transferred ?? 0}/> : null}
     <strong>查看 {pending.length} 项</strong>
   </button>;
@@ -98,6 +110,24 @@ export function FileTransferSummary({ queue, open, id }: ButtonProps & { id: str
 
 const states = { queued: '排队中', running: '传输中', cancelling: '正在停止', paused: '已暂停', failed: '传输失败',
   ready: '待保存', saving: '正在保存', discarding: '正在移除', done: '已完成' };
+
+// Subscribe only to this row, so progress on other files does not redraw the directory.
+export function DownloadAction({ queue, open, id, file, busy, start }: ButtonProps & {
+  id: string; file: { path: string; name: string; isDir: boolean }; busy: boolean; start: () => void;
+}) {
+  const task = useSyncExternalStore(queue.subscribe, () => queue.snapshot().find(t =>
+    t.server.id === id && t.kind !== 'upload' && t.state !== 'done' && t.path === file.path));
+  const ready = task?.state === 'ready';
+  const progress = task?.state === 'running' && task.progress;
+  const percent = progress && progress.total ? Math.floor(100 * (progress.transferred ?? 0) / progress.total) + '%' : '';
+  const label = ready ? '另存为' : task ? percent || states[task.state] : file.isDir ? '打包 ZIP' : '下载';
+  const Icon = ready ? Save : task?.state === 'queued' ? Clock : task && inProgress(task) ? LoaderCircle :
+    task?.state === 'failed' ? CircleAlert : task ? Pause : ArrowDownToLine;
+  return <button disabled={busy} title={label} aria-label={label + ' ' + file.name}
+    onClick={() => !task ? start() : ready ? void queue.save(task.id) : open()}>
+    <Icon size={15} className={Icon === LoaderCircle ? 'spin' : ''}/><span>{label}</span>
+  </button>;
+}
 
 function TransferItem({ queue, task, saving }: { queue: TransferQueue; task: Transfer; saving: boolean }) {
   const [confirmState, setConfirmState] = useState<Transfer['state']>();
@@ -157,8 +187,8 @@ export function TransferCenter({ queue, close }: { queue: TransferQueue; close: 
     </div>
     {!!queue.onlineServers().length && <details className="transfer-policies">
       <summary>传输策略</summary>
-      <p>自动调节会在打字时减少并发。交互优先持续为终端留出带宽，速度优先适合大文件传输。</p>
-      {queue.onlineServers().map(server => <TransferPolicy key={server.id} server={server}/>)}
+      <p>每台服务器可同时传多个文件，全局最多 16 项。自动调节会在打字时降低传输负载。降低上限不会中断正在传输的文件。</p>
+      {queue.onlineServers().map(server => <TransferPolicy key={server.id} server={server} queue={queue}/>)}
     </details>}
     {queue.warning && <p className="message">{queue.warning}</p>}
     {tasks.length ? <>

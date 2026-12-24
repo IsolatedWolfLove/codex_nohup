@@ -3,7 +3,7 @@ import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
 import { SessionSwitcher } from './SessionSwitcher';
 import { Dialog, TerminalTools } from './TerminalTools';
-import { groupTabs, suggestSessionName, tabDescription, tabLabel, updateTab } from './workspace';
+import { groupTabs, serverKey, suggestSessionName, tabDescription, tabLabel, updateTab } from './workspace';
 import { TabEditor, GroupButton } from './TabEditor';
 import { useUpdates } from './Updates';
 import { TerminalTab } from './TerminalTab';
@@ -136,16 +136,31 @@ export function App() {
     }
   }, [refresh, connected, takeRecoveredList]);
 
-  async function connectLocal() {
-    if (busy) return;
-    const existing = servers.find(item => item.input.local);
-    if (existing) { selectServer(existing.input.connectionId); setShowConnections(false); focusTerminal(); return; }
-    setBusy(true); setMessage('正在打开本机…');
+  const connecting = useRef(false);
+  async function connect(input: ConnectInput) {
+    if (busy || connecting.current) return;
+    const key = serverKey(input);
+    const existing = servers.find(item => serverKey(item.input) === key);
+    if (existing) {
+      selectServer(existing.input.connectionId);
+      setShowConnections(false);
+      if (!existing.info) recover(existing.input);
+      focusTerminal();
+      return;
+    }
+    // Guard synchronous submissions before React disables the host cards.
+    connecting.current = true;
+    setBusy(true);
+    setMessage(input.local ? '正在打开本机…' : `正在连接 ${input.alias || input.host}…`);
     try {
-      const connectionId = crypto.randomUUID();
-      const info = await addServer({ connectionId, local: true, alias: '本机', host: '本机', port: 22, username: '', authMethod: 'auto' });
+      const { connectionId } = input;
+      const info = await addServer(input);
       if (!info) return;
       setShowConnections(false);
+      if (!input.local) {
+        setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '已连接');
+        return;
+      }
       if (info.backend === 'none') { setMessage('本机未安装 tmux / screen，请安装后重新连接。'); return; }
       const grid = estimateGrid();
       const opened = await desktop.openSession({ connectionId, name: 'nohop-work', cols: grid?.cols, rows: grid?.rows });
@@ -158,20 +173,11 @@ export function App() {
       const currentSessions = await desktop.listSessions(connectionId);
       if (selectedRef.current === connectionId && isCurrentConnection(connectionId, info)) setSessions(currentSessions);
     } catch (error) { setMessage(errorMessage(error)); }
-    finally { setBusy(false); }
+    finally { connecting.current = false; setBusy(false); }
   }
 
-  async function connectRemote(input: ConnectInput) {
-    if (busy) return;
-    setBusy(true);
-    setMessage(`正在连接 ${input.alias || input.host}…`);
-    try {
-      const info = await addServer(input);
-      if (!info) return;
-      setShowConnections(false);
-      setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '已连接');
-    } catch (error) { setMessage(errorMessage(error)); }
-    finally { setBusy(false); }
+  function connectLocal() {
+    return connect({ connectionId: crypto.randomUUID(), local: true, alias: '本机', host: '本机', port: 22, username: '', authMethod: 'auto' });
   }
 
   const canCreate = !!connected && connected.backend !== 'none' && !busy;
@@ -317,7 +323,7 @@ export function App() {
 
   const login = <ConnectionsPage busy={busy} message={message} report={setMessage}
     onBack={servers.length ? () => { setShowConnections(false); focusTerminal(); } : undefined}
-    onLocal={connectLocal} connect={connectRemote} version={updates.version}
+    onLocal={connectLocal} connect={connect} version={updates.version}
     actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>}/>;
 
   const remote = !!server && !!connected && !server.input.local;

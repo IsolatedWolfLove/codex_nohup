@@ -43,26 +43,29 @@ func (conn *connection) sourceIdentity() string {
 	return conn.info.Host + "|" + conn.client.User() + "|" + conn.client.RemoteAddr().String()
 }
 
-// A single task owns metadata and contents on the same authenticated channel.
+// Each task owns its metadata channel and borrows extra channels only for bulk data.
 // Closing or cancelling it has no effect on browsing or other downloads.
 type RemoteDownload struct {
-	ctx  context.Context
-	conn *connection
-	ftp  *sftp.Client
-	stop func() bool
-	file RemoteFile
-	info os.FileInfo
+	ctx     context.Context
+	conn    *connection
+	ftp     *sftp.Client
+	release func()
+	file    RemoteFile
+	info    os.FileInfo
 }
 
 func (d *RemoteDownload) Close() {
-	d.stop()
-	_ = d.ftp.Close()
+	d.release()
 }
 
 func (d *RemoteDownload) Metadata() RemoteFile { return d.file }
 func (d *RemoteDownload) Server() string       { return d.conn.sourceIdentity() }
 
 func (c *Client) OpenDownload(ctx context.Context, remote string) (*RemoteDownload, error) {
+	return c.openDownload(ctx, remote, true)
+}
+
+func (c *Client) openDownload(ctx context.Context, remote string, transfer bool) (*RemoteDownload, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -70,12 +73,18 @@ func (c *Client) OpenDownload(ctx context.Context, remote string) (*RemoteDownlo
 	if err != nil {
 		return nil, err
 	}
-	ftp, windows, err := conn.fileClient()
+	var channel *transferChannel
+	if transfer {
+		channel, err = conn.transferChannel(ctx, false)
+	} else {
+		channel, err = conn.primaryChannel(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
-	d := &RemoteDownload{ctx: ctx, conn: conn, ftp: ftp, stop: context.AfterFunc(ctx, func() { _ = ftp.Close() })}
-	if windows {
+	ftp := channel.Client
+	d := &RemoteDownload{ctx: ctx, conn: conn, ftp: ftp, release: sync.OnceFunc(channel.close)}
+	if conn.info.Platform == "windows" {
 		remote = strings.ReplaceAll(remote, `\`, "/")
 	}
 	started := time.Now()
@@ -100,7 +109,7 @@ func (c *Client) OpenDownload(ctx context.Context, remote string) (*RemoteDownlo
 }
 
 func (c *Client) FileMetadata(ctx context.Context, remote string) (RemoteFile, error) {
-	d, err := c.OpenDownload(ctx, remote)
+	d, err := c.openDownload(ctx, remote, false)
 	if err != nil {
 		return RemoteFile{}, err
 	}

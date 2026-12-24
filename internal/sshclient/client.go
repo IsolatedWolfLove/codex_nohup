@@ -112,25 +112,27 @@ func (t *terminal) close() {
 }
 
 type connection struct {
-	scroll       scrollChannel
-	policy       transferPolicy
-	local        bool
-	client       *ssh.Client
-	proxies      []*ssh.Client
-	fileRoute    []filePeer
-	closeOnce    sync.Once
-	info         ConnectionInfo
-	agentMu      sync.Mutex
-	agentPath    string
-	winCmd       bool
-	sftpMu       sync.Mutex
-	aiMu         sync.Mutex
-	aiCancel     func()
-	aiGeneration uint64
-	sftp         *sftp.Client
-	resourceMu   sync.Mutex
-	resources    *resourceChannel
-	done         chan struct{}
+	scroll        scrollChannel
+	policy        transferPolicy
+	pool          *transferPool
+	transferSlots chan struct{}
+	local         bool
+	client        *ssh.Client
+	proxies       []*ssh.Client
+	fileRoute     []filePeer
+	closeOnce     sync.Once
+	info          ConnectionInfo
+	agentMu       sync.Mutex
+	agentPath     string
+	winCmd        bool
+	sftpMu        sync.Mutex
+	aiMu          sync.Mutex
+	aiCancel      func()
+	aiGeneration  uint64
+	sftp          *sftp.Client
+	resourceMu    sync.Mutex
+	resources     *resourceChannel
+	done          chan struct{}
 }
 type Client struct {
 	op            sync.Mutex // Serializes connect/disconnect and remote control operations.
@@ -209,14 +211,14 @@ func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
 		c.mu.Unlock()
 		cancel()
 	}()
-	conn := &connection{done: make(chan struct{})}
+	conn := &connection{done: make(chan struct{}), transferSlots: make(chan struct{}, 4)}
 	ok := false
 	defer func() {
 		if !ok {
 			conn.closeTransport()
 		}
 	}()
-	if err := c.dialChain(ctx, conn, input); err != nil {
+	if err := c.connectTransport(ctx, conn, input); err != nil {
 		return ConnectionInfo{}, err
 	}
 	client := conn.client

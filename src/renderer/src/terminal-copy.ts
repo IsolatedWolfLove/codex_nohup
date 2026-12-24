@@ -14,7 +14,7 @@ export interface CopyOptions {
 }
 export const copyDefaults: CopyOptions = {
   history: true,
-  autoCopy: true, dragInApps: true, smartCtrlC: true, feedback: true, clearAfterCopy: false,
+  autoCopy: false, dragInApps: true, smartCtrlC: true, feedback: true, clearAfterCopy: false,
   rightClick: 'smart', word: 'smart', joinWrapped: true, confirmPaste: true,
 };
 export function parseCopyOptions(raw: string | null): CopyOptions {

@@ -20,6 +20,7 @@ import (
 // wait on a write to the parent if the physical link is no longer responsive.
 func (conn *connection) closeTransport() {
 	conn.closeOnce.Do(func() {
+		conn.pool.close()
 		for _, proxy := range conn.proxies {
 			_ = proxy.Close()
 		}

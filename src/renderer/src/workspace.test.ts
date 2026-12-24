@@ -21,6 +21,31 @@ describe('workspace persistence', () => {
     expect(saved?.layout).toBe('columns');
     expect(saved?.collapsedGroups).toEqual([]);
   });
+  it('merges repeated SSH aliases before restoring sessions and redirects the selected server and active tab', () => {
+    const saved = readWorkspace(JSON.stringify({
+      servers: [{ ...input, alias: 'dev' }, { ...input, alias: 'other', connectionId: 'b' },
+        { ...input, alias: 'DEV', connectionId: 'c' }],
+      tabs: [
+        { key: 'other', connectionId: 'b', name: 'work', cwd: '' },
+        { key: 'first', connectionId: 'server-a', name: 'work', cwd: '/work' },
+        { key: 'duplicate', connectionId: 'c', name: 'work', cwd: '/work' },
+        { key: 'logs', connectionId: 'c', name: 'logs', cwd: '/var/log', group: 'ops' },
+      ],
+      selected: 'c', active: 'duplicate', layout: 'grid', collapsedGroups: ['ops'],
+    }))!;
+    expect(saved.servers.map(s => s.connectionId)).toEqual(['server-a', 'b']);
+    expect(saved.mergedIds.get('c')).toBe('server-a');
+    expect(saved.tabs.map(t => [t.key, t.connectionId])).toEqual([['other', 'b'], ['first', 'server-a'], ['logs', 'server-a']]);
+    expect(saved).toMatchObject({ selected: 'server-a', active: 'first', layout: 'grid', collapsedGroups: ['ops'] });
+    expect(readWorkspace(JSON.stringify(saved))?.mergedIds.size).toBe(0);
+  });
+  it('keeps local, saved SSH and quick connections distinct even with the same visible name', () => {
+    const saved = readWorkspace(JSON.stringify({ servers: [
+      { ...input, alias: '本机', local: true }, { ...input, alias: '本机', connectionId: 'ssh' },
+      { ...input, host: '本机', connectionId: 'quick' },
+    ], tabs: [] }));
+    expect(saved?.servers.map(s => s.connectionId)).toEqual(['server-a', 'ssh', 'quick']);
+  });
   it('discards invalid data and orphaned tabs', () => {
     expect(readWorkspace('{')).toBeNull();
     expect(readWorkspace('null')).toBeNull();

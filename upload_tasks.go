@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -136,6 +137,7 @@ func removeUploadRecord(record uploadRecord, manifest string) error {
 	if err := os.Remove(manifest); err != nil {
 		return err
 	}
+	_ = os.Remove(manifest + ".offset")
 	if runtime.GOOS == "android" {
 		removePickerCopy(filepath.Dir(manifest), record.Local)
 	}
@@ -189,11 +191,32 @@ func (a *App) ResumeUpload(id, requestID string) (string, error) {
 	if err != nil || !os.SameFile(info, current) {
 		return "", errors.New("本地文件已变化，请重新选择文件")
 	}
-	remote, err := c.ResumeUpload(ctx, record.Server, record.Directory, requestID, info.Name(), source, record.Size, record.Modified, func(done, total int64, speed float64) {
+	// Only record contiguous acknowledgements, never the highest offset sent.
+	// A missing checkpoint falls back to full verification of the partial.
+	checkpoint := file + ".offset"
+	confirmed := int64(-1)
+	if data, readErr := os.ReadFile(checkpoint); readErr == nil {
+		if n, parseErr := strconv.ParseInt(string(data), 10, 64); parseErr == nil && n >= 0 && n <= record.Size {
+			confirmed = n
+		}
+	}
+	var last time.Time
+	ack := int64(-1)
+	saveOffset := func() {
+		_ = os.WriteFile(checkpoint, []byte(strconv.FormatInt(ack, 10)), 0600)
+		last = time.Now()
+	}
+	remote, err := c.ResumeUploadFrom(ctx, record.Server, record.Directory, requestID, info.Name(), source, record.Size, record.Modified, confirmed, func(done, total int64, speed float64) {
+		ack = done
+		if total >= 1<<20 && time.Since(last) >= 2*time.Second {
+			saveOffset()
+		}
 		a.emit("download:progress", map[string]any{"requestId": requestID, "stage": "uploading", "transferred": done, "total": total, "bytesPerSecond": speed})
 	})
 	if err == nil {
 		_ = removeUploadRecord(record, file)
+	} else if ack >= 0 {
+		saveOffset()
 	}
 	return remote, err
 }

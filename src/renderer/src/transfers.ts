@@ -2,6 +2,15 @@ import type { DownloadProgress } from '../../shared/contracts';
 import type { DesktopApi } from '../../shared/desktop-api';
 import { readDownloadTask, saveDownloadTask } from './file-preview';
 
+export type TransferMode = Parameters<DesktopApi['setTransferMode']>[1];
+export const maxTransfers = 16;
+export function transferLimit(mode: TransferMode) {
+  if (mode === 'interactive') return 1;
+  if (mode === 'throughput') return 8;
+  const n = Number(mode.slice(7));
+  return mode.startsWith('custom:') && Number.isInteger(n) && n >= 1 && n <= maxTransfers ? n : 4;
+}
+
 export interface TransferServer { id: string; name: string; scope: string }
 export type TransferKind = 'upload' | 'download' | 'folder';
 export type TransferState = 'queued' | 'running' | 'cancelling' | 'paused' | 'failed' | 'ready' | 'saving' | 'discarding' | 'done';
@@ -48,14 +57,14 @@ function restore(raw: string | null): Transfer[] {
 }
 
 // The workspace owns one queue. Pages subscribe to snapshots and never own
-// transfer lifetimes. Two independent hosts may transfer at once. Keep one
-// active transfer per connection/account, and only one native picker globally.
+// transfer lifetimes. Network tasks can overlap, native file pickers cannot.
 export class TransferQueue {
   private items: Transfer[] = [];
   private listeners = new Set<() => void>();
   private servers: TransferServer[] = [];
   private migrated = new Set<string>();
-  private running = new Map<string, TransferServer>();
+  private running = new Map<string, Transfer>();
+  private limits = new Map<string, number>();
   private uploaded = new Map<string, Transfer>();
   private saving = '';
   private picking = false;
@@ -208,13 +217,30 @@ export class TransferQueue {
       return files.length;
     } finally { this.picking = false; }
   }
+  setMode(server: TransferServer, mode: TransferMode) {
+    this.limits.set(server.scope, transferLimit(mode));
+    this.pump();
+  }
   private pump() {
-    while (this.running.size < 2) {
+    while (this.running.size < maxTransfers) {
       const busy = [...this.running.values()];
-      const task = this.items.find(t => t.state === 'queued' && this.online(t) &&
-        !busy.some(s => s.id === t.server.id || s.scope === t.server.scope));
+      const counts = new Map<string, number>();
+      for (const { server } of busy) counts.set(server.scope, (counts.get(server.scope) ?? 0) + 1);
+      // Prefer the least busy host, preserving queue order for ties. Never
+      // race an upload against another operation on its destination.
+      let task: Transfer | undefined, lowest = Infinity;
+      for (const next of this.items) {
+        if (next.state !== 'queued' || !this.online(next)) continue;
+        const scope = next.server.scope;
+        const count = counts.get(scope) ?? 0;
+        if (count >= lowest || count >= (this.limits.get(scope) ?? transferLimit('auto'))) continue;
+        if (busy.some(t => t.server.scope === scope && t.path === next.path)) continue;
+        task = next;
+        lowest = count;
+        if (!count) break;
+      }
       if (!task) return;
-      this.running.set(task.id, task.server);
+      this.running.set(task.id, task);
       this.update(task.id, { state: 'running', error: undefined, progress: undefined });
       void this.run(task);
     }
@@ -230,7 +256,9 @@ export class TransferQueue {
         await this.api.stageDownload(server.id, path, id, kind === 'folder');
         const cancelled = this.find(id)?.state === 'cancelling';
         this.update(id, { state: 'ready', staged: true, progress: undefined });
-        if (!cancelled && this.running.size === 1 && !this.items.some(t => t.state === 'queued')) this.onReady?.(this.find(id)!);
+        // A batch can finish in any order. Do not pop up a picker for an arbitrary last file.
+        if (!cancelled && this.running.size === 1 && !this.items.some(t => t.state === 'queued' ||
+          (t.id !== id && t.state === 'ready'))) this.onReady?.(this.find(id)!);
       }
     } catch (error) {
       const paused = this.find(id)?.state === 'cancelling';

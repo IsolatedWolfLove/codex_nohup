@@ -39,6 +39,7 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
 
   const read = () => selectionText(t, handlers.options().joinWrapped, column);
   const current = () => frozen?.text ?? read();
+  const hasSelection = () => !!frozen || t.hasSelection();
   const unpin = () => {
     if (pinned) handlers.pinned('');
     pinned = false; frozen = null;
@@ -70,10 +71,10 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
     });
   });
   const key = t.onKey(unpin);
-  const copy = (value = current()) => {
+  const copy = (value = current(), clearOnSuccess = handlers.options().clearAfterCopy) => {
     const saved = frozen;
     void handlers.copy(value).then(ok => {
-      if (ok && !controller.signal.aborted && !dragging && frozen === saved && handlers.options().clearAfterCopy) clear();
+      if (ok && clearOnSuccess && !controller.signal.aborted && !dragging && frozen === saved) clear();
     });
   };
   const snapshot = (point?: { col: number; row: number }): Snapshot => {
@@ -84,14 +85,14 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
   };
   const open = () => handlers.open(snapshot());
   const ctrlC = () => {
-    if (!handlers.options().smartCtrlC || !(frozen || t.hasSelection())) return false;
+    if (!handlers.options().smartCtrlC || !hasSelection()) return false;
     copy(); return true;
   };
   const keyHandler = (event: KeyboardEvent) => {
     if (event.type === 'keyup' && event.code === 'KeyC') holdingCopy = false;
     if (event.type !== 'keydown' || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey) return true;
     const ctrl = event.ctrlKey, shift = event.shiftKey;
-    if (event.key === 'Escape' && (frozen || t.hasSelection())) clear();
+    if (event.key === 'Escape' && hasSelection()) clear();
     else if (ctrl && shift && event.code === 'Space') open();
     else if (ctrl && shift && event.code === 'KeyH') handlers.history();
     else if (ctrl && (event.code === 'Insert' || (shift && event.code === 'KeyC'))) copy();
@@ -188,9 +189,16 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
   surface.addEventListener('contextmenu', e => {
     e.preventDefault(); e.stopImmediatePropagation();
     if (touchMenu(e)) return;
-    const selected = current(), mode = handlers.options().rightClick;
-    if (!e.shiftKey && mode === 'putty') { handlers.paste(); return; }
-    if (!e.shiftKey && mode === 'smart' && selected) { copy(selected); t.focus(); return; }
+    const mode = handlers.options().rightClick;
+    if (e.button === 2 && !e.shiftKey && mode !== 'menu') {
+      if (dragging) return;
+      if (mode === 'putty') handlers.paste();
+      // A selection of blank cells must never fall through to paste.
+      else if (hasSelection()) { copy(current(), true); t.focus(); }
+      else handlers.paste(true); // Only explicit paste actions may upload a screenshot.
+      return;
+    }
+    const selected = current();
     const data = snapshot(bufferPoint(t, e.clientX, e.clientY));
     const line = lineSpan(data.text, data.offset);
     handlers.menu({ x: e.clientX, y: e.clientY, selected, snapshot: data, line: data.text.slice(line.start, line.end) });
@@ -203,7 +211,7 @@ export function bindCopyEvents(t: Terminal, surface: HTMLElement, handlers: Hand
     return true;
   });
   return {
-    copy, ctrlC, open, clear, hasSelection: () => !!frozen || t.hasSelection(),
+    copy, ctrlC, open, clear, hasSelection,
     startReplay() { replay = true; },
     finishReplay() { replay = false; },
     stop() { stopped = true; },

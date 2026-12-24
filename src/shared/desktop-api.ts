@@ -30,7 +30,7 @@ export interface DesktopApi {
   listFiles(connectionId: string, path: string): Promise<RemoteDirectory>;
   listFilesTask(connectionId: string, path: string, requestId: string): Promise<RemoteDirectory>;
   resolveHome(connectionId: string): Promise<string>;
-  setTransferMode(connectionId: string, mode: 'auto' | 'interactive' | 'throughput'): Promise<void>;
+  setTransferMode(connectionId: string, mode: 'auto' | 'interactive' | 'throughput' | `custom:${number}`): Promise<void>;
   fileMetadata(connectionId: string, path: string): Promise<RemoteFile>;
   saveTextFile(connectionId: string, path: string, version: string, text: string): Promise<string>;
   listTemporaryFiles(connectionId: string): Promise<TemporaryFile[]>;

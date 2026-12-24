@@ -35,20 +35,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('workspace transfers', () => {
-  it('finishes background downloads with no picker and serializes multiple file and folder tasks', async () => {
+  it('runs file and folder downloads together and restores both without opening a picker', async () => {
     const { queue, api, pending, progress } = fixture();
     const unmount = queue.subscribe(() => {});
     expect(queue.download(host, [...files, files[0]])).toBe(2);
     const [first, second] = queue.snapshot();
     expect(first.state).toBe('running');
-    expect(second.state).toBe('queued');
+    expect(second.state).toBe('running');
     unmount();
     expect(api.cancelDownload).not.toHaveBeenCalled();
     progress({ requestId: 'unrelated', stage: 'uploading' });
     expect(queue.snapshot()[0].progress).toBeUndefined();
     progress({ requestId: first.id, stage: 'downloading', transferred: 5, total: 10 });
     expect(queue.snapshot()[0].progress?.transferred).toBe(5);
-    expect(api.stageDownload).toHaveBeenCalledTimes(1);
+    expect(api.stageDownload).toHaveBeenCalledTimes(2);
     pending[0].resolve();
     await Promise.resolve();
     expect(queue.snapshot()[0].state).toBe('ready');
@@ -73,6 +73,7 @@ describe('workspace transfers', () => {
   });
   it('pauses running and pending work, retains IDs and refuses a different account on retry', async () => {
     const { queue, api, pending } = fixture();
+    queue.setMode(host, 'interactive');
     queue.download(host, files);
     const [first, second] = queue.snapshot();
     await queue.pause(second.id);
@@ -157,26 +158,64 @@ describe('workspace transfers', () => {
 describe('multi-server transfer scheduling', () => {
   const other = { ...host, id: 'b', scope: 'b@example.net' };
   const third = { ...host, id: 'c', scope: 'c@example.net' };
-  it('allows two independent connections, orders each host, and routes progress by request', async () => {
+  it('starts a second click immediately, routes independent progress and handles out-of-order completion', async () => {
     const { queue, api, pending, progress } = fixture();
+    queue.onReady = vi.fn();
+    queue.download(host, [files[0]]);
+    queue.download(host, [{ path: '/second', isDir: false }]);
+    const [a, b] = queue.snapshot();
+    expect(api.stageDownload).toHaveBeenCalledTimes(2);
+    expect(() => queue.download(host, [files[0]])).toThrow('已在传输中心');
+    progress({ requestId: b.id, stage: 'downloading', transferred: 7 });
+    expect(queue.snapshot()[1].progress?.transferred).toBe(7);
+    expect(queue.snapshot()[0].progress).toBeUndefined();
+    pending[1].resolve(); await Promise.resolve();
+    expect(queue.snapshot().map(t => t.state)).toEqual(['running', 'ready']);
+    pending[0].resolve(); await Promise.resolve();
+    expect(queue.snapshot()[0]).toMatchObject({ id: a.id, state: 'ready' });
+    expect(queue.onReady).not.toHaveBeenCalled();
+  });
+
+  it('bounds per-account work, changes limits live and fills a freed slot after a pause', async () => {
+    const { queue, api, pending } = fixture();
     const alias = { ...host, id: 'another-alias' };
     queue.setServers([host, alias, other, third]);
-    queue.download(host, files);
+    queue.download(host, Array.from({ length: 6 }, (_, i) => ({ path: '/' + i, isDir: false })));
     queue.download(alias, [files[0]]);
     queue.download(other, [files[0]]);
     queue.download(third, [files[0]]);
-    const [one, two, , b, c] = queue.snapshot();
-    expect(queue.snapshot().map(t => t.state)).toEqual(['running', 'queued', 'queued', 'running', 'queued']);
-    progress({ requestId: b.id, stage: 'downloading', transferred: 7 });
-    expect(queue.snapshot()[3].progress?.transferred).toBe(7);
-    expect(queue.snapshot()[0].progress).toBeUndefined();
-    pending[1].resolve();
-    await Promise.resolve();
-    expect(api.stageDownload).toHaveBeenLastCalledWith(third.id, c.path, c.id, false);
-    pending[0].resolve();
-    await Promise.resolve();
-    expect(api.stageDownload).toHaveBeenLastCalledWith(host.id, two.path, two.id, true);
-    expect(queue.snapshot()[0]).toMatchObject({ id: one.id, state: 'ready' });
+    expect(queue.snapshot().map(t => t.state)).toEqual(['running','running','running','running','queued','queued','queued','running','running']);
+    const [a, b] = queue.snapshot();
+    await queue.pause(a.id);
+    pending[0].reject(Error('cancelled')); await Promise.resolve();
+    expect(queue.snapshot()[0].state).toBe('paused');
+    expect(queue.snapshot()[1]).toMatchObject({ id: b.id, state: 'running' });
+    expect(queue.snapshot()[4].state).toBe('running');
+    queue.setMode(host, 'custom:5');
+    expect(queue.snapshot()[5].state).toBe('running');
+    queue.setMode(host, 'interactive');
+    pending[1].resolve(); await Promise.resolve();
+    expect(queue.snapshot()[6].state).toBe('queued');
+    queue.setMode(host, 'throughput');
+    expect(queue.snapshot()[6].state).toBe('running');
+    expect(api.cancelDownload).toHaveBeenCalledExactlyOnceWith(a.id);
+  });
+
+  it('shares the global bound across hosts and avoids concurrent writes to the same destination', async () => {
+    const { queue, pending, api } = fixture();
+    queue.setServers([host, other]);
+    queue.setMode(host, 'custom:16');
+    queue.download(host, Array.from({ length: 17 }, (_, i) => ({ path: '/' + i, isDir: false })));
+    queue.download(other, [files[0]]);
+    expect(pending).toHaveLength(16);
+    pending[0].resolve(); await Promise.resolve();
+    expect(api.stageDownload).toHaveBeenLastCalledWith(other.id, files[0].path, expect.any(String), false);
+    api.selectUploads.mockResolvedValue([{ id: 'A', name: 'report.pdf', size: 1 }]);
+    await queue.upload(other, '/work');
+    pending[1].resolve(); await Promise.resolve();
+    expect(api.resumeUpload).not.toHaveBeenCalled();
+    pending[16].resolve(); await Promise.resolve();
+    expect(api.resumeUpload).toHaveBeenCalledWith(other.id, 'A');
   });
 
   it('persists one snapshot plus tiny completion markers and recovers offline', async () => {
@@ -202,6 +241,7 @@ describe('multi-server transfer scheduling', () => {
   it('keeps an offline peer paused and never opens two native pickers', async () => {
     const { queue, api, pending } = fixture();
     queue.setServers([host, other]);
+    queue.setMode(host, 'interactive');
     queue.download(host, files);
     queue.download(other, [files[0]]);
     const [a, , b] = queue.snapshot();

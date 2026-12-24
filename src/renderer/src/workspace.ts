@@ -51,6 +51,13 @@ export interface SavedWorkspace {
 }
 export const workspaceKey = 'nohop.workspace.v1';
 
+// SSH config aliases are case-insensitive. Quick connections can intentionally
+// use different accounts or keys on the same endpoint.
+export function serverKey(input: ConnectInput) {
+  if (input.local) return 'local';
+  return input.alias ? 'ssh:' + input.alias.toLowerCase() : 'manual:' + input.connectionId;
+}
+
 // Explicit allowlist: passwords and passphrases must never reach localStorage.
 export function safeConnection(input: ConnectInput): ConnectInput {
   return { local: input.local === true, connectionId: input.connectionId, alias: input.alias, host: input.host,
@@ -58,22 +65,40 @@ export function safeConnection(input: ConnectInput): ConnectInput {
     privateKeyPath: input.privateKeyPath, proxyJumpHost: input.proxyJumpHost,
     proxyJumpPort: input.proxyJumpPort, proxyJumpUser: input.proxyJumpUser, proxyJumpKey: input.proxyJumpKey };
 }
-export function readWorkspace(raw: string | null): SavedWorkspace | null {
+export function readWorkspace(raw: string | null): (SavedWorkspace & { mergedIds: Map<string, string> }) | null {
   try {
     const value = JSON.parse(raw ?? 'null');
     if (!value || !Array.isArray(value.servers) || !Array.isArray(value.tabs)) return null;
-    const servers = value.servers.filter((s: ConnectInput) => s && typeof s.connectionId === 'string' && /^[\w-]+$/.test(s.connectionId) && typeof s.host === 'string' && typeof s.username === 'string' && Number.isInteger(s.port) && s.port > 0 && s.port < 65536 && ['auto', 'password', 'privateKey', 'agent'].includes(s.authMethod)).map(safeConnection);
-    const ids = new Set(servers.map((s: ConnectInput) => s.connectionId));
-    const seen = new Set<string>();
-    const tabs = value.tabs.filter((t: SavedTab) => t && typeof t.key === 'string' && ids.has(t.connectionId) && typeof t.name === 'string' && typeof t.cwd === 'string').filter((t: SavedTab) => {
-      const identity = JSON.stringify([t.connectionId, t.name]);
-      if (seen.has(identity)) return false;
-      seen.add(identity); return true;
-    }).map(savedTab);
+    const byHost = new Map<string, ConnectInput>();
+    const mergedIds = new Map<string, string>();
+    const ids = new Set<string>();
+    for (const s of value.servers) {
+      if (!s || typeof s.connectionId !== 'string' || !/^[\w-]+$/.test(s.connectionId) || ids.has(s.connectionId) ||
+          typeof s.host !== 'string' || typeof s.username !== 'string' || (s.alias != null && typeof s.alias !== 'string') ||
+          !Number.isInteger(s.port) || s.port < 1 || s.port > 65535 || !['auto', 'password', 'privateKey', 'agent'].includes(s.authMethod)) continue;
+      ids.add(s.connectionId);
+      const input = safeConnection(s);
+      const key = serverKey(input);
+      const existing = byHost.get(key);
+      if (existing) mergedIds.set(input.connectionId, existing.connectionId);
+      else byHost.set(key, input);
+    }
+    const servers = [...byHost.values()];
+    const bySession = new Map<string, SavedTab>();
+    let active: string | undefined;
+    for (const t of value.tabs) {
+      if (!t || typeof t.key !== 'string' || !ids.has(t.connectionId) || typeof t.name !== 'string' || typeof t.cwd !== 'string') continue;
+      const connectionId = mergedIds.get(t.connectionId) ?? t.connectionId;
+      const identity = JSON.stringify([connectionId, t.name]);
+      const existing = bySession.get(identity);
+      if (!existing) bySession.set(identity, savedTab({ ...t, connectionId }));
+      if (t.key === value.active) active = existing?.key ?? t.key;
+    }
+    const tabs = [...bySession.values()];
     const collapsedGroups = Array.isArray(value.collapsedGroups)
       ? value.collapsedGroups.filter((group: unknown) => typeof group === 'string' && tabs.some((t: SavedTab) => t.group === group)) : [];
-    return { servers, tabs, collapsedGroups, selected: ids.has(value.selected) ? value.selected : servers[0]?.connectionId ?? null,
-      active: tabs.some((t: SavedTab) => t.key === value.active) ? value.active : tabs[0]?.key ?? null,
+    const selected = ids.has(value.selected) ? mergedIds.get(value.selected) ?? value.selected : servers[0]?.connectionId ?? null;
+    return { servers, tabs, collapsedGroups, mergedIds, selected, active: active ?? tabs[0]?.key ?? null,
       layout: ['single', 'columns', 'rows', 'grid'].includes(value.layout) ? value.layout : 'single' };
   } catch { return null; }
 }

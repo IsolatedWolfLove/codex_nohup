@@ -14,14 +14,21 @@ function check(value: unknown, message: string) { if (!value) throw Error(messag
 export async function runCopyTests(surface: HTMLElement) {
   const scenarios: string[] = [], sent: string[] = [], copies: string[] = [];
   const files: { path: string; download: boolean }[] = [];
-  const original = desktop.clipboardSetText;
+  const original = { clipboardSetText: desktop.clipboardSetText, clipboardGetText: desktop.clipboardGetText,
+    clipboardGetImage: desktop.clipboardGetImage };
+  let clipboardText = 'previous', imageReads = 0, failCopy = false;
   const runtime = window.runtime;
   let drop: ((data: Drop) => void) | undefined;
   window.runtime = { EventsOn: (name, listener) => {
     if (name === 'terminal:drop') drop = listener;
     return () => { drop = undefined; };
   } };
-  desktop.clipboardSetText = async value => { copies.push(value); };
+  desktop.clipboardSetText = async value => {
+    if (failCopy) throw Error('Clipboard busy');
+    clipboardText = value; copies.push(value);
+  };
+  desktop.clipboardGetText = async () => clipboardText;
+  desktop.clipboardGetImage = async () => { imageReads++; return ''; };
   const item = { key: 'test', id: 'sample', connectionId: 'example', name: 'test', backend: 'local', cwd: '' };
   const t = new Terminal({ cols: 48, rows: 10, fontSize: 16 });
   t.open(surface);
@@ -53,13 +60,42 @@ export async function runCopyTests(surface: HTMLElement) {
       clientY: r.top + r.height / t.rows / 2, detail: 1, shiftKey, bubbles: true, cancelable: true,
       button, buttons: type === 'mouseup' ? 0 : button === 2 ? 2 : 1 }));
   };
+  const rightClick = (shift = false) => {
+    mouse('mousedown', 2, shift, 2); mouse('contextmenu', 2, shift, 2); mouse('mouseup', 2, shift, 2);
+  };
+  const drag = (shift = false) => {
+    mouse('mousedown', 0, shift); mouse('mousemove', 5, shift); mouse('mouseup', 5, shift);
+  };
   try {
     flushSync(() => root.render(<Fixture/>));
     t.focus();
     await output('first line\r\n~~~js\r\nconst x = 1;\r\n~~~');
-    mouse('mousedown', 0); mouse('mousemove', 5); mouse('mouseup', 5);
+    drag();
     await frame();
-    check(copies.length === 1 && copies[0] === 'first', 'A drag must copy once on release');
+    check(!copies.length && clipboardText === 'previous' && t.hasSelection(), 'Dragging must leave the clipboard untouched');
+    failCopy = true;
+    rightClick(); await frame();
+    check(t.hasSelection() && !sent.length && clipboardText === 'previous', 'Failed copy must keep the selection for retry');
+    failCopy = false;
+    rightClick(); await frame();
+    check(copies.length === 1 && clipboardText === 'first' && !binding!.hasSelection() && !sent.length,
+      'Right click must copy once and clear the successful selection');
+    rightClick(); await frame();
+    check(sent.join('') === 'first' && !imageReads && copies.length === 1, 'Second right click must only paste text');
+    sent.length = 0;
+    clipboardText = 'danger\n';
+    rightClick(); await frame();
+    check(!sent.length && mount.querySelector('.app-dialog[open]'), 'Right click must confirm a trailing newline');
+    mount.querySelector<HTMLButtonElement>('.app-dialog .secondary')!.click();
+    await frame();
+    t.select(20, 0, 3);
+    rightClick(); await frame();
+    check(!sent.length && !mount.querySelector('.app-dialog[open]') && copies.length === 1,
+      'Selected blank cells must not trigger paste');
+    key('Escape', 'Escape', 27);
+    scenarios.push('Select without writing, right click to copy then paste text, with retry and multiline protection');
+
+    drag();
     key('c', 'KeyC', 67);
     key('C', 'KeyC', 67, true);
     key('Insert', 'Insert', 45);
@@ -68,14 +104,15 @@ export async function runCopyTests(surface: HTMLElement) {
     key('Escape', 'Escape', 27); key('c', 'KeyC', 67);
     check(!t.hasSelection() && sent.join('') === '\x03', 'Esc must cancel selection, then Ctrl+C must interrupt');
     sent.length = copies.length = 0;
-    scenarios.push('Mouse release copies once, Ctrl+C and Esc respect the selection');
+    scenarios.push('Ctrl+C and Esc respect the selection');
 
     await output('\x1b[?1000h\x1b[?1006h');
-    mouse('mousedown', 0, true); mouse('mousemove', 5, true); mouse('mouseup', 5, true);
-    mouse('mousedown', 2, false, 2); mouse('contextmenu', 2, false, 2);
+    drag(true);
+    rightClick();
     await frame();
-    check(!sent.length && copies.join(',') === 'first,first', 'Shift drag and right click must not reach a mouse-tracking TUI');
-    mouse('contextmenu', 2, true, 2);
+    check(!sent.length && copies.join(',') === 'first' && !binding!.hasSelection(), 'Shift drag and right click must not reach a mouse-tracking TUI');
+    drag(true);
+    rightClick(true);
     await frame();
     await output('\x1b[Hother line');
     await frame();
@@ -83,7 +120,7 @@ export async function runCopyTests(surface: HTMLElement) {
     document.querySelector<HTMLButtonElement>('.terminal-context-menu button')!.click();
     key('c', 'KeyC', 67);
     await frame();
-    check(!sent.length && copies.join(',') === 'first,first,first,first', 'Redraw must preserve menu and keyboard copy text');
+    check(!sent.length && copies.join(',') === 'first,first,first', 'Redraw must preserve menu and keyboard copy text');
     key('Escape', 'Escape', 27);
     scenarios.push('Forced selection with TUI mouse reporting and a stable selection through redraws');
 
@@ -202,7 +239,7 @@ export async function runCopyTests(surface: HTMLElement) {
     await frame();
     key('c', 'KeyC', 67);
     await frame();
-    check(copies.join(',') === 'start,start' && !sent.length, 'Direct drag must keep press-time text through repaint and mouse protocol switches');
+    check(copies.join(',') === 'start' && !sent.length, 'Direct drag must keep press-time text through repaint and mouse protocol switches');
     key('Escape', 'Escape', 27);
     mouse('mousedown', 3); mouse('mouseup', 3);
     check(sent.join('').includes('\x1b[<0;4;1M') && sent.join('').includes('\x1b[<0;4;1m'), 'A plain TUI click must still deliver press and release');
@@ -219,20 +256,27 @@ export async function runCopyTests(surface: HTMLElement) {
     await frame();
     key('c', 'KeyC', 67);
     await frame();
-    check(copies.join(',') === '云端A,云端A' && !sent.length, 'A repaint during a native xterm drag must preserve the original wide cells');
+    check(copies.join(',') === '云端A' && !sent.length, 'A repaint during a native xterm drag must preserve the original wide cells');
     key('Escape', 'Escape', 27);
     scenarios.push('Plain terminal selection survives a redraw during a drag, including wide characters');
     copies.length = 0;
     await output('\x1b[Hnew output');
-    localStorage.setItem('nohop.copy.v1', JSON.stringify({ autoCopy: false, clearAfterCopy: true }));
+    localStorage.setItem('nohop.copy.v1', JSON.stringify({ autoCopy: true, rightClick: 'smart', clearAfterCopy: true }));
     window.dispatchEvent(new Event('nohop:copy-changed'));
     await frame();
     mouse('mousedown', 0); mouse('mousemove', 3); mouse('mouseup', 3);
     await frame();
-    check(!copies.length && t.hasSelection(), 'Disabling auto-copy must leave a selection without writing');
+    check(!copies.length && t.hasSelection(), 'Old smart defaults must not re-enable automatic copying');
     key('c', 'KeyC', 67); await frame();
     check(copies.join('') === 'new' && !binding!.hasSelection(), 'Clear-after-copy must dismiss a successful selection');
-    scenarios.push('Live preferences control automatic copying and selection clearing');
+    localStorage.setItem('nohop.copy.v2', JSON.stringify({ autoCopy: true, rightClick: 'putty' }));
+    window.dispatchEvent(new Event('nohop:copy-changed'));
+    await frame();
+    drag(); await frame();
+    check(copies.join(',') === 'new,new o' && t.hasSelection(), 'Automatic copying remains available by choice');
+    rightClick(); await frame();
+    check(imageReads === 1 && sent.join('') === 'new o', 'PuTTY paste still reads images and ignores the selection');
+    scenarios.push('Legacy preferences adopt manual copying, explicit auto-copy and PuTTY paste remain available');
 
     sent.length = 0;
     clipboardHistory.add('one\ntwo');
@@ -259,6 +303,7 @@ export async function runCopyTests(surface: HTMLElement) {
     window.runtime = runtime;
     clipboardHistory.clear();
     localStorage.removeItem('nohop.copy.v1');
-    desktop.clipboardSetText = original;
+    localStorage.removeItem('nohop.copy.v2');
+    Object.assign(desktop, original);
   }
 }
