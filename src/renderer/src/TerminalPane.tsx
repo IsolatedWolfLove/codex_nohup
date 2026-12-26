@@ -4,6 +4,12 @@ import { useLazyView } from './use-lazy-view';
 
 const loadTerminal = () => import('./TerminalView').then(module => module.TerminalView);
 
+// Start fetching xterm alongside the first session request. The pane still
+// owns error reporting and retry, and the connection screen stays lazy.
+export function prepareTerminal() {
+  void loadTerminal().catch(() => {});
+}
+
 // The backend replays buffered output when the mounted xterm reports ready.
 export function TerminalPane(props: ComponentProps<typeof TerminalView>) {
   const { View, failed, retry } = useLazyView(loadTerminal);

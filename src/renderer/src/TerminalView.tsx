@@ -1,4 +1,4 @@
-import { useLightTheme } from './Appearance';
+import { useTerminalAppearance } from './Appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
@@ -58,7 +58,9 @@ export function TerminalView({
   item, server, scope, active, focused, fontSize = 14, lowLatency = true,
   renderer = 'auto', predictionEnabled, onFocus, onFile, onToggleFocus,
 }: TerminalViewProps) {
-  const light = useLightTheme();
+  const { light, glassActive } = useTerminalAppearance();
+  // Let xterm draw the glyphs over a static backing in both DOM and WebGL.
+  const solid = lowLatency && !glassActive;
   const surface = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<(() => void) | null>(null);
@@ -87,8 +89,8 @@ export function TerminalView({
       fontFamily: 'JetBrains Mono, Cascadia Code, monospace',
       fontSize,
       lineHeight: 1.12,
-      allowTransparency: !lowLatency,
-      theme: terminalTheme(light, lowLatency),
+      allowTransparency: !solid,
+      theme: terminalTheme(light, solid),
     });
     const view = crypto.randomUUID();
     const addon = new FitAddon();
@@ -193,9 +195,9 @@ export function TerminalView({
     const instance = terminal.current;
     if (!instance) return;
     instance.options.cursorBlink = !lowLatency;
-    instance.options.allowTransparency = !lowLatency;
-    instance.options.theme = terminalTheme(light, lowLatency);
-  }, [lowLatency, light]);
+    instance.options.allowTransparency = !solid;
+    instance.options.theme = terminalTheme(light, solid);
+  }, [lowLatency, light, solid]);
 
   useEffect(() => {
     if (!terminal.current || terminal.current.options.fontSize === fontSize) return;

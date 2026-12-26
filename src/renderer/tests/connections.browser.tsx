@@ -5,7 +5,9 @@ import { ConnectionsPage } from '../src/ConnectionsPage';
 import { WorkspaceStart } from '../src/SessionSwitcher';
 import { desktop } from '../src/desktop-api';
 import { usePendingConnections } from '../src/PendingConnections';
-import { AppearanceProvider, ButtonEffectsSetting, ThemePicker } from '../src/Appearance';
+import { AppearanceProvider, AppearanceSettings, ThemePicker } from '../src/Appearance';
+import { useWorkspace } from '../src/use-workspace';
+import { workspaceKey } from '../src/workspace';
 import { WorkspaceIsland } from '../src/LiveIsland';
 import { TransferQueue, type Transfer } from '../src/transfers';
 
@@ -16,8 +18,12 @@ export async function runConnectionTests() {
   const mount = document.body.appendChild(document.createElement('div'));
   const root = createRoot(mount);
   const { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
+  const { listSessions, listPortForwards, onTerminalEvent } = desktop;
+  const savedWorkspace = localStorage.getItem(workspaceKey);
   const savedMode = localStorage.getItem('nohop.theme');
   const savedEffects = localStorage.getItem('nohop.buttonEffects');
+  const savedSurface = localStorage.getItem('nohop.surface');
+  const originalGlass = document.documentElement.hasAttribute('data-glass');
   const originalEffects = document.documentElement.hasAttribute('data-effects');
   const originalTheme = document.documentElement.dataset.theme;
   const hosts: SSHHost[] = [];
@@ -91,24 +97,36 @@ export async function runConnectionTests() {
         connectedAliases={new Set()} onLocal={() => {}} report={() => {}}
         connect={async item => { await attempts.start(item); }}/>;
     }
-    flushSync(() => root.render(<AppearanceProvider><ThemePicker/><ButtonEffectsSetting/><Pending/></AppearanceProvider>));
-    const setEffects = async (preset: string) => {
-      const control = input('[aria-label="按钮特效"]');
+    flushSync(() => root.render(<AppearanceProvider><ThemePicker/><AppearanceSettings/><Pending/></AppearanceProvider>));
+    const setStyle = async (label: string, preset: string) => {
+      const control = input('[aria-label="' + label + '"]');
       control.value = preset;
       control.dispatchEvent(new Event('change', { bubbles: true }));
       await frame();
     };
-    await setEffects('enhanced');
+    await setStyle('按钮特效', 'enhanced');
     const animated = document.documentElement.hasAttribute('data-effects');
+    await setStyle('页面材质', 'simple');
+    check(!document.documentElement.hasAttribute('data-glass') && localStorage.getItem('nohop.surface') === 'simple' &&
+      document.documentElement.hasAttribute('data-effects') === animated, 'A solid surface must keep the selected feedback mode');
+    await setStyle('页面材质', 'glass');
+    const glass = !matchMedia('(forced-colors: active), (prefers-reduced-transparency: reduce)').matches;
+    check(document.documentElement.hasAttribute('data-glass') === glass, 'Glass must respect transparency preferences');
     await click('[title="白天"]');
     if (animated) check(input('[title="白天"]').hasAttribute('data-pulse'), 'Keyboard activation should start button feedback');
     check(document.documentElement.dataset.theme === 'light' && input('.theme-picker select').value === 'light',
       'Both theme controls must reflect the active preference');
-    await setEffects('simple');
+    const tap = (selector: string, x: number) => input(selector).dispatchEvent(new MouseEvent('click',
+      { bubbles: true, detail: 1, clientX: x, clientY: 50 }));
+    tap('[title="白天"]', 40);
+    if (animated) check(document.querySelector('.press-echo[aria-hidden=true]'), 'The ripple should ignore assistive technology');
+    await setStyle('按钮特效', 'simple');
+    check(document.documentElement.hasAttribute('data-glass') === glass && !document.querySelector('.press-echo'),
+      'Disabling effects should remove pending ripples without changing the surface');
     await click('[title="黑暗"]');
     check(!document.documentElement.hasAttribute('data-effects') && !input('[data-pulse]') &&
       localStorage.getItem('nohop.buttonEffects') === 'simple', 'Simple mode must stop feedback, persist and leave buttons usable');
-    await setEffects('enhanced');
+    await setStyle('按钮特效', 'enhanced');
     check(document.documentElement.dataset.theme === 'dark' && localStorage.getItem('nohop.theme') === 'dark',
       'A manual choice must apply and persist');
     await click('[title="跟随系统"]');
@@ -186,6 +204,24 @@ export async function runConnectionTests() {
     finish.get('dev')!();
     check((await background)?.select === false, 'Returning to the workspace keeps the current session active');
 
+    // A successful retry can replace the button, and choosing a session
+    // can replace the entire launcher, before the click reaches document.
+    const launch = (online: boolean) => flushSync(() => root.render(<AppearanceProvider>
+      <WorkspaceStart server={{ input: inputData, status: '', info: online
+        ? { connectionId: 'dev', host: 'example.org', platform: 'linux', backend: 'tmux' } : null }}
+        sessions={[{ name: 'dev', attached: false, backend: 'tmux' }]} refreshing={false} busy={false}
+        create={() => {}} retry={() => launch(true)}
+        open={() => flushSync(() => root.render(<AppearanceProvider><main/></AppearanceProvider>))}/>
+    </AppearanceProvider>));
+    launch(false);
+    tap('.session-launcher .secondary', 80);
+    check(input('.switch-results button') && !input('.session-launcher .secondary'), 'Retry must show the session list immediately');
+    if (animated) check(document.querySelector<HTMLElement>('.press-echo')?.style.left === '80px', 'Retry ripple survives replacement');
+    tap('.switch-results button', 100);
+    check(!input('.session-launcher'), 'Session selection must not wait for an animation');
+    if (animated) check(document.querySelectorAll('.press-echo').length === 1 &&
+      document.querySelector<HTMLElement>('.press-echo')?.style.left === '100px', 'Only the latest ripple should survive navigation');
+
     const queue = new TransferQueue(desktop);
     const tasks: Transfer[] = [{ id: 'file', path: '/train.log', kind: 'download', state: 'running',
       server: { id: 'dev', name: 'dev', scope: 'dev' },
@@ -210,21 +246,66 @@ export async function runConnectionTests() {
     check(opened.at(-1) === 'train' && !input('.live-island.expanded'), 'An alert should jump to its session');
     renderWorkspace();
     check(input('.live-island').dataset.tone === 'transfer', 'The transfer returns after reading a notice');
+    // An error in one recovery job should never become a global message
+    // that survives a successful retry or leaks into a different server.
+    const problem = 'ssh: unexpected packet in response to channel open: <nil>';
+    const reports: string[] = [];
+    const offline = new Set(['dev', 'other']);
+    const secondHost = { ...inputData, alias: 'other', connectionId: 'other' };
+    localStorage.setItem(workspaceKey, JSON.stringify({ servers: [inputData, secondHost], tabs: [], selected: 'dev' }));
+    desktop.connect = async ({ connectionId, host }) => {
+      if (offline.has(connectionId)) throw Error(problem);
+      return { connectionId, host, platform: 'linux', backend: 'tmux' };
+    };
+    desktop.listSessions = async () => [];
+    desktop.listPortForwards = async () => [];
+    desktop.onTerminalEvent = () => () => {};
+    let workspace!: ReturnType<typeof useWorkspace>;
+    const idle = new TransferQueue(desktop);
+    function Recovery() {
+      workspace = useWorkspace(message => reports.push(message));
+      const server = workspace.servers.find(s => s.input.connectionId === workspace.selected);
+      return server ? <WorkspaceIsland pending={[]} server={server.input.host} panes={1}
+        online={!!server.info} message={server.error || server.status} queue={idle} transfers={() => {}}
+        activity={{ toast: undefined, open: () => {} }} switchSession={() => {}} connect={() => {}}/> : null;
+    }
+    flushSync(() => root.render(<Recovery/>));
+    await frame();
+    check(input('.island-text')?.textContent?.includes(problem) && !reports.length, 'Recovery errors must stay with the affected server');
+    offline.delete('dev');
+    workspace.recover(inputData);
+    await frame();
+    const recovered = workspace.servers.find(s => s.input.connectionId === 'dev')!;
+    check(recovered.info && !recovered.error && input('.island-text').textContent?.includes('已连接') &&
+      !input('.live-island').textContent?.includes(problem), 'A successful retry must immediately replace the old island error');
+    check(workspace.servers.find(s => s.input.connectionId === 'other')?.error === problem,
+      'Recovering the selected server must keep the background server error');
+    workspace.setSessionError({ ...recovered.info! }, problem);
+    await frame();
+    check(!input('.live-island').textContent?.includes(problem), 'Ignore late failures from a previous connection with the same ID');
+
     return ['First-host save, retry, save-only, host keyboard navigation and session selection',
-      'Shared theme preference and system appearance', 'Button feedback, simple mode and accessible connection effects',
+      'Shared theme preference and system appearance', 'Independent surface and button preferences, accessible connection effects',
+      'Retry and session button feedback across instant navigation',
       'Inline host progress, keyboard navigation and cancellation while filtering',
       'SSH hop progress, stale events and non-blocking popup dismissal',
       'Island quick actions, keyboard dismissal, concurrent switching and success feedback',
       'Workspace island transfer progress, notification priority and session navigation',
-      'Concurrent connections, cancellation, retry and background completion'];
+      'Concurrent connections, cancellation, retry and background completion',
+      'Per-server island error lifetime, successful recovery and stale error suppression'];
   } finally {
     root.unmount();
     mount.remove();
-    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress });
+    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent });
+    if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
+    else localStorage.setItem(workspaceKey, savedWorkspace);
     if (savedMode === null) localStorage.removeItem('nohop.theme');
     else localStorage.setItem('nohop.theme', savedMode);
     if (savedEffects === null) localStorage.removeItem('nohop.buttonEffects');
     else localStorage.setItem('nohop.buttonEffects', savedEffects);
+    if (savedSurface === null) localStorage.removeItem('nohop.surface');
+    else localStorage.setItem('nohop.surface', savedSurface);
+    document.documentElement.toggleAttribute('data-glass', originalGlass);
     document.documentElement.toggleAttribute('data-effects', originalEffects);
     if (originalTheme) document.documentElement.dataset.theme = originalTheme;
     else delete document.documentElement.dataset.theme;

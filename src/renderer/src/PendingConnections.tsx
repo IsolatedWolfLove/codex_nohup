@@ -78,7 +78,9 @@ export function usePendingConnections(report: (message: string) => void) {
     } catch (error) {
       if (current()) {
         setOutcome({ label: attempt.label, success: false });
-        report(attempt.label + ' · ' + errorMessage(error));
+        // A background failure gets a brief island notification. It must
+        // not replace the status of another, already connected workspace.
+        if (foreground.current === attempt.id) report(attempt.label + ' · ' + errorMessage(error));
       }
     } finally {
       if (current()) remove(attempt);

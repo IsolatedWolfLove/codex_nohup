@@ -35,7 +35,7 @@ import type { ConnectInput, PersistentSession } from '../../shared/contracts';
 import { errorMessage } from './error-message';
 import { Latency } from './LatencyIndicator';
 import { openTerminalFiles, quotePaths } from './terminal-attachments';
-import { TerminalPane } from './TerminalPane';
+import { prepareTerminal, TerminalPane } from './TerminalPane';
 
 const Studio = deferred(() => import('./WorkspaceStudio').then(m => m.WorkspaceStudio));
 const Monitor = deferred(() => import('./ResourceMonitor').then(m => m.ResourceMonitor));
@@ -79,10 +79,10 @@ export function App() {
     wallpaperShade, setWallpaperShade, predictionMode, changePredictionMode } = useTerminalSettings();
   const stackRef = useRef<HTMLDivElement>(null);
   const estimateGrid = useCallback(() => estimateTerminalGrid(stackRef.current), []);
-  const [message, setMessage] = useState('');
+  const [notice, setMessage] = useState('');
   const { servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
     view, showView, applyPreset, layout, setLayout, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
-    takeRecoveredList, isCurrentConnection, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
+    takeRecoveredList, isCurrentConnection, setSessionError, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
   const editing = terminals.find(tab => tab.key === editingTab);
@@ -103,6 +103,7 @@ export function App() {
   }, [terminals, detached, servers, predictionMode, fontSize, lowLatency, renderer, wallpaperShade]);
   const server = servers.find(s => s.input.connectionId === selected);
   const connected = server?.info ?? null;
+  const message = server?.error || notice;
   const tabsRef = useRef(terminals);
   tabsRef.current = terminals;
   const active = terminals.find(t => t.key === activeId && t.connectionId === selected);
@@ -136,13 +137,16 @@ export function App() {
     setRefreshing(true);
     try {
       const items = await desktop.listSessions(selected!);
-      if (id === refreshId.current && selectedRef.current === selected) setSessions(items);
+      if (id === refreshId.current && selectedRef.current === selected) {
+        setSessions(items);
+        setSessionError(connected);
+      }
     } catch (error) {
-      if (id === refreshId.current && selectedRef.current === selected) setMessage(errorMessage(error));
+      if (id === refreshId.current && selectedRef.current === selected) setSessionError(connected, errorMessage(error));
     } finally {
       if (id === refreshId.current) setRefreshing(false);
     }
-  }, [connected, selected, isCurrentConnection]);
+  }, [connected, selected, isCurrentConnection, setSessionError]);
 
   useEffect(() => {
     const snapshot = connected && takeRecoveredList(connected);
@@ -177,11 +181,12 @@ export function App() {
     try {
       const { connectionId } = input;
       if (!input.local) {
-        setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '已连接');
+        setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '');
         return;
       }
       if (info.backend === 'none') { setMessage('本机未安装 tmux / screen，请安装后重新连接。'); return; }
       const grid = estimateGrid();
+      prepareTerminal();
       const opened = await desktop.openSession({ connectionId, name: 'nohop-work', cols: grid?.cols, rows: grid?.rows });
       if (!isCurrentConnection(connectionId, info)) {
         await desktop.closeTerminal(opened.terminalId).catch(() => undefined);
@@ -193,7 +198,7 @@ export function App() {
       setMessage('');
       const currentSessions = await desktop.listSessions(connectionId);
       if (selectedRef.current === connectionId && isCurrentConnection(connectionId, info)) setSessions(currentSessions);
-    } catch (error) { setMessage(errorMessage(error)); }
+    } catch (error) { setSessionError(info, errorMessage(error)); }
   }
 
   function connectLocal() {
@@ -241,6 +246,7 @@ export function App() {
   useEffect(() => { if (!terminals.length) setZen(false); }, [terminals.length]);
   function startSession(directory?: string, slot = focusedId) {
     if (!canCreate) return;
+    if (connected) setSessionError(connected);
     const initial = typeof directory === 'string' ? directory : '';
     setFileServer(null);
     editDirectory(initial || active?.cwd || '~');
@@ -304,7 +310,10 @@ export function App() {
     const openingKey = JSON.stringify([selected, name]);
     if (opening.current.has(openingKey)) return;
     opening.current.add(openingKey);
-    setBusy(true); setMessage(`正在进入 ${name}…`);
+    setSessionError(connected);
+    const entering = `正在进入 ${name}…`;
+    setBusy(true); setMessage(entering);
+    prepareTerminal();
     try {
       let workingDirectory = create ? cwd.trim() : '';
       // Linux resolves home-relative paths in the login shell. The ConPTY
@@ -322,10 +331,14 @@ export function App() {
       setTerminals(current => [...current, item]);
       setCreating(undefined);
       if (placeOpenedTab(item.key, slot, selectedRef.current === selected)) focusTerminal();
-      if (selectedRef.current === selected) setMessage('');
       window.setTimeout(() => void refresh(), 500);
-    } catch (error) { setMessage(errorMessage(error)); }
-    finally { opening.current.delete(openingKey); setBusy(false); }
+    } catch (error) {
+      setSessionError(connected, errorMessage(error));
+    } finally {
+      opening.current.delete(openingKey);
+      setMessage(current => current === entering ? '' : current);
+      setBusy(false);
+    }
   }
 
   async function kill(name: string, connectionId = selected!) {
@@ -358,9 +371,9 @@ export function App() {
 
   const login = <ConnectionsPage pending={connections.pending} outcome={connections.outcome}
     openStudio={openStudio}
-    onBrowse={connections.stayHere} message={message} report={setMessage}
+    onBrowse={connections.stayHere} message={notice} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
-    onBack={servers.length ? () => { connections.stayHere(); setShowConnections(false); focusTerminal(); } : undefined}
+    onBack={servers.length ? () => { connections.stayHere(); setMessage(''); setShowConnections(false); focusTerminal(); } : undefined}
     onLocal={connectLocal} connect={connect} version={updates.version}
     actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>}/>;
 

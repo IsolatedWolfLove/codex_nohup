@@ -12,7 +12,7 @@ import { portForwardStore } from './port-forward-store';
 import type { mergePreset } from './workspace-presets';
 
 export interface OpenTerminal extends SavedTab { restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
-export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string }
+export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string; error?: string }
 
 export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined) {
   const [servers, setServers] = useState<ServerConnection[]>([]);
@@ -98,6 +98,13 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   const isCurrentConnection = useCallback((id: string, info: ConnectionInfo) =>
     mounted.current && connections.current.get(id) === info, []);
 
+  // The same server ID can reconnect while an old list request is in flight.
+  // Only publish a result for the exact connection that made the request.
+  const setSessionError = useCallback((info: ConnectionInfo, error?: string) => {
+    setServers(current => current.some(s => s.info === info && s.error !== error)
+      ? current.map(s => s.info === info ? { ...s, error } : s) : current);
+  }, []);
+
   function cancelRecovery(id: string) {
     const job = jobs.current.get(id);
     if (job) { job.cancel(); jobs.current.delete(id); }
@@ -125,6 +132,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: undefined } : t));
     try {
       const sessions = await desktop.listSessions(tab.connectionId);
+      setSessionError(info);
       await attach(input, info, [tab], sessions);
     } catch (error) {
       if (connections.current.get(tab.connectionId) === info) {
@@ -146,7 +154,8 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setServers(current => current.map(s => s.input.connectionId === id ? { ...s, info: null } : s));
     const run = async () => {
       if (job.cancelled) return;
-      const updateStatus = (status: string) => setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status } : s));
+      const updateStatus = (status: string, error?: string) =>
+        setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status, error } : s));
       const prefix = attempt ? `第 ${attempt + 1} 次重连` : '正在恢复';
       updateStatus(prefix + '…');
       let progress: ConnectionProgress | undefined;
@@ -162,14 +171,14 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         info = { ...await desktop.connect(input) };
       } catch (error) {
         if (job.cancelled) return;
-        report(`${input.alias || input.host}：${errorMessage(error)}`);
-        if (requiresManualRetry(errorMessage(error))) {
-          updateStatus('恢复已暂停，请手动重试');
+        const reason = errorMessage(error);
+        if (requiresManualRetry(reason)) {
+          updateStatus('恢复已暂停，请手动重试', reason);
           jobs.current.delete(id);
           return;
         }
         const delay = reconnectDelay(attempt++);
-        updateStatus(`${delay / 1000} 秒后重连`);
+        updateStatus(`${delay / 1000} 秒后重连`, reason);
         job.schedule(delay, run);
         return;
       } finally { unsubscribe(); }
@@ -188,9 +197,9 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       // The selected sidebar can use the reply immediately. Other servers
       // should get a fresh listing when the user eventually switches to them.
       if (state.current.selected === id) recoveredLists.current.set(info, sessions);
-      setServers(current => current.map(s => s.input.connectionId === id ? { input, info, status: '已连接' } : s));
+      setServers(current => current.map(s => s.input.connectionId === id
+        ? { input, info, status: '已连接', error: listError || undefined } : s));
       if (listError) {
-        report(listError);
         setTerminals(items => items.map(t => t.connectionId === id && !t.id ? { ...t, restoreError: listError } : t));
       } else {
         await attach(input, info, tabs.current.filter(t => t.connectionId === id && !t.id), sessions);
@@ -325,5 +334,5 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     }
   }
   return { view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, panes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
-    collapsedGroups, setCollapsedGroups, takeRecoveredList, isCurrentConnection, addServer, removeServer, recover, retryTab };
+    collapsedGroups, setCollapsedGroups, takeRecoveredList, isCurrentConnection, setSessionError, addServer, removeServer, recover, retryTab };
 }

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 800" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="ice" x1="30%" y1="0%" x2="90%" y2="65%">
+      <stop stop-color="#94faff" stop-opacity="0"/>
+      <stop offset=".94" stop-color="#7deaff" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#dcffff" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="72%" y1="92%" x2="24%" y2="5%">
+      <stop stop-color="#929bff" stop-opacity="0"/>
+      <stop offset=".95" stop-color="#bda6ff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#f4eaff" stop-opacity=".52"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ice)" d="M-2 810V-1h643C647 476 336 631-2 810Z"/>
+  <path fill="url(#iris)" d="M107 801Q370 235 1001 289V801Z"/>
+</svg>

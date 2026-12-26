@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState, type R
 import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
 import { bindButtonEffects } from './button-effects';
 import './button-effects.css';
+import './glass.css';
 
 const themes = [
   { value: 'auto', label: '自动', icon: Monitor },
@@ -11,8 +12,10 @@ const themes = [
 type Mode = typeof themes[number]['value'];
 const storageKey = 'nohop.theme';
 const effectsKey = 'nohop.buttonEffects';
-function readEffects() {
-  try { return localStorage.getItem(effectsKey) !== 'simple'; } catch { return true; }
+const glassKey = 'nohop.surface';
+type StyleKey = typeof glassKey | typeof effectsKey;
+function enabled(key: StyleKey) {
+  try { return localStorage.getItem(key) !== 'simple'; } catch { return true; }
 }
 function readMode(): Mode {
   try {
@@ -23,69 +26,85 @@ function readMode(): Mode {
 }
 
 const Appearance = createContext<{ mode: Mode; light: boolean; change: (value: Mode) => void;
-  effects: boolean; setEffects: (enabled: boolean) => void }>({
-  mode: 'auto', light: false, change: () => {}, effects: true, setEffects: () => {},
+  effects: boolean; glass: boolean; glassActive: boolean; setStyle: (key: StyleKey, value: string) => void }>({
+  mode: 'auto', light: false, change: () => {}, effects: true, glass: true, glassActive: false, setStyle: () => {},
 });
+
+function useMedia(query: string) {
+  const [media] = useState(() => window.matchMedia(query));
+  const [matches, setMatches] = useState(media.matches);
+  useLayoutEffect(() => {
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [media]);
+  return matches;
+}
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState(readMode);
-  const [effects, enable] = useState(readEffects);
-  const [system] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'));
-  const [dark, setDark] = useState(system.matches);
+  const [effects, setEffects] = useState(() => enabled(effectsKey));
+  const [glass, setGlass] = useState(() => enabled(glassKey));
+  const dark = useMedia('(prefers-color-scheme: dark)');
+  const opaque = useMedia('(forced-colors: active), (prefers-reduced-transparency: reduce)');
+  const reduced = useMedia('(prefers-reduced-motion: reduce)');
   const light = mode === 'light' || (mode === 'auto' && !dark);
+  const glassActive = glass && !opaque;
+  const animate = effects && !reduced && !opaque;
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
   }, [light]);
   useLayoutEffect(() => {
-    if (!effects) return;
-    const media = window.matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active), (prefers-reduced-transparency: reduce)');
-    let dispose: (() => void) | undefined;
-    function update() {
-      dispose?.();
-      document.documentElement.toggleAttribute('data-effects', !media.matches);
-      dispose = media.matches ? undefined : bindButtonEffects();
-    }
-    update();
-    media.addEventListener('change', update);
+    document.documentElement.toggleAttribute('data-glass', glassActive);
+    return () => document.documentElement.removeAttribute('data-glass');
+  }, [glassActive]);
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-effects', animate);
+    const dispose = animate ? bindButtonEffects() : undefined;
     return () => {
-      media.removeEventListener('change', update);
       document.documentElement.removeAttribute('data-effects');
       dispose?.();
     };
-  }, [effects]);
+  }, [animate]);
   useEffect(() => {
-    const update = () => setDark(system.matches);
     const sync = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) setMode(readMode());
-      if (event.key === effectsKey || event.key === null) enable(readEffects());
+      if (event.key === effectsKey || event.key === null) setEffects(enabled(effectsKey));
+      if (event.key === glassKey || event.key === null) setGlass(enabled(glassKey));
     };
-    update();
-    system.addEventListener('change', update);
     window.addEventListener('storage', sync);
-    return () => {
-      system.removeEventListener('change', update);
-      window.removeEventListener('storage', sync);
-    };
-  }, [system]);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   function change(value: Mode) {
     setMode(value);
     try { localStorage.setItem(storageKey, value); } catch { /* Session only. */ }
   }
-  function setEffects(enabled: boolean) {
-    enable(enabled);
-    try { localStorage.setItem(effectsKey, enabled ? 'enhanced' : 'simple'); } catch { /* Session only. */ }
+  function setStyle(key: StyleKey, value: string) {
+    if (key === effectsKey) setEffects(value !== 'simple');
+    else setGlass(value !== 'simple');
+    try { localStorage.setItem(key, value); } catch { /* Session only. */ }
   }
-  return <Appearance.Provider value={{ mode, light, change, effects, setEffects }}>{children}</Appearance.Provider>;
+  return <Appearance.Provider value={{ mode, light, change, effects, glass, glassActive, setStyle }}>{children}</Appearance.Provider>;
 }
 
-export const useLightTheme = () => useContext(Appearance).light;
+export function useTerminalAppearance() {
+  const { light, glassActive } = useContext(Appearance);
+  return { light, glassActive };
+}
 
-export function ButtonEffectsSetting() {
-  const { effects, setEffects } = useContext(Appearance);
-  return <label>按钮特效<select aria-label="按钮特效" value={effects ? 'enhanced' : 'simple'}
-    onChange={e => setEffects(e.target.value === 'enhanced')}>
-    <option value="enhanced">增强</option><option value="simple">简洁</option>
-  </select></label>;
+export function AppearanceSettings() {
+  const { effects, glass, setStyle } = useContext(Appearance);
+  return <>
+    <label>页面材质<select aria-label="页面材质" value={glass ? 'glass' : 'simple'}
+      onChange={e => setStyle(glassKey, e.target.value)}>
+      <option value="glass">液态玻璃</option><option value="simple">纯色</option>
+    </select></label>
+    <label>按钮特效<select aria-label="按钮特效" value={effects ? 'enhanced' : 'simple'}
+      onChange={e => setStyle(effectsKey, e.target.value)}>
+      <option value="enhanced">增强</option><option value="simple">简洁</option>
+    </select></label>
+  </>;
 }
 
 export function ThemePicker({ compact = false }: { compact?: boolean }) {

@@ -1,4 +1,4 @@
-import { ButtonEffectsSetting, ThemePicker } from './Appearance';
+import { AppearanceSettings, ThemePicker, useTerminalAppearance } from './Appearance';
 import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
 import { openTerminalFiles } from './terminal-attachments';
@@ -60,6 +60,7 @@ const layouts = [
 ] as const;
 
 export function TerminalTools(props: Tools) {
+  const { glassActive } = useTerminalAppearance();
   const [settings, setSettings] = useState(false);
   const [choosingLayout, setChoosingLayout] = useState(false);
   const LayoutIcon = layouts.find(([value]) => value === props.layout)![2];
@@ -94,7 +95,7 @@ export function TerminalTools(props: Tools) {
     {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
       <div className="settings">
         <ThemePicker/>
-        <ButtonEffectsSetting/>
+        <AppearanceSettings/>
         <div>终端字号<span className="stepper">
           <button className="icon" disabled={props.fontSize <= 10} aria-label="缩小字号" onClick={() => props.setFontSize(props.fontSize - 1)}><Minus size={15}/></button>
           <output>{props.fontSize} px</output>
@@ -107,7 +108,7 @@ export function TerminalTools(props: Tools) {
           <option value="auto">自动检测</option><option value="dom">DOM 兼容模式</option><option value="webgl">WebGL 加速</option>
         </select></label>
         <label>终端背景<select value={props.lowLatency ? 'solid' : 'image'} onChange={event => props.setLowLatency(event.target.value === 'solid')}>
-          <option value="solid">极速纯色</option><option value="image">晚霞壁纸</option>
+          <option value="solid">{glassActive ? '跟随页面' : '极速纯色'}</option><option value="image">晚霞壁纸</option>
         </select></label>
         {!props.lowLatency && <label>背景遮罩<input type="range" min="15" max="90" value={props.shade} onChange={event => props.setShade(Number(event.target.value))}/><output>{props.shade}%</output></label>}
         <CopySettings key={props.scope} scope={props.scope} server={props.server}/>

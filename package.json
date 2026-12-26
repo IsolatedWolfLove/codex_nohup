@@ -1,6 +1,6 @@
 {
   "name": "nohop-codex",
-  "version": "3.6.14",
+  "version": "3.6.15",
   "private": true,
   "homepage": "https://github.com/IsolatedWolfLove/codex_nohup",
   "description": "Persistent SSH terminal sessions for Linux and Windows",

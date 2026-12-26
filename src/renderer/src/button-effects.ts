@@ -1,29 +1,43 @@
-// Limit feedback to ordinary controls. In particular, keep xterm, selection
-// handles, drag targets, the window frame and destructive actions untouched.
-const controls = [
-  '.primary', '.secondary', '.icon', '.entry-points button', '.hero-actions button',
-  '.pin-host', '.filter-pins', '.host-view button', '.theme-setting button', '.layout-toolbar > button',
-  '.segments button', '.mobile-keys button', '.key-grid button', '.island-actions button', '.island-toggle',
-  '.workspace-studio nav button', '.map-path button', '.output-actions button',
-].join(',');
-
+// A session choice or retry can disappear in the same frame as the click.
+// Leave one light ring above the new page without delaying navigation.
 export function bindButtonEffects() {
   const running = new Map<HTMLButtonElement, Animation>();
+  let echo: HTMLElement | undefined;
+  function ripple(x: number, y: number) {
+    echo?.remove();
+    const ring = document.createElement('i');
+    ring.className = 'press-echo';
+    ring.setAttribute('aria-hidden', 'true');
+    ring.style.left = x + 'px';
+    ring.style.top = y + 'px';
+    ring.addEventListener('animationend', () => ring.remove());
+    ring.addEventListener('animationcancel', () => ring.remove());
+    document.body.appendChild(ring);
+    // Native modal dialogs sit above every z-index. A noninteractive manual
+    // popover keeps the ring visible through a form submit or dialog close.
+    if (document.activeElement?.closest('dialog[open]') && typeof ring.showPopover === 'function') {
+      ring.popover = 'manual';
+      ring.showPopover();
+    }
+    echo = ring;
+  }
   function press(event: MouseEvent) {
-    // Listen for click in capture so keyboard and pointer activation share one
-    // path. Never move the hit area between pointerdown and pointerup.
-    const button = event.target instanceof Element && event.target.closest('button');
-    if (!button || event.button || !button.matches(controls) ||
-        button.matches(':disabled, .danger, .wheel-trigger, [aria-disabled=true]') ||
-        button.closest('.window-controls, .drag-alert, [inert]') || !button.animate) return;
-    // Keyboard activation needs no synchronous layout measurement.
-    const rect = event.detail ? button.getBoundingClientRect() : undefined;
+    // Bubble so a cancelled tab drag or island drop cannot look like a click.
+    // The composed path survives React replacing the source view.
+    const button = event.composedPath().find(node => node instanceof HTMLButtonElement);
+    if (!(button instanceof HTMLButtonElement) || event.button || !button.animate ||
+        button.matches('.danger, .danger-action, .wheel-trigger, .sidebar-shade, [aria-disabled=true]') ||
+        button.closest('.window-controls, .drag-alert, .wheel-dial, .output-timeline, .xterm')) return;
+    const quick = button.closest('.mobile-keys, .key-grid, .segments');
+    // Keyboard activation and rapid shortcut taps need no layout read.
+    const rect = event.detail && !quick && button.isConnected ? button.getBoundingClientRect() : undefined;
+    if (event.detail && !quick) ripple(event.clientX, event.clientY);
+    if (!button.isConnected || (rect && !rect.width)) return;
     const origin = rect ? (event.clientX - rect.left) + 'px ' + (event.clientY - rect.top) + 'px' : '50% 50%';
     button.style.setProperty('--press-at', origin);
     button.dataset.pulse = '';
-    const large = button.matches('.island-toggle') || (rect?.width ?? 0) > 300;
-    const quick = button.closest('.mobile-keys, .key-grid, .segments');
-    const frames = large ? ['1', '.993', '1'] : quick ? ['1', '.92', '1.03', '1'] :
+    const large = button.matches('.island-toggle, .host-card, .studio-card, .row-main, .tab-select, [role=option]') || (rect?.width ?? 0) > 300;
+    const frames = large ? ['1', '.975 .925', '1.003 1.03', '1'] : quick ? ['1', '.92', '1.03', '1'] :
       ['1', '1.035 .89', '.971 1.065', '1.015 .979', '1'];
     const previous = running.get(button);
     previous?.cancel();
@@ -38,9 +52,10 @@ export function bindButtonEffects() {
       delete button.dataset.pulse;
     };
   }
-  document.addEventListener('click', press, true);
+  document.addEventListener('click', press);
   return () => {
-    document.removeEventListener('click', press, true);
+    document.removeEventListener('click', press);
+    echo?.remove();
     for (const animation of running.values()) animation.cancel();
   };
 }

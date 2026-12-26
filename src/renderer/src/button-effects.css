@@ -132,3 +132,33 @@
   }
   [data-effects] .studio-card { position: relative; }
 }
+
+/* Keep feedback on screen even if the original button disappears on click. */
+.press-echo {
+  pointer-events: none; position: fixed; z-index: 10000; width: 80px; height: 80px;
+  inset: auto; margin: -40px; padding: 0; overflow: visible; border-radius: 50%; border: 1.5px solid var(--press-light);
+  background: radial-gradient(closest-side, #fff7, transparent 65%, #aceaff40 94%, white);
+  box-shadow: inset 0 0 10px var(--press-light), 0 0 9px #6dcaff8c;
+  animation: echo-out 480ms cubic-bezier(.18,.61,.32,1) both;
+}
+@keyframes echo-out {
+  from { opacity: 1; transform: scale(.12); }
+  48% { opacity: .85; }
+  to { opacity: 0; transform: scale(1); }
+}
+[data-effects] :is(.row-main, .tab-select, .host-card, .switch-results button, .primary, .secondary, .icon):enabled:active {
+  background-color: color-mix(in srgb, var(--press-light) 23%, transparent);
+}
+[data-effects] button[data-pulse] .lucide-refresh-cw { animation: spin 380ms ease-out; }
+
+/* A second cue at the destination works for keyboard selection too. */
+[data-effects] .server-row { position: relative; }
+[data-effects] :is(.terminal-tab.active, .session-card.selected, .server-row.selected)::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(108deg, transparent 30%, #ffffff73, var(--press-light) 55%, transparent 70%) 140% 0 / 240% 100%;
+  opacity: 0; animation: selected-glint 560ms ease-out;
+}
+@keyframes selected-glint {
+  from { background-position: 140% 0; opacity: .7; }
+  to { background-position: -40% 0; opacity: 0; }
+}

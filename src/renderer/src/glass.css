@@ -1,0 +1,131 @@
+/* One shared landscape. Only the large foreground sheets sample it. Cards
+   and controls use a translucent fill and edge highlights, even in long lists. */
+:root[data-glass] {
+  --sky: #0b1830;
+  --aurora: linear-gradient(37deg, #125369, #182d54 49%, #46377b);
+  --sheet: #0c1a339e;
+  --frost: #13203ab0;
+  --lens: linear-gradient(124deg, #354e6a70, #16244262 52%, #28405868);
+  --recess: #05112970;
+  --tint: linear-gradient(118deg, #51c7ff47, #778bff35), #122540b0;
+  --rim: #c8eaff38;
+  --shine: #edfbff57;
+  --shadow: #030b202e;
+  --muted: #b3c4de;
+  --bevel: inset 0 1px 0 var(--shine), inset 1px 0 0 #ffffff12, inset 0 -1px 2px #83baff25;
+}
+:root[data-glass][data-theme=light] {
+  --sky: #ebf6ff;
+  --aurora: linear-gradient(37deg, #81e3f3, #afcfff 52%, #c6adff);
+  --sheet: #edf6ff80;
+  --frost: #f3f9ffce;
+  --lens: linear-gradient(124deg, #ffffffad, #ffffff5e 58%, #ecf8ff66);
+  --recess: #e9f4ff99;
+  --tint: linear-gradient(118deg, #66d5ff63, #b0bfff61), #ffffffac;
+  --rim: #ffffff94;
+  --shine: #fff;
+  --shadow: #25477a1f;
+  --muted: #415879;
+}
+:root[data-glass] :is(.workspace, .files-page, .connect-card, .detached-terminal:not(.with-wallpaper)) {
+  background: url('./assets/glass.svg') center / 100% 100% no-repeat, var(--aurora);
+}
+:root[data-glass] :is(.host-library, .session-launcher, .workspace > aside, .credential-modal, dialog[open]) {
+  border: 1px solid var(--rim);
+  background: linear-gradient(135deg, #ffffff17, transparent 40%, #93c5ff0a), var(--sheet);
+  box-shadow: var(--bevel), 0 12px 34px var(--shadow);
+}
+:root[data-glass] :is(.host-library, .session-launcher, .workspace.sidebar-open > aside, .credential-modal, dialog[open]) {
+  backdrop-filter: blur(12px) saturate(135%);
+}
+:root[data-glass] :is(dialog[open], .credential-modal, .workspace.sidebar-open > aside) {
+  background: var(--lens), var(--frost);
+}
+:root[data-glass] dialog[open] { border-radius: 20px; }
+:root[data-glass] dialog::backdrop { background: #05112e63; backdrop-filter: none; }
+
+/* Extend the hero under the host collection and fade out below the glass. */
+:root[data-glass] .connect-card {
+  position: relative; isolation: isolate; min-height: 100%; padding-bottom: 24px;
+  --fade: 24%;
+}
+:root[data-glass] .connect-card::before {
+  content: ''; position: absolute; inset: 0 0 auto; height: clamp(340px, 34.3vw, 560px);
+  z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, var(--sky), color-mix(in srgb, var(--sky) 85%, transparent) var(--fade), transparent 70%),
+    url('./assets/lookout.webp') 67% 44% / cover;
+  mask-image: linear-gradient(black 54%, transparent);
+}
+:root[data-glass] .connection-hero, :root[data-glass] .connection-hero::before { background: transparent; }
+:root[data-glass] .host-library {
+  margin-inline: max(6px, var(--gutter) - 24px);
+  padding: 20px 23px 24px; border-radius: 26px;
+}
+:root[data-glass] .host-tools { background: transparent; backdrop-filter: blur(9px); border-radius: 14px; }
+:root[data-glass] :is(.search-field, .host-view, .filter-pins, .segments, .workspace-studio > nav, .theme-setting > span) {
+  border-color: var(--rim); background: var(--recess); border-radius: 12px;
+  box-shadow: inset 0 1px 3px var(--shadow), 0 1px 0 var(--shine);
+}
+:root[data-glass] .search-field:focus-within { border-color: var(--accent); }
+:root[data-glass] :is(.host-item, .first-host, .studio-card, .mobile-keys button, .secondary),
+:root[data-glass] .app-dialog :is(input:not([type=checkbox], [type=range]), select, textarea) {
+  background: var(--lens); border-color: var(--rim);
+  box-shadow: var(--bevel), 0 4px 12px var(--shadow);
+}
+:root[data-glass] .app-dialog :is(input, select, textarea):focus { border-color: var(--accent); }
+:root[data-glass] .host-grid .host-item { border-radius: 18px; }
+:root[data-glass] :is(.host-icon, .server-icon) {
+  box-shadow: inset 0 1px 1px var(--shine), 0 2px 6px var(--shadow);
+  background-image: linear-gradient(140deg, #90ecff38, transparent, #9d82ff24);
+}
+:root[data-glass] .host-item:is(:hover, :focus-within, .connecting),
+:root[data-glass] :is(.secondary, .mobile-keys button, .filter-pins):enabled:hover {
+  background: var(--lens), var(--sheet); border-color: var(--accent);
+}
+:root[data-glass] :is(.host-view button, .filter-pins, .segments button, .theme-setting button)[aria-pressed=true] {
+  background: var(--tint); box-shadow: var(--bevel);
+}
+
+/* Keep the terminal grid, wallpaper and glyph layers at their original size.
+   In particular there is no blur filter on any scrolling terminal surface. */
+:root[data-glass] :is(.terminal-area, .workspace-start) { background: transparent; }
+:root[data-glass] :is(.window-controls, .tab-bar, .layout-toolbar, .pane-title, .mobile-keys, .status, .files-header) {
+  background: var(--lens), var(--sheet); border-color: var(--rim);
+  box-shadow: inset 0 1px var(--rim);
+}
+:root[data-glass] .window-controls { background-color: var(--sky); }
+:root[data-glass] .workspace > aside { border-radius: 0 20px 20px 0; }
+:root[data-glass] .session-launcher { border-radius: 24px; padding: 22px; }
+:root[data-glass] .session-launcher .switch-results {
+  border-color: var(--rim); border-radius: 15px; background: var(--lens);
+}
+:root[data-glass] :is(.session-card, .server-row, .terminal-tab, .switch-results button):hover {
+  background: var(--lens);
+}
+:root[data-glass] :is(.server-row.selected, .session-card.selected, .terminal-tab.active, .focused .pane-title,
+  .search-field:focus-within + .switch-results button[aria-selected=true]) {
+  background: var(--tint);
+  box-shadow: var(--bevel), inset 0 0 0 1px #80ccff70, 0 3px 10px var(--shadow);
+}
+:root[data-glass] :is(.empty-pane, .terminal-empty, .files-content) { background: var(--sheet); }
+:root[data-glass] body.low-latency .workspace .terminal-host,
+:root[data-glass] .detached-terminal:not(.with-wallpaper) .terminal-host {
+  background: color-mix(in srgb, var(--terminal) 79%, transparent);
+  border-radius: 10px; box-shadow: var(--bevel), inset 0 0 0 1px var(--rim);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root[data-glass] :is(dialog[open], .credential-modal, .workspace.sidebar-open > aside, .host-tools, .session-launcher) {
+    background: var(--surface);
+  }
+}
+
+@media (max-width: 760px) {
+  :root[data-glass] .connect-card::before { --fade: 43%; height: 276px; background-position-x: 0, 76%; }
+  :root[data-glass] .host-library { padding: 14px 9px; border-radius: 20px; }
+  :root[data-glass] .workspace-start { padding-inline: 10px; }
+  :root[data-glass] .session-launcher { padding: 14px 10px; border-radius: 18px; }
+}
+@media (max-width: 420px) {
+  :root[data-glass] .host-library { margin-inline: 4px; padding-inline: 7px; }
+}
