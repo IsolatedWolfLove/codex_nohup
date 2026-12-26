@@ -6,8 +6,10 @@ import { KeyManager } from './KeyManager';
 import { desktop } from './desktop-api';
 import { errorMessage } from './error-message';
 import type { ConnectionOutcome, PendingConnection } from './PendingConnections';
+import type { StudioPage } from './WorkspaceStudio';
 
 interface Props {
+  openStudio?: (page: StudioPage) => void;
   busy?: boolean;
   pending?: PendingConnection[];
   outcome?: ConnectionOutcome;
@@ -24,7 +26,7 @@ interface Props {
 
 const isAndroid = import.meta.env.MODE === 'android';
 
-export function ConnectionsPage({ busy = false, pending, outcome, onBrowse, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
+export function ConnectionsPage({ busy = false, pending, outcome, openStudio, onBrowse, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [keys, setKeys] = useState<SSHKeyInfo[]>([]);
   const [dialog, setDialog] = useState<'manual' | 'add' | 'keys' | 'config'>();
@@ -90,6 +92,7 @@ export function ConnectionsPage({ busy = false, pending, outcome, onBrowse, mess
 
   return <main className={`login-shell ${onBack ? 'connection-overlay' : ''}`}>
     <ConnectionCenter key={savedAlias} hosts={hosts} busy={busy || saving} loading={loading} message={dialog === 'manual' ? '' : message}
+      openStudio={openStudio}
       pending={pending} outcome={outcome} connectedAliases={connectedAliases}
       firstHostForm={<AddHost keys={keys} disabled={busy} onSaving={setSaving} saved={afterSave}/>}
       configError={configError} onReload={loadHosts}

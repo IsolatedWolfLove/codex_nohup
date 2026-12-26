@@ -18,7 +18,7 @@ export function Dialog({ title, children, close, busy, className = '', focusInpu
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} className={`app-dialog ${className}`} aria-label={title} onCancel={event => {
-    event.preventDefault();
+    event.preventDefault(); event.stopPropagation();
     if (!busy) close();
   }}>
     <header><h2>{title}</h2><button className="icon" disabled={busy} aria-label="关闭" onClick={close}><X size={18}/></button></header>

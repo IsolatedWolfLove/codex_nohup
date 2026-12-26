@@ -212,7 +212,7 @@ export async function runCopyTests(surface: HTMLElement) {
 
     copies.length = sent.length = 0;
     item.backend = 'tmux';
-    desktop.terminalSnapshot = async () => 'alpha beta gamma\n中文测试';
+    desktop.terminalSnapshot = async () => 'alpha beta gamma\n中文测试\n$ npm test\nerror: missing file\n$ pwd\n/work';
     await output('\x1b[?1049h\x1b[Hbefore redraw\x1b[?1002h\x1b[?1006h');
     screen.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
     for (let n = 0; n < 10; n++) {
@@ -256,10 +256,30 @@ export async function runCopyTests(surface: HTMLElement) {
     copyButton.click();
     await frame();
     check(copies.at(-1) === 'alpha beta', 'A finger drag should not be replaced by a tap after release');
-    item.backend = 'local';
-    touchMode.querySelector<HTMLButtonElement>('header .icon')!.click();
-    await frame();
     scenarios.push('Touch drag, reverse native selection and clipboard buttons in tmux history');
+
+    const clickHistory = async (selector: string) => {
+      document.querySelector<HTMLButtonElement>(selector)!.click();
+      await frame();
+    };
+    await clickHistory('.copy-mode [aria-label="历史回放"]');
+    for (let n = 0; n < 60 && !document.querySelector('.output-history[open]'); n++) await frame();
+    await clickHistory('.output-history button.bad');
+    check(document.querySelector('.output-log .current')?.textContent?.includes('missing file'), 'The marker must seek to the error');
+    await clickHistory('.output-log + .output-actions button:last-child');
+    await frame();
+    check(window.getSelection()?.toString() === 'error: missing file' && !copyButton.disabled && !sent.length,
+      'Locating history must select the original text without sending input');
+    scenarios.push('History markers return to an actionable tmux selection');
+
+    await clickHistory('.copy-mode [aria-label="命令卡片"]');
+    await clickHistory('.command-list article:first-child button:last-child');
+    check(!sent.length && document.querySelector<HTMLInputElement>('[aria-label="待执行命令"]')?.value === 'pwd',
+      'Previewing a detected command must not run it');
+    await clickHistory('.output-history dialog[open] footer .secondary');
+    check(sent.join('') === 'pwd' && !document.querySelector('.copy-mode[open]'), 'Insert must not append Enter or duplicate input');
+    item.backend = 'local';
+    scenarios.push('Command cards require confirmation before sending text and support insert without Enter');
 
     copies.length = sent.length = 0;
     await output('\x1b[Hstart redraw');

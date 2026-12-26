@@ -6,6 +6,8 @@ import type { TerminalEvent, TerminalScrollState } from '../../shared/contracts'
 import { desktop } from './desktop-api';
 import { errorMessage } from './error-message';
 import { MobileKeys } from './MobileKeys';
+import { registerPreview } from './terminal-previews';
+import { bufferPoint } from './terminal-copy';
 import type { FileAction } from './remote-paths';
 import { bindTerminalAlerts } from './terminal-alerts';
 import { bindTerminalGraphics } from './terminal-graphics';
@@ -48,12 +50,13 @@ interface TerminalViewProps {
   renderer?: RendererMode;
   predictionEnabled: boolean;
   onFocus: () => void;
+  onToggleFocus?: () => void;
   onFile?: FileAction;
 }
 
 export function TerminalView({
   item, server, scope, active, focused, fontSize = 14, lowLatency = true,
-  renderer = 'auto', predictionEnabled, onFocus, onFile,
+  renderer = 'auto', predictionEnabled, onFocus, onFile, onToggleFocus,
 }: TerminalViewProps) {
   const light = useLightTheme();
   const surface = useRef<HTMLDivElement>(null);
@@ -90,6 +93,7 @@ export function TerminalView({
     const view = crypto.randomUUID();
     const addon = new FitAddon();
     instance.loadAddon(addon); instance.open(surface.current);
+    const unregister = registerPreview(item.id, instance);
     const visible = () => activeRef.current && document.visibilityState === 'visible';
     const rendererControl = bindTerminalGraphics(instance, visible, () => fit.current?.());
     graphics.current = rendererControl.update;
@@ -168,6 +172,7 @@ export function TerminalView({
     window.addEventListener('focus', scheduleFit);
     return () => {
       disposed = true;
+      unregister();
       cancelAnimationFrame(frame);
       layout.dispose();
       rendering.dispose();
@@ -207,14 +212,21 @@ export function TerminalView({
   }, [active, focused, renderer, item.id]);
   return <div className={`terminal-host ${active ? 'active' : ''}${scrollState.lines ? ' has-history' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
     <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target
+      onDoubleClick={e => {
+        const t = terminal.current;
+        if (!onToggleFocus || !t || e.button !== 0 || t.modes.mouseTrackingMode !== 'none' || t.buffer.active.type === 'alternate') return;
+        const { col, row } = bufferPoint(t, e.clientX, e.clientY);
+        if (t.buffer.active.getLine(row)?.translateToString(true, col).trim() === '') {
+          t.clearSelection(); onToggleFocus();
+        }
+      }}
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
     {import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
-    <MobileKeys send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
-      {active &&
-        <TerminalAttachments terminalId={item.id} target={server + ' · ' + tabDescription(item)} focused={focused}
-          local={!!item.local} mobile={import.meta.env.MODE === 'android'} ready={inputReady} disabled={!!imageProgress}
-          insert={insert}/>}
-    </MobileKeys>
+    {active && <MobileKeys send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
+      <TerminalAttachments terminalId={item.id} target={server + ' · ' + tabDescription(item)} focused={focused}
+        local={!!item.local} mobile={import.meta.env.MODE === 'android'} ready={inputReady} disabled={!!imageProgress}
+        insert={insert}/>
+    </MobileKeys>}
     <div className="terminal-scroll-track">
       <input className="terminal-scrollbar" type="range" min={0} max={Math.max(1, scrollState.lines)} step={1}
         value={scrollState.position} disabled={scrollState.lines === 0} aria-label="终端滚动条" aria-orientation="vertical"

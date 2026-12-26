@@ -200,6 +200,12 @@ export function useTerminalClipboard(
       <button role="menuitem" onClick={() => { setSnapshot(menu.snapshot); setMenu(null); }}>进入复制模式</button>
     </div>, document.body)}
     {snapshot && <CopyMode snapshot={snapshot} title={server + ' · ' + tabDescription(item)} tmuxId={item.backend === 'tmux' ? item.id : undefined} onFile={onFile}
+      run={(command, enter) => {
+        setSnapshot(null);
+        insert(command);
+        if (enter) terminal.current?.input('\r', true);
+        restoreFocus();
+      }}
       options={options} copy={copy} notice={notice} close={() => {
         setSnapshot(null);
         if (!snapshot.touch && import.meta.env.MODE !== 'android') restoreFocus();

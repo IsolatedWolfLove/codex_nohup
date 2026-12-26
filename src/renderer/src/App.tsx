@@ -3,7 +3,7 @@ import { WorkspaceIsland } from './LiveIsland';
 import { PendingConnections, usePendingConnections } from './PendingConnections';
 import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
-import type { PaneBox } from './panes';
+import { dropPane, type PaneBox } from './panes';
 import { SessionList, SessionSwitcher, WorkspaceStart } from './SessionSwitcher';
 import { Dialog, TerminalTools } from './TerminalTools';
 import { groupTabs, serverKey, suggestSessionName, tabDescription, tabLabel, updateTab } from './workspace';
@@ -17,8 +17,8 @@ import { detachTerminal, syncDetached } from './native-runtime';
 import { RemotePathInput } from './RemotePathInput';
 import { sessionDirectory } from './path-completion';
 import { homePath } from './directory-requests';
-import { PortForwards } from './PortForwards';
-import { ResourceMonitor } from './ResourceMonitor';
+import { deferred } from './Deferred';
+import type { StudioPage } from './WorkspaceStudio';
 import type { FileLocation } from './FileBrowser';
 import { FilePage } from './FilePage';
 import { TransferButton, TransferCenter, transferServer, useTransfers } from './TransferCenter';
@@ -30,12 +30,17 @@ import { useWorkspace, type OpenTerminal } from './use-workspace';
 import { useTerminalSettings } from './use-terminal-settings';
 import { estimateTerminalGrid } from './terminal-layout';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowUpRight, Ellipsis, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, Ellipsis, LayoutGrid, Maximize, Minimize, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession } from '../../shared/contracts';
 import { errorMessage } from './error-message';
 import { Latency } from './LatencyIndicator';
 import { openTerminalFiles, quotePaths } from './terminal-attachments';
 import { TerminalPane } from './TerminalPane';
+
+const Studio = deferred(() => import('./WorkspaceStudio').then(m => m.WorkspaceStudio));
+const Monitor = deferred(() => import('./ResourceMonitor').then(m => m.ResourceMonitor));
+const Forwards = deferred(() => import('./PortForwards').then(m => m.PortForwards));
+const splitAxis = () => window.innerWidth < 720 ? 'rows' : 'columns';
 
 function paneStyle({ x, y, width, height }: PaneBox) {
   return { left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` };
@@ -65,6 +70,9 @@ export function App() {
   const showTransfers = () => setTransfersOpen(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [studio, showStudio] = useState<StudioPage>();
+  const [zen, setZen] = useState(false);
+  const pinch = useRef(0);
   const [creating, setCreating] = useState<{ slot: number }>();
   const [switching, setSwitching] = useState<{ slot?: number }>();
   const { fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
@@ -73,7 +81,7 @@ export function App() {
   const estimateGrid = useCallback(() => estimateTerminalGrid(stackRef.current), []);
   const [message, setMessage] = useState('');
   const { servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
-    layout, setLayout, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
+    view, showView, applyPreset, layout, setLayout, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
     takeRecoveredList, isCurrentConnection, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
@@ -105,7 +113,11 @@ export function App() {
   const [toolsShown, setToolsShown] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
   const activity = useActivity(servers, terminals, showConnections || fileServer || forwardServer || (active && detached.has(active.key)) ? undefined : active?.id,
-    item => { setFileServer(null); setForwardServer(null); setShowConnections(false); activate(item); }, setMessage);
+    (item, target) => {
+      setFileServer(null); setForwardServer(null); setShowConnections(false);
+      if (target === undefined || detached.has(item.key)) activate(item);
+      else { showView(dropPane(view, item.key, target, splitAxis())); focusTerminal(); }
+    }, setMessage);
   const [busy, setBusy] = useState(false);
   const directoryRequest = useRef(0);
   const [readingDirectory, setReadingDirectory] = useState(false);
@@ -211,6 +223,22 @@ export function App() {
     selectTab(item.key, slot);
     focusTerminal();
   }
+  function toggleZen() {
+    setZen(old => !old); focusTerminal();
+  }
+  function openStudio(page: StudioPage) {
+    setSidebarOpen(false);
+    stackRef.current?.querySelector<HTMLTextAreaElement>('.focused textarea')?.blur();
+    showStudio(page);
+  }
+  function dismissStudio() {
+    showStudio(undefined); focusTerminal();
+  }
+  function touchDistance(e: React.TouchEvent) {
+    const a = e.touches[0], b = e.touches[1];
+    return e.touches.length === 2 ? Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) : 0;
+  }
+  useEffect(() => { if (!terminals.length) setZen(false); }, [terminals.length]);
   function startSession(directory?: string, slot = focusedId) {
     if (!canCreate) return;
     const initial = typeof directory === 'string' ? directory : '';
@@ -241,7 +269,8 @@ export function App() {
       if (dismiss) {
         event.preventDefault(); event.stopPropagation(); setSidebarOpen(false); focusTerminal(); return;
       }
-      if (event.code === 'KeyT' && canCreate) startSession();
+      if (event.code === 'KeyO') openStudio('tabs');
+      else if (event.code === 'KeyT' && canCreate) startSession();
       else if (event.code === 'KeyP') { setSidebarOpen(false); setSwitching({}); }
       else return;
       event.preventDefault(); event.stopPropagation();
@@ -328,6 +357,7 @@ export function App() {
   }
 
   const login = <ConnectionsPage pending={connections.pending} outcome={connections.outcome}
+    openStudio={openStudio}
     onBrowse={connections.stayHere} message={message} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
     onBack={servers.length ? () => { connections.stayHere(); setShowConnections(false); focusTerminal(); } : undefined}
@@ -398,8 +428,10 @@ export function App() {
     if (!openTerminalFiles(id, paths)) setMessage('目标会话暂不可用，未插入文件路径');
   }
   const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
-    className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
-    {!covered && !sidebarOpen && <WorkspaceIsland pending={connections.pending} outcome={connections.outcome}
+    className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed || zen ? 'collapsed' : ''} ${zen ? 'zen' : ''}`}>
+    {zen && !covered && <button className="exit-zen" aria-label="退出专注模式" title="退出专注模式" onClick={toggleZen}><Minimize size={17}/></button>}
+    {!covered && !sidebarOpen && !zen && <WorkspaceIsland pending={connections.pending} outcome={connections.outcome}
+      focus={active ? toggleZen : undefined} overview={() => openStudio('tabs')}
       server={serverName} serverId={remote ? selected! : undefined} session={active && tabLabel(active)}
       panes={panes.length} online={!!connected} message={message || sessionStatus} queue={queue} transfers={showTransfers} activity={activity}
       switchSession={() => setSwitching({})} connect={showConnectionCenter}/>}
@@ -439,6 +471,7 @@ export function App() {
           </Fragment>;
         })}</nav>
         <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
+        <button className="icon" title="会话总览 (Ctrl+Shift+O)" aria-label="会话总览" onClick={() => openStudio('tabs')}><LayoutGrid size={17}/></button>
         <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching({})}><Search size={16}/><span>切换会话</span><kbd>Ctrl ⇧ P</kbd></button>
         <button type="button" className="icon compact-toggle" aria-label="工具和连接状态" aria-expanded={toolsShown}
           title={message || server?.status} onClick={() => setToolsShown(value => !value)}>
@@ -453,7 +486,12 @@ export function App() {
         files={() => setFileServer({ server: transferServer(server!), tab: active })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
         fontSize={fontSize} setFontSize={setFontSize} shade={wallpaperShade} setShade={setWallpaperShade}
         renderer={renderer} setRenderer={setRenderer} lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
-      <div ref={stackRef} className={`terminal-stack layout-${layout}`}>
+      <div ref={stackRef} className={`terminal-stack layout-${layout}`}
+        onTouchStartCapture={e => { pinch.current = touchDistance(e); }}
+        onTouchMoveCapture={e => {
+          if (!pinch.current || e.touches.length !== 2 || covered || studio) return;
+          if (pinch.current - touchDistance(e) > 46) { pinch.current = 0; openStudio('tabs'); }
+        }}>
         <div className="pane-canvas" style={{
           '--pane-cols': Math.max(...panes.map(p => 1 / p.width)),
           '--pane-rows': Math.max(...panes.map(p => 1 / p.height)),
@@ -463,7 +501,8 @@ export function App() {
             const focused = active?.key === item.key;
             const visible = !!pane && (layout !== 'single' || focused);
             const title = serverLabel(item.connectionId) + ' · ' + tabDescription(item);
-            return <div key={item.key} style={pane && paneStyle(pane)} className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''}`}>
+            return <div key={item.key} style={pane && paneStyle(pane)} data-pane-id={pane?.id}
+              className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''} ${activity.signals[item.id]?.phase === 'waiting' ? 'ai-waiting' : ''}`}>
               {pane && layout !== 'single' && <div className="pane-title">
                 <button className="pane-name" title={title} onClick={() => activate(item)}>
                   <span className="pane-server">{serverLabel(item.connectionId)} · </span>{tabLabel(item)}{activity.signals[item.id] && ' · ' + activityLabel(activity.signals[item.id])}
@@ -476,7 +515,7 @@ export function App() {
               </div>}
               {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
                 : item.id ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
-                  predictionEnabled={predictionAllowed(item)}
+                  predictionEnabled={predictionAllowed(item)} onToggleFocus={toggleZen}
                   onFile={item.local ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => selectTab(item.key)}/>
                   : <div className="terminal-empty">{item.restoreError ? <>
                     <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
@@ -485,7 +524,7 @@ export function App() {
             </div>;
           })}
           {layout !== 'single' && panes.map((pane, index) => pane.key === null &&
-            <section key={pane.id} style={paneStyle(pane)} aria-label={`空分屏 ${index + 1}`}
+            <section key={pane.id} data-pane-id={pane.id} style={paneStyle(pane)} aria-label={`空分屏 ${index + 1}`}
               className={`terminal-pane visible empty-pane ${pane.id === focusedId ? 'focused' : ''}`}>
               <div className="pane-title">
                 <button className="pane-name" onClick={() => { focusPane(pane.id); focusTerminal(); }}>选择会话</button>
@@ -505,6 +544,7 @@ export function App() {
       <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${sessionStatus}`}</span>
         {remote && selected && <Latency id={selected}/>}
         <TransferButton queue={queue} open={showTransfers}/>
+        <button className="icon zen-control" aria-label="专注模式" title="专注模式 · 双击终端空白处" disabled={!active} onClick={toggleZen}><Maximize size={14}/></button>
         <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>
         {updates.button}
       </div>
@@ -530,7 +570,18 @@ export function App() {
     {switching && <SessionSwitcher pane={switching.slot !== undefined} choices={sessionChoices(switching.slot)} close={() => { setSwitching(undefined); focusTerminal(); }}/>}
   </main>;
   return <>
-    {forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name}
+    {studio && <Studio initial={studio} servers={servers} terminals={terminals} selected={selected} view={view}
+      collapsedGroups={collapsedGroups} detached={detached} signals={activity.signals} pending={!!connections.pending.length}
+      close={dismissStudio} dismiss={dismissStudio}
+      visit={tab => { dismissStudio(); setShowConnections(false); activate(tab); }}
+      arrange={next => { dismissStudio(); setShowConnections(false); showView(next); }}
+      selectHost={id => { dismissStudio(); setShowConnections(false); selectServer(id);
+        const target = servers.find(s => s.input.connectionId === id);
+        if (target && !target.info) recover(target.input);
+      }}
+      connectHost={alias => { dismissStudio(); void connect({ connectionId: crypto.randomUUID(), alias, host: alias, port: 22, username: '', authMethod: 'auto' }); }}
+      applyPreset={plan => { dismissStudio(); setShowConnections(false); setZen(false); setMessage(''); applyPreset(plan); }}/>}
+    {forwardServer && <Forwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name} dismiss={() => setForwardServer(null)}
       onBack={() => { setForwardServer(null); focusTerminal(); }}/>}
     {fileServer && <FilePage key={fileServer.server.id} location={fileServer} queue={queue} showTransfers={showTransfers}
       targets={fileTargets} onAttach={attachRemoteFiles}
@@ -540,7 +591,7 @@ export function App() {
       {servers.length > 0 && workspace}{(servers.length === 0 || showConnections) && login}
     </div>
     {transfersOpen && <TransferCenter queue={queue} close={() => { setTransfersOpen(false); if (!fileServer) focusTerminal(); }}/>}
-    {monitoring && <ResourceMonitor id={monitorId} name={serverName} close={() => { setMonitorId(undefined); focusTerminal(); }}/>}
+    {monitoring && <Monitor id={monitorId} name={serverName} dismiss={() => setMonitorId(undefined)} close={() => { setMonitorId(undefined); focusTerminal(); }}/>}
     <CredentialPrompt report={setMessage}/>
     {updates.dialog}
   </>;

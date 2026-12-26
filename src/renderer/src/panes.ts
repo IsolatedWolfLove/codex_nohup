@@ -104,3 +104,15 @@ export function restorePanes(saved: unknown, active: string | null, keys: Map<st
   const focus = panes.find(p => p.id === saved.focus) ?? panes.find(p => p.key === active) ?? panes[0];
   return { root, focus: focus.id };
 }
+
+// Dropping an already visible session swaps the slots instead of duplicating it.
+export function dropPane(view: PaneView, key: string, target: number, axis: 'rows' | 'columns'): PaneView {
+  const destination = leaves(view.root).find(p => p.id === target);
+  if (!destination) return view;
+  if (destination.key === key) return { ...view, focus: target };
+  if (destination.key && paneLayout(view) === 'single') return selectPane(changeLayout(view, axis), key);
+  return {
+    root: edit(view.root, p => p.id === target ? { ...p, key } : p.key === key ? { ...p, key: destination.key } : p)!,
+    focus: target,
+  };
+}

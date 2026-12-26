@@ -255,3 +255,35 @@ html.android .terminal-scroll-error { bottom: 48px; }
 .attach-remote select { min-width: 0; width: 100%; }
 .detached-heading { gap: 6px; }
 .detached-heading strong { margin-right: auto; }
+
+/* Preserve the xterm subtree and fit once at the final dimensions. */
+body:not(.custom-frame) .status .zen-control { display:none; }
+body #root .workspace.zen .terminal-area { grid-template-rows:minmax(0,1fr); }
+body .workspace.zen .terminal-area > :is(.tab-bar,.layout-toolbar,.status) { display:none; }
+.workspace.zen > .exit-zen {
+  position:absolute; z-index:20; right:14px; top:6px; width:35px; height:35px; border-radius:50%;
+  background:var(--raised); color:var(--muted); border:1px solid var(--edge); opacity:.7;
+  display:grid; place-items:center;
+}
+body.custom-frame .workspace.zen > .exit-zen {
+  top:-31px; left:calc(50% - 18px); height:29px; border-radius:11px; --wails-draggable:no-drag;
+}
+body:not(.custom-frame) .workspace.zen > .exit-zen { top:auto; bottom:5px; right:5px; }
+body:not(.custom-frame) .workspace.zen .mobile-keys { right:45px; }
+.workspace.zen > .exit-zen:hover { opacity:1; }
+.terminal-pane.ai-waiting::after,.terminal-pane.alert-target::after {
+  content:""; position:absolute; inset:0; z-index:12; pointer-events:none;
+  box-shadow:inset 0 0 0 2px #b386ed, inset 0 0 16px #a974f842;
+}
+.terminal-pane.alert-target::after { background:#54ecca20; box-shadow:inset 0 0 0 3px #5bdccb; }
+.live-island[data-draggable=true]:not(.expanded) .island-toggle,.island-notice { cursor:grab; touch-action:none; }
+.live-island.drag-alert::after {
+  content:"松开在此分屏打开"; pointer-events:none; position:absolute; top:0; left:50%; white-space:nowrap; padding:7px 12px;
+  color:#ffdda1; background:#101828; border:1px solid #efb775; border-radius:22px;
+  transform:translate(calc(var(--drop-x) - 50%), calc(var(--drop-y) - 55px));
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes waiting-edge { to { opacity:.34; } }
+  .terminal-pane.visible.ai-waiting:not(.alert-target)::after { animation:waiting-edge 1.5s ease-in-out 6 alternate; }
+  .workspace.zen > .exit-zen,.workspace.zen .terminal-stack { animation:reveal var(--enter); }
+}

@@ -9,6 +9,7 @@ import type { ConnectInput, ConnectionInfo, ConnectionProgress, PersistentSessio
 import { changeLayout, focusedPane, leaves, paneBoxes, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
 import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
 import { portForwardStore } from './port-forward-store';
+import type { mergePreset } from './workspace-presets';
 
 export interface OpenTerminal extends SavedTab { restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
 export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string }
@@ -301,6 +302,28 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     removeTabs(new Set(tabs.current.filter(t => t.connectionId === id).map(t => t.key)), id);
     await desktop.disconnect(id);
   }
-  return { servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, panes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
+  function applyPreset(plan: ReturnType<typeof mergePreset>) {
+    setTerminals(plan.all);
+    setCollapsedGroups(plan.collapsedGroups);
+    setSelected(plan.selected);
+    updateView(plan.view);
+    if (plan.fresh.length) {
+      setServers(old => [...old, ...plan.fresh.map(input => ({ input, info: null, status: '等待恢复…' }))]);
+      plan.fresh.forEach(recover);
+    }
+    for (const { input, info } of servers) {
+      if (!info) {
+        if (plan.reconnect.has(input.connectionId)) recover(input);
+        continue;
+      }
+      const batch = plan.missing.filter(t => t.connectionId === input.connectionId);
+      if (!batch.length) continue;
+      void desktop.listSessions(input.connectionId).then(list => attach(input, info, batch, list)).catch(error => {
+        if (!isCurrentConnection(input.connectionId, info)) return;
+        setTerminals(items => items.map(t => !t.id && batch.some(b => b.key === t.key) ? { ...t, restoreError: errorMessage(error) } : t));
+      });
+    }
+  }
+  return { view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, panes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
     collapsedGroups, setCollapsedGroups, takeRecoveredList, isCurrentConnection, addServer, removeServer, recover, retryTab };
 }

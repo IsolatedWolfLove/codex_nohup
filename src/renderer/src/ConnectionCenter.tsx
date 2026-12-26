@@ -6,8 +6,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FilePenLine, KeyRound, LayoutGrid, List,
   LoaderCircle, Network, Pin, Plus, RefreshCw, Search, Server, SquareTerminal, X, Zap } from 'lucide-react';
 import type { SSHHost } from '../../shared/contracts';
+import type { StudioPage } from './WorkspaceStudio';
 
 interface Props {
+  openStudio?: (page: StudioPage) => void;
   updateButton?: ReactNode;
   firstHostForm?: ReactNode;
   connectedAliases?: Set<string>;
@@ -202,12 +204,16 @@ export function ConnectionCenter(props: Props) {
   return <section className="connect-card">
     <LiveIsland pending={pending} outcome={props.outcome} autoExpand
       summary={{ icon: SquareTerminal, title: '连接中心', detail: loading ? '读取中' : hosts.length + ' 台主机', tone: 'idle' }}>
-      {close => <div className="island-actions">
+      {close => <><div className="island-actions">
         {populated && <button onClick={() => { close(); search.current?.focus(); search.current?.select(); }}><Search size={15}/>搜索主机</button>}
         <button disabled={busy} onClick={() => { close(); props.onManual(); }}><Zap size={15}/>快速连接</button>
         {onBack ? <button onClick={() => { close(); onBack(); }}><ArrowLeft size={15}/>工作区</button>
           : <button disabled={busy} onClick={() => { close(); onEdit(); }}><FilePenLine size={15}/>编辑配置</button>}
-      </div>}
+      </div>
+      {props.openStudio && <div className="island-actions">
+        <button onClick={() => { close(); props.openStudio?.('map'); }}><Network size={15}/>服务器星图</button>
+        <button onClick={() => { close(); props.openStudio?.('layouts'); }}><LayoutGrid size={15}/>工作区快照</button>
+      </div>}</>}
     </LiveIsland>
     <ConnectionHeader {...props}/>
     <section className="host-library" aria-label="SSH 主机">

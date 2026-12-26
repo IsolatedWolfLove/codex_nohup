@@ -1,3 +1,4 @@
+import './resources.css';
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network, RefreshCw, SquareActivity } from 'lucide-react';
 import type { ResourceSample } from '../../shared/contracts';

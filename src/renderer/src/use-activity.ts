@@ -11,7 +11,7 @@ export const monitorKey = (server: ServerConnection) => 'nohop.ai.enabled.' + JS
 ]);
 
 export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], current: string | undefined,
-  visit: (tab: OpenTerminal) => void, report: (message: string) => void) {
+  visit: (tab: OpenTerminal, target?: number) => void, report: (message: string) => void) {
   const [prefs, setPrefs] = useState(preferences);
   const [records, setRecords] = useState<Notice[]>([]);
   const [signals, setSignals] = useState<Record<string, Activity>>({});
@@ -62,11 +62,11 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     const timer = setTimeout(() => setToast(undefined), 5600);
     return () => clearTimeout(timer);
   }, [toast]);
-  function open(id: string) {
+  function open(id: string, target?: number) {
     const tab = live.current.tabs.find(t => t.id && t.id === id);
     setToast(undefined);
     setRecords(list => list.map(n => n.id === id ? { ...n, unread: false } : n));
-    if (tab) live.current.visit(tab);
+    if (tab) live.current.visit(tab, target);
     else live.current.report('该终端已关闭或重新连接');
   }
   function receive(id: string, tool: Tool, phase: Phase) {
@@ -112,7 +112,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
         if (event.type === 'ai-offline') live.current.report('AI 通知连接中断，请在 AI 工具集成中重新检测');
       }
     });
-    const click = window.runtime.EventsOn('ai:open', open);
+    const click = window.runtime.EventsOn('ai:open', (id: string) => open(id));
     const permission = window.runtime.EventsOn('ai:permission', (allowed: boolean) => {
       change({ android: allowed === true });
       if (!allowed) live.current.report('未授予通知权限，仍可查看应用内提醒');

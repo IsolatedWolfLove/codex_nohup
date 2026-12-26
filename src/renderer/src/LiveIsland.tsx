@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDownToLine, ArrowUpDown, ArrowUpFromLine, Bell, Cable, Check, ChevronDown, CircleAlert,
-  Fingerprint, KeyRound, Network, Search, Server, ShieldCheck, SquareTerminal, Wifi, type LucideIcon } from 'lucide-react';
+  Fingerprint, KeyRound, LayoutGrid, Maximize, Network, Search, Server, ShieldCheck, SquareTerminal, Wifi, type LucideIcon } from 'lucide-react';
 import { connectionStage } from './connection-progress';
 import { bytes } from './DownloadStatus';
 import { useLatency } from './latency';
@@ -24,6 +24,7 @@ type Props = {
   summary: Summary;
   expandedSummary?: Summary;
   autoExpand?: boolean;
+  dropAlert?: (target: number) => void;
   children: (close: () => void) => React.ReactNode;
 };
 
@@ -37,7 +38,7 @@ function Steps({ attempt }: { attempt: PendingConnection }) {
     </li>)}</ol>;
 }
 
-export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExpand, children }: Props) {
+export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExpand, dropAlert, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = useRef<number>(undefined);
@@ -48,6 +49,20 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
   const [expanded, expand] = useState(false);
   const current = attempts.find(item => item.id === selected) ?? attempts.at(-1);
   const close = () => expand(false);
+  const drag = useRef<{ x: number; y: number; id: number; drop: (target: number) => void; pane?: HTMLElement }>(undefined);
+  const moved = useRef(false);
+  function endDrag(commit = false) {
+    const pending = drag.current;
+    drag.current = undefined;
+    pending?.pane?.classList.remove('alert-target');
+    root.current?.classList.remove('drag-alert');
+    if (commit && pending?.pane?.isConnected && pending.pane.dataset.paneId !== undefined) {
+      close();
+      pending.drop(Number(pending.pane.dataset.paneId));
+    }
+  }
+  useEffect(() => () => endDrag(), []);
+  useEffect(() => { if (!dropAlert) endDrag(); }, [!!dropAlert]);
 
   useEffect(() => {
     select(undefined);
@@ -89,7 +104,32 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
   const { icon: Icon, title, detail, tone, percent } = status;
   const label = (expanded ? '收起' : '展开') + (current ? '连接进度' : '灵动岛');
   const description = [title, detail].filter(Boolean).join(' · ');
+  const draggable = !current && dropAlert && (expanded || tone === 'alert');
   return <section ref={root} className={'live-island' + (expanded ? ' expanded' : '') + (current && expanded ? ' connection-progress' : '')}
+    data-draggable={!!draggable}
+    onPointerDown={e => {
+      moved.current = false;
+      if (!draggable || e.button !== 0 || !e.isPrimary) return;
+      const button = (e.target as Element).closest(expanded ? '.island-notice' : '.island-toggle');
+      if (!button) return;
+      button.setPointerCapture(e.pointerId);
+      drag.current = { x: e.clientX, y: e.clientY, id: e.pointerId, drop: dropAlert };
+    }}
+    onPointerMove={e => {
+      const d = drag.current;
+      if (!d || d.id !== e.pointerId || (!moved.current && Math.hypot(d.x - e.clientX, d.y - e.clientY) < 9)) return;
+      moved.current = true;
+      const pane = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.terminal-pane.visible[data-pane-id]') ?? undefined;
+      if (pane !== d.pane) {
+        d.pane?.classList.remove('alert-target'); d.pane = pane; pane?.classList.add('alert-target');
+      }
+      e.currentTarget.classList.add('drag-alert');
+      e.currentTarget.style.setProperty('--drop-x', e.clientX - window.innerWidth / 2 + 'px');
+      e.currentTarget.style.setProperty('--drop-y', e.clientY + 'px');
+    }}
+    onPointerUp={e => { if (drag.current?.id === e.pointerId) endDrag(true); }}
+    onLostPointerCapture={() => endDrag()} onPointerCancel={() => endDrag()}
+    onClickCapture={e => { if (moved.current && e.detail) { e.stopPropagation(); moved.current = false; } }}
     data-tone={tone} aria-label="灵动岛" onMouseDown={event => {
       if ((event.target as Element).closest('button')) event.preventDefault();
     }}>
@@ -121,10 +161,10 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
   </section>;
 }
 
-export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect }: {
+export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect, overview, focus }: {
   pending: PendingConnection[]; outcome?: ConnectionOutcome; server: string; serverId?: string; session?: string; panes: number;
   message: string; online: boolean; queue: TransferQueue; transfers: () => void; activity: Pick<ReturnType<typeof useActivity>, 'toast' | 'open'>;
-  switchSession: () => void; connect: () => void;
+  switchSession: () => void; connect: () => void; overview?: () => void; focus?: () => void;
 }) {
   const ms = useLatency(serverId ?? '');
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot);
@@ -146,9 +186,10 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
       percent: running.length === 1 ? percent : undefined }
     : { ...workspace, detail: message === '已连接' && stats ? stats : message, tone: online ? 'online' : 'alert' };
   return <LiveIsland pending={pending} outcome={outcome} summary={summary}
+    dropAlert={toast ? slot => activity.open(toast.id, slot) : undefined}
     expandedSummary={{ ...workspace, detail: session ? server : undefined, tone: summary.tone }}>
     {close => <>
-      {toast && <button className="island-notice" onClick={() => { close(); activity.open(toast.id); }}>
+      {toast && <button className="island-notice" title="点按前往，拖入终端分屏" onClick={() => { close(); activity.open(toast.id); }}>
         <Bell size={16}/><span>{toast.title} · {toast.body}</span><b>前往</b>
       </button>}
       <div className="island-info"><Wifi size={14}/><span>{message}</span>{stats && <b>{stats}</b>}</div>
@@ -161,6 +202,10 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
         <button onClick={() => { close(); connect(); }}><Server size={15}/>连接主机</button>
         <button onClick={() => { close(); transfers(); }}><ArrowUpDown size={15}/>传输中心</button>
       </div>
+      {overview && <div className="island-actions">
+        <button onClick={() => { close(); overview(); }}><LayoutGrid size={15}/>会话总览</button>
+        {focus && <button onClick={() => { close(); focus(); }}><Maximize size={15}/>专注模式</button>}
+      </div>}
     </>}
   </LiveIsland>;
 }

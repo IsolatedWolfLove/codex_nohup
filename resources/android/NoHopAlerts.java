@@ -25,6 +25,12 @@ public final class NoHopAlerts {
     }
 
     @JavascriptInterface
+    public void keyFeedback() {
+        activity.runOnUiThread(() -> activity.getWindow().getDecorView()
+            .performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP));
+    }
+
+    @JavascriptInterface
     public boolean enabled() {
         if (manager == null || !manager.areNotificationsEnabled()) return false;
         NotificationChannel channel = manager.getNotificationChannel(CHANNEL);

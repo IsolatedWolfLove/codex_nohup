@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, FolderOpen, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, FolderOpen, History, Search, SquareTerminal, X } from 'lucide-react';
+import { deferred } from './Deferred';
 import { desktop } from './desktop-api';
 import { selectedPath, type FileAction } from './remote-paths';
 import { codeBlock, lineSpan, singleLine, textStats, wordSpan, type CopyOptions, type Span } from './terminal-copy';
 
 const maxQuery = 2048;
+const OutputHistory = deferred(() => import('./OutputHistory').then(m => m.OutputHistory));
 
 export type Snapshot = {
   text: string;
@@ -16,6 +18,7 @@ export type Snapshot = {
 };
 
 interface Props {
+  run?: (command: string, enter: boolean) => void;
   onFile?: FileAction;
   snapshot: Snapshot;
   title: string;
@@ -44,7 +47,8 @@ function caretAt(node: Text, x: number, y: number) {
   if (range?.startContainer === node) return range.startOffset;
 }
 
-export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close, onFile }: Props) {
+export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close, onFile, run }: Props) {
+  const [reader, read] = useState<'timeline' | 'cards'>();
   const dialog = useRef<HTMLDialogElement>(null);
   const view = useRef<HTMLPreElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -226,7 +230,7 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
   const status = contents ? '已选 ' + stats.chars + ' 字符 · ' + stats.lines + ' 行' : error || (touch ? '左右拖选，点按选词，上下滑动浏览' : '拖动选择文字');
   return <dialog ref={dialog} className="copy-mode" aria-label="复制模式" onCancel={e => { e.preventDefault(); close(); }}
     onKeyDown={e => {
-      if (e.nativeEvent.isComposing) return;
+      if (reader || e.nativeEvent.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') { e.preventDefault(); search.current?.focus(); search.current?.select(); }
       if ((!e.ctrlKey && !e.metaKey) || (e.target === search.current && !(e.shiftKey && e.code === 'KeyC'))) return;
       if (e.code === 'KeyA') { e.preventDefault(); select({ start: 0, end: text.length }); }
@@ -241,7 +245,14 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
         {query && <small>{matches.length ? match + 1 : 0}/{matches.length}{matches.length === 10000 && '+'}</small>}</div>
       <button className="icon" aria-label="上一处" disabled={!matches.length} onClick={() => navigate(-1)}><ChevronUp size={18}/></button>
       <button className="icon" aria-label="下一处" disabled={!matches.length} onClick={() => navigate(1)}><ChevronDown size={18}/></button>
+      <button className="icon" aria-label="历史回放" title="历史回放" disabled={!text} onClick={() => read('timeline')}><History size={18}/></button>
+      <button className="icon" aria-label="命令卡片" title="命令卡片" disabled={!text} onClick={() => read('cards')}><SquareTerminal size={18}/></button>
     </div>
+    {reader && <OutputHistory text={text} title={title} cards={reader === 'cards'} copy={copy} live={close} run={run}
+      dismiss={() => read(undefined)} jump={(start, end) => {
+        read(undefined);
+        requestAnimationFrame(() => { view.current?.focus(); select({ start, end: Math.max(start + 1, end) }, true); });
+      }}/>}
     <pre ref={view} tabIndex={0} className={touch ? 'touch-select' : ''} onScroll={positionHandles}
       onPointerDown={e => {
         const isTouch = e.pointerType === 'touch';
