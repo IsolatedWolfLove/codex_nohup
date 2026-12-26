@@ -1,7 +1,8 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
-import { SessionSwitcher, WorkspaceStart } from './SessionSwitcher';
+import type { PaneBox } from './panes';
+import { SessionList, SessionSwitcher, WorkspaceStart } from './SessionSwitcher';
 import { Dialog, TerminalTools } from './TerminalTools';
 import { groupTabs, serverKey, suggestSessionName, tabDescription, tabLabel, updateTab } from './workspace';
 import { TabEditor, GroupButton } from './TabEditor';
@@ -27,21 +28,23 @@ import { useWorkspace, type OpenTerminal } from './use-workspace';
 import { useTerminalSettings } from './use-terminal-settings';
 import { estimateTerminalGrid } from './terminal-layout';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Ellipsis, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, Ellipsis, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession } from '../../shared/contracts';
 import { errorMessage } from './error-message';
 import { Latency } from './LatencyIndicator';
 import { openTerminalFiles, quotePaths } from './terminal-attachments';
 import { TerminalPane } from './TerminalPane';
 
+function paneStyle({ x, y, width, height }: PaneBox) {
+  return { left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` };
+}
+
 export function App() {
   const [detached, setDetached] = useState<Set<string>>(new Set());
   const detaching = useRef(new Set<string>());
   useEffect(() => window.runtime.EventsOn('terminal:docked', (key: string) => {
     setDetached(current => { const next = new Set(current); next.delete(key); return next; });
-    setActiveId(key);
-    const tab = tabsRef.current.find(item => item.key === key);
-    if (tab) setSelected(tab.connectionId);
+    selectTab(key);
   }), []);
   async function detach(item: OpenTerminal) {
     if (detaching.current.has(item.key) || !item.id) return;
@@ -60,14 +63,15 @@ export function App() {
   const showTransfers = () => setTransfersOpen(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [creating, setCreating] = useState<{ slot: number }>();
+  const [switching, setSwitching] = useState<{ slot?: number }>();
   const { fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
     wallpaperShade, setWallpaperShade, predictionMode, changePredictionMode } = useTerminalSettings();
   const stackRef = useRef<HTMLDivElement>(null);
   const estimateGrid = useCallback(() => estimateTerminalGrid(stackRef.current), []);
   const [message, setMessage] = useState('');
-  const { servers, terminals, setTerminals, selected, setSelected, activeId, setActiveId, layout, setLayout,
+  const { servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
+    layout, setLayout, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
     takeRecoveredList, isCurrentConnection, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
@@ -91,7 +95,7 @@ export function App() {
   const connected = server?.info ?? null;
   const tabsRef = useRef(terminals);
   tabsRef.current = terminals;
-  const active = terminals.find(t => t.key === activeId && t.connectionId === selected) ?? terminals.find(t => t.connectionId === selected);
+  const active = terminals.find(t => t.key === activeId && t.connectionId === selected);
   const activeKeyRef = useRef(active?.key);
   activeKeyRef.current = active?.key;
   const [refreshing, setRefreshing] = useState(false);
@@ -169,7 +173,7 @@ export function App() {
         return;
       }
       const item = { key: crypto.randomUUID(), connectionId, local: true, cwd: '', id: opened.terminalId, name: opened.sessionName, backend: opened.backend, cols: grid?.cols, rows: grid?.rows };
-      setTerminals(current => [...current, item]); setActiveId(item.key); setMessage('');
+      setTerminals(current => [...current, item]); placeOpenedTab(item.key, focusedId); setMessage('');
       const currentSessions = await desktop.listSessions(connectionId);
       if (selectedRef.current === connectionId && isCurrentConnection(connectionId, info)) setSessions(currentSessions);
     } catch (error) { setMessage(errorMessage(error)); }
@@ -186,23 +190,24 @@ export function App() {
   function focusTerminal() {
     requestAnimationFrame(() => {
       if (document.querySelector('dialog[open], .modal-backdrop, .connection-overlay')) return;
-      stackRef.current?.querySelector<HTMLTextAreaElement>('.focused .xterm-helper-textarea')?.focus({ preventScroll: true });
+      const pane = stackRef.current?.querySelector('.terminal-pane.focused');
+      if (!isAndroid && window.matchMedia('(pointer: fine)').matches) {
+        pane?.querySelector<HTMLInputElement>('.pane-chooser input')?.focus({ preventScroll: true });
+      }
+      pane?.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')?.focus({ preventScroll: true });
     });
   }
   function selectServer(id: string) {
-    setSelected(id);
-    setActiveId(current => terminals.find(t => t.connectionId === id && t.key === current)?.key
-      ?? terminals.find(t => t.connectionId === id)?.key ?? null);
+    chooseServer(id);
     setMessage('');
   }
-  function activate(item: OpenTerminal) {
-    setSelected(item.connectionId);
-    setActiveId(item.key);
+  function activate(item: OpenTerminal, slot?: number) {
     setSidebarOpen(false);
-    if (detached.has(item.key)) void detach(item);
-    else focusTerminal();
+    if (detached.has(item.key)) { void detach(item); return; }
+    selectTab(item.key, slot);
+    focusTerminal();
   }
-  function startSession(directory?: string) {
+  function startSession(directory?: string, slot = focusedId) {
     if (!canCreate) return;
     const initial = typeof directory === 'string' ? directory : '';
     setFileServer(null);
@@ -216,11 +221,11 @@ export function App() {
     }
     setNewName(suggestSessionName([...sessions, ...terminals.filter(t => t.connectionId === selected)].map(t => t.name)));
     setMessage('');
-    setSidebarOpen(false); setCreating(true);
+    setSidebarOpen(false); setCreating({ slot });
   }
   function cancelSession() {
     directoryRequest.current++; setReadingDirectory(false);
-    setCreating(false); setMessage(''); focusTerminal();
+    setCreating(undefined); setMessage(''); focusTerminal();
   }
   useEffect(() => {
     if (fileServer || forwardServer || showConnections || !servers.length) return;
@@ -233,7 +238,7 @@ export function App() {
         event.preventDefault(); event.stopPropagation(); setSidebarOpen(false); focusTerminal(); return;
       }
       if (event.code === 'KeyT' && canCreate) startSession();
-      else if (event.code === 'KeyP') { setSidebarOpen(false); setSwitching(true); }
+      else if (event.code === 'KeyP') { setSidebarOpen(false); setSwitching({}); }
       else return;
       event.preventDefault(); event.stopPropagation();
     };
@@ -249,11 +254,17 @@ export function App() {
     return () => observer.disconnect();
   }, [active?.key, active?.group, active?.label]);
 
-  async function open(name: string, create = false) {
+  useEffect(() => {
+    if (layout !== 'single') {
+      stackRef.current?.querySelector('.terminal-pane.focused')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [focusedId, layout, panes.length]);
+
+  async function open(name: string, create = false, slot = focusedId) {
     if (!connected || !selected) return;
     const existing = terminals.find(t => t.name === name && t.connectionId === selected);
     if (existing) {
-      setCreating(false); activate(existing);
+      setCreating(undefined); activate(existing, slot);
       if (existing.restoreError) void retryTab(existing);
       return;
     }
@@ -276,8 +287,9 @@ export function App() {
       }
       const item = { key: crypto.randomUUID(), connectionId: selected, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
       setTerminals(current => [...current, item]);
-      setCreating(false);
-      if (selectedRef.current === selected) { activate(item); setMessage(''); }
+      setCreating(undefined);
+      if (placeOpenedTab(item.key, slot, selectedRef.current === selected)) focusTerminal();
+      if (selectedRef.current === selected) setMessage('');
       window.setTimeout(() => void refresh(), 500);
     } catch (error) { setMessage(errorMessage(error)); }
     finally { opening.current.delete(openingKey); setBusy(false); }
@@ -289,13 +301,7 @@ export function App() {
       await desktop.killSession(connectionId, name);
       const closed = terminals.filter((item) => item.name === name && item.connectionId === connectionId);
       await Promise.all(closed.map((item) => desktop.closeTerminal(item.id).catch(() => undefined)));
-      const closedKeys = new Set(closed.map(t => t.key));
-      setTerminals(current => current.filter(t => !closedKeys.has(t.key)));
-      if (activeKeyRef.current && closedKeys.has(activeKeyRef.current)) {
-        const next = tabsRef.current.find(t => !closedKeys.has(t.key) && t.connectionId === connectionId)
-          ?? tabsRef.current.find(t => !closedKeys.has(t.key));
-        if (next) activate(next); else setActiveId(null);
-      }
+      removeTabs(new Set(closed.map(t => t.key)));
       await refresh();
     }
     catch (error) { setMessage(errorMessage(error)); }
@@ -304,13 +310,7 @@ export function App() {
   async function closeTerminal(key: string) {
     const id = terminals.find(t => t.key === key)?.id;
     if (id) await desktop.closeTerminal(id).catch(() => undefined);
-    setTerminals((current) => current.filter((item) => item.key !== key));
-    if (activeKeyRef.current === key) {
-      const tabs = groupTabs(tabsRef.current).flatMap(section => section.items);
-      const index = tabs.findIndex(item => item.key === key);
-      const next = tabs[index + 1] ?? tabs[index - 1];
-      if (next) activate(next); else setActiveId(null);
-    }
+    removeTabs(new Set([key]));
     void refresh();
   }
 
@@ -364,11 +364,18 @@ export function App() {
         preview: !file.isDir && canPreview(resolved) ? resolved : undefined });
     } catch (error) { setMessage('SFTP · ' + errorMessage(error)); }
   }
-  const choices = [
-    ...terminals.map(item => ({ server: serverLabel(item.connectionId), name: tabDescription(item), opened: true, select: () => activate(item) })),
-    ...sessions.filter(session => !terminals.some(t => t.connectionId === selected && t.name === session.name))
-      .map(session => ({ server: serverName, name: session.name, opened: false, select: () => void open(session.name) })),
-  ];
+  function sessionChoices(slot?: number) {
+    return [
+      ...terminals.filter(item => slot === undefined || (!panes.some(p => p.key === item.key) && !detached.has(item.key)))
+        .map(item => ({ server: serverLabel(item.connectionId), name: tabDescription(item), opened: true, select: () => activate(item, slot) })),
+      ...sessions.filter(session => !terminals.some(t => t.connectionId === selected && t.name === session.name))
+        .map(session => ({ server: serverName, name: session.name, opened: false, select: () => void open(session.name, false, slot) })),
+    ];
+  }
+  function removePane(id: number) {
+    hidePane(id);
+    focusTerminal();
+  }
   const covered = !!(fileServer || forwardServer || showConnections);
   const fileTargets = fileServer ? terminals.filter(t =>
     t.id && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
@@ -417,7 +424,7 @@ export function App() {
           </Fragment>;
         })}</nav>
         <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
-        <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching(true)}><Search size={16}/><span>切换会话</span><kbd>Ctrl ⇧ P</kbd></button>
+        <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching({})}><Search size={16}/><span>切换会话</span><kbd>Ctrl ⇧ P</kbd></button>
         <button type="button" className="icon compact-toggle" aria-label="工具和连接状态" aria-expanded={toolsShown}
           title={message || server?.status} onClick={() => setToolsShown(value => !value)}>
           <Ellipsis size={19}/><i className={connected ? 'online' : ''}/>{message && <b>!</b>}
@@ -427,27 +434,56 @@ export function App() {
       <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !detached.has(active.key) ? active.id : undefined}
         activity={<ActivityPanel feed={activity} server={server} active={active} onReturn={focusTerminal}/>}
         monitor={() => setMonitorId(selected!)}
-        remote={remote} layout={layout} setLayout={setLayout} onReturn={focusTerminal}
+        remote={remote} layout={layout} setLayout={setLayout} removePane={() => hidePane(focusedId)} onReturn={focusTerminal}
         files={() => setFileServer({ server: transferServer(server!), tab: active })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
         fontSize={fontSize} setFontSize={setFontSize} shade={wallpaperShade} setShade={setWallpaperShade}
         renderer={renderer} setRenderer={setRenderer} lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
       <div ref={stackRef} className={`terminal-stack layout-${layout}`}>
-        {terminals.map(item => {
-          const focused = active?.key === item.key;
-          const visible = layout !== 'single' || focused;
-          return <div key={item.key} className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''}`}>
-            <div className="pane-title" onClick={() => activate(item)}>{serverLabel(item.connectionId)} · {tabDescription(item)}{activity.signals[item.id] && ' · ' + activityLabel(activity.signals[item.id])}</div>
-            {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
-              : item.id ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
-                predictionEnabled={predictionAllowed(item)}
-                onFile={item.local ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => { setActiveId(item.key); setSelected(item.connectionId); }}/>
-                : <div className="terminal-empty">{item.restoreError ? <>
-                  <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
-                  <button type="button" className="secondary" onClick={() => void retryTab(item)}>重试此标签</button>
-                </> : '等待恢复远端会话…'}</div>}
-          </div>;
-        })}
-        {server && (!terminals.length || (!active && layout === 'single')) && <WorkspaceStart
+        <div className="pane-canvas" style={{
+          '--pane-cols': Math.max(...panes.map(p => 1 / p.width)),
+          '--pane-rows': Math.max(...panes.map(p => 1 / p.height)),
+        } as React.CSSProperties}>
+          {terminals.map(item => {
+            const pane = panes.find(p => p.key === item.key);
+            const focused = active?.key === item.key;
+            const visible = !!pane && (layout !== 'single' || focused);
+            const title = serverLabel(item.connectionId) + ' · ' + tabDescription(item);
+            return <div key={item.key} style={pane && paneStyle(pane)} className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''}`}>
+              {pane && layout !== 'single' && <div className="pane-title">
+                <button className="pane-name" title={title} onClick={() => activate(item)}>
+                  <span className="pane-server">{serverLabel(item.connectionId)} · </span>{tabLabel(item)}{activity.signals[item.id] && ' · ' + activityLabel(activity.signals[item.id])}
+                </button>
+                <button title="更换此分屏的会话" aria-label={`更换分屏 ${panes.indexOf(pane) + 1} 的会话`} onClick={() => { selectTab(item.key); setSwitching({ slot: pane.id }); }}>
+                  <ArrowLeftRight size={14}/>
+                </button>
+                <button title="移出分屏，保留标签" aria-label={`移出分屏 ${tabLabel(item)}`}
+                  onClick={() => removePane(pane.id)}><X size={15}/></button>
+              </div>}
+              {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
+                : item.id ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
+                  predictionEnabled={predictionAllowed(item)}
+                  onFile={item.local ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => selectTab(item.key)}/>
+                  : <div className="terminal-empty">{item.restoreError ? <>
+                    <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
+                    <button type="button" className="secondary" onClick={() => void retryTab(item)}>重试此标签</button>
+                  </> : '等待恢复远端会话…'}</div>}
+            </div>;
+          })}
+          {layout !== 'single' && panes.map((pane, index) => pane.key === null &&
+            <section key={pane.id} style={paneStyle(pane)} aria-label={`空分屏 ${index + 1}`}
+              className={`terminal-pane visible empty-pane ${pane.id === focusedId ? 'focused' : ''}`}>
+              <div className="pane-title">
+                <button className="pane-name" onClick={() => { focusPane(pane.id); focusTerminal(); }}>选择会话</button>
+                <button title="新建会话" aria-label={`在分屏 ${index + 1} 新建会话`} disabled={!canCreate}
+                  onClick={() => { focusPane(pane.id); startSession(undefined, pane.id); }}><Plus size={16}/></button>
+                <button title="移除此分屏" aria-label={`移除空分屏 ${index + 1}`} onClick={() => removePane(pane.id)}><X size={15}/></button>
+              </div>
+              <div className="pane-chooser" onFocusCapture={() => focusPane(pane.id)} onPointerDown={() => focusPane(pane.id)}>
+                <SessionList pane choices={sessionChoices(pane.id)} busy={busy}/>
+              </div>
+            </section>)}
+        </div>
+        {server && !active && layout === 'single' && <WorkspaceStart
           key={server.input.connectionId} server={server} sessions={sessions} refreshing={refreshing} busy={busy}
           create={() => startSession()} open={name => void open(name)} retry={() => recover(server.input)}/>}
       </div>
@@ -465,7 +501,7 @@ export function App() {
         closeEditor();
       }}/>}
     {creating && <Dialog title="新建会话" busy={busy} close={cancelSession}>
-      <form onSubmit={event => { event.preventDefault(); if (canCreate && (sessionExists || !readingDirectory) && newName.trim()) void open(newName.trim(), !sessionExists); }}>
+      <form onSubmit={event => { event.preventDefault(); if (canCreate && (sessionExists || !readingDirectory) && newName.trim()) void open(newName.trim(), !sessionExists, creating.slot); }}>
         <p>{serverName} · {connected?.backend}</p>
         <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
         {sessionExists ? <p role="status">此会话已存在，可以直接进入。</p> : <label>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
@@ -476,7 +512,7 @@ export function App() {
           <button className="primary" disabled={!canCreate || (!sessionExists && readingDirectory) || !newName.trim()}>{busy ? '正在进入…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
       </form>
     </Dialog>}
-    {switching && <SessionSwitcher choices={choices} close={() => { setSwitching(false); focusTerminal(); }}/>}
+    {switching && <SessionSwitcher pane={switching.slot !== undefined} choices={sessionChoices(switching.slot)} close={() => { setSwitching(undefined); focusTerminal(); }}/>}
   </main>;
   return <>
     {forwardServer && <PortForwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name}

@@ -1,3 +1,4 @@
+import { focusedPane, restorePanes, type PaneView } from './panes';
 import type { ConnectInput } from '../../shared/contracts';
 
 export type Layout = 'single' | 'columns' | 'rows' | 'grid';
@@ -42,11 +43,12 @@ export function updateTab<T extends SavedTab>(tabs: T[], key: string, label: str
   });
 }
 export interface SavedWorkspace {
+  view: PaneView;
+  active: string | null;
+  layout: Layout;
   servers: ConnectInput[];
   tabs: SavedTab[];
   selected: string | null;
-  active: string | null;
-  layout: Layout;
   collapsedGroups: string[];
 }
 export const workspaceKey = 'nohop.workspace.v1';
@@ -85,21 +87,23 @@ export function readWorkspace(raw: string | null): (SavedWorkspace & { mergedIds
     }
     const servers = [...byHost.values()];
     const bySession = new Map<string, SavedTab>();
-    let active: string | undefined;
+    const keys = new Map<string, string>();
     for (const t of value.tabs) {
-      if (!t || typeof t.key !== 'string' || !ids.has(t.connectionId) || typeof t.name !== 'string' || typeof t.cwd !== 'string') continue;
+      if (!t || typeof t.key !== 'string' || !t.key || keys.has(t.key) || !ids.has(t.connectionId) || typeof t.name !== 'string' || typeof t.cwd !== 'string') continue;
       const connectionId = mergedIds.get(t.connectionId) ?? t.connectionId;
       const identity = JSON.stringify([connectionId, t.name]);
       const existing = bySession.get(identity);
       if (!existing) bySession.set(identity, savedTab({ ...t, connectionId }));
-      if (t.key === value.active) active = existing?.key ?? t.key;
+      keys.set(t.key, existing?.key ?? t.key);
     }
     const tabs = [...bySession.values()];
     const collapsedGroups = Array.isArray(value.collapsedGroups)
       ? value.collapsedGroups.filter((group: unknown) => typeof group === 'string' && tabs.some((t: SavedTab) => t.group === group)) : [];
     const selected = ids.has(value.selected) ? mergedIds.get(value.selected) ?? value.selected : servers[0]?.connectionId ?? null;
-    return { servers, tabs, collapsedGroups, mergedIds, selected, active: active ?? tabs[0]?.key ?? null,
-      layout: ['single', 'columns', 'rows', 'grid'].includes(value.layout) ? value.layout : 'single' };
+    const layout: Layout = ['single', 'columns', 'rows', 'grid'].includes(value.layout) ? value.layout : 'single';
+    const active = keys.get(value.active) ?? tabs.find(t => t.connectionId === selected)?.key ?? tabs[0]?.key ?? null;
+    const view = restorePanes(value.view, active, keys);
+    return { servers, tabs, collapsedGroups, mergedIds, selected, layout, view, active: focusedPane(view).key };
   } catch { return null; }
 }
 export const reconnectDelay = (attempt: number) => Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));

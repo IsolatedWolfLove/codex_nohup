@@ -61,32 +61,54 @@
 .layout-toolbar > button > span { white-space: nowrap; }
 .layout-toolbar > button:not(.activity-toast) > small, .layout-toolbar > button.layout-picker { display: none; }
 .layout-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.layout-options button:last-child { grid-column: 1 / -1; }
 .layout-options button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
 /* Some Android WebViews report a fine pointer and a wide landscape viewport. */
 html.android .layout-toolbar > button > span { display: none; }
 @media (max-width: 1090px), (pointer: coarse), (any-pointer: coarse) {
   .layout-toolbar > button > span { display: none; }
 }
-.layout-toolbar > button:not(:disabled):hover, .segments button:hover { background: #ffffff0d; color: white; }
+.layout-toolbar > button:not(:disabled):hover, .segments button:not(:disabled):hover { background: #ffffff0d; color: white; }
 .segments { display: flex; margin-left: auto; margin-right: 8px; gap: 2px; background: var(--canvas); border: 1px solid var(--line); padding: 2px; border-radius: 7px; }
 .segments button { padding: 5px 8px; border-radius: 4px; }
+@media (min-width: 721px) and (max-width: 865px) {
+  .segments { margin-right: 0; }
+  .segments button { padding-inline: 6px; }
+}
 .segments button[aria-pressed=true] { background: var(--selected); color: var(--accent); }
-.terminal-stack { min-height: 0; position: relative; display: grid; gap: 4px; overflow: auto; }
+.terminal-stack { min-height: 0; position: relative; overflow: auto; --pane-header: 30px; --pane-width: 232px; --pane-height: 168px; }
+.pane-canvas { position: relative; width: 100%; height: 100%; }
+.terminal-stack:not(.layout-single) .pane-canvas {
+  min-width: calc(var(--pane-cols) * var(--pane-width));
+  min-height: calc(var(--pane-rows) * var(--pane-height));
+}
 body:not(.low-latency) .terminal-stack, .detached-terminal.with-wallpaper { background: #101d34 url('./assets/anime-evening.webp') center / cover; }
-.terminal-pane { display: none; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.terminal-pane { display: none; position: absolute; min-width: 0; min-height: 0; overflow: hidden; }
 .terminal-pane.visible { display: block; }
 .terminal-stack:not(.layout-single) .terminal-pane { border: 1px solid var(--line); }
 .terminal-stack:not(.layout-single) .focused { border-color: var(--accent); }
-.pane-title { height: 26px; padding: 5px 10px; font-size: 11px; color: var(--muted); background: var(--surface); cursor: pointer; }
+.pane-title { container-type: inline-size; display: flex; align-items: stretch; height: var(--pane-header); color: var(--muted); background: var(--surface); }
+.pane-title button { flex: none; display: grid; place-items: center; width: var(--pane-header); }
+.pane-title .pane-name { flex: 1; display: block; text-align: left; padding-inline: 10px; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-title button:hover { background: #ffffff0f; color: var(--text); }
 .focused .pane-title { color: var(--accent); background: var(--selected); }
-.layout-single .pane-title { display: none; }
-.layout-single { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-.layout-columns { grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); }
-.layout-rows { grid-auto-rows: minmax(150px, 1fr); }
-.layout-grid { grid-template-columns: repeat(2, minmax(240px, 1fr)); grid-auto-rows: minmax(180px, 1fr); }
+.empty-pane { background: var(--terminal); }
+.pane-chooser {
+  position: absolute; inset: var(--pane-header) 0 0; container-type: inline-size;
+  display: flex; flex-direction: column; padding: 10px; overflow: auto;
+}
+.pane-chooser .search-field { flex: none; }
+.pane-chooser .switch-results { margin-top: 8px; max-height: none; }
+.pane-chooser .switch-results button { padding: 11px 8px; font-size: 13px; gap: 8px; }
+.pane-chooser .switch-results button > span:first-of-type { display: flex; flex-direction: column; font-weight: 500; }
+.pane-chooser .switch-results span > span, .pane-chooser .switch-results small { overflow: hidden; text-overflow: ellipsis; }
+.pane-chooser .empty { margin: auto; padding: 10px 2px; }
+@container (max-width: 260px) {
+  .pane-title .pane-server, .pane-chooser .switch-results .switch-action, .pane-chooser .switch-results button > svg { display: none; }
+}
 .terminal-host { display: none; position: absolute; inset: 0; padding: 12px 6px 8px 14px; contain: layout style paint; }
 .terminal-host.active { display: block; }
-.terminal-stack:not(.layout-single) .terminal-host { top: 26px; }
+.terminal-stack:not(.layout-single) :is(.terminal-host, .terminal-empty) { top: var(--pane-header); }
 body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host { background: rgb(8 16 31 / var(--terminal-shade, .45)); }
 .terminal-host .xterm { height: 100%; }
 .terminal-host .xterm, .terminal-host .xterm-viewport { background-color: transparent !important; }
@@ -154,7 +176,7 @@ html.android .terminal-scroll-error { bottom: 48px; }
   .terminal-tab { max-width: 100%; height: 38px; }
   .terminal-tab .tab-select { touch-action: pan-x; }
   .tab-action { width: 32px; height: 38px; }
-  .layout-columns, .layout-grid { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(200px, 1fr); }
+  .terminal-stack { --pane-header: 38px; --pane-width: 158px; --pane-height: 190px; }
   .terminal-host { padding: 6px 2px 48px 6px; }
   .terminal-surface { width: calc(100% - 20px); }
   .terminal-scroll-track { top: 4px; right: 2px; width: 20px; bottom: 50px; }

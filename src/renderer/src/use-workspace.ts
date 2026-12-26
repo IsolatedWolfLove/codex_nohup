@@ -5,7 +5,8 @@ import { setLatency } from './latency';
 import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import { invalidateDirectories } from './directory-requests';
 import type { ConnectInput, ConnectionInfo, PersistentSession } from '../../shared/contracts';
-import { readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
+import { changeLayout, focusedPane, leaves, paneBoxes, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
+import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
 import { portForwardStore } from './port-forward-store';
 
 export interface OpenTerminal extends SavedTab { restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
@@ -23,8 +24,63 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setTerminalState(tabs.current);
   }, []);
   const [selected, setSelected] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [layout, setLayout] = useState<Layout>('single');
+  const [view, setView] = useState(() => singlePane(null));
+  const activeId = focusedPane(view).key;
+  const layout = paneLayout(view);
+  const panes = paneBoxes(view.root);
+  // A native operation may finish after the user has focused or removed a pane.
+  const currentView = useRef(view);
+  function updateView(next: PaneView) {
+    currentView.current = next;
+    setView(next);
+  }
+  function showView(next: PaneView) {
+    updateView(next);
+    const key = focusedPane(next).key;
+    const tab = tabs.current.find(t => t.key === key);
+    if (tab) setSelected(tab.connectionId);
+  }
+  function setLayout(layout: Layout) {
+    showView(changeLayout(currentView.current, layout));
+  }
+  function selectTab(key: string, slot?: number) {
+    if (!tabs.current.some(t => t.key === key)) return;
+    const next = selectPane(currentView.current, key, slot);
+    if (focusedPane(next).key === key) showView(next);
+  }
+  function placeOpenedTab(key: string, id: number, allowFocus = true) {
+    // An SSH reply belongs to the original pane. If it was replaced or removed
+    // while waiting, keep the new tab in the tab bar without taking over a pane.
+    const target = leaves(view.root).find(p => p.id === id);
+    const now = currentView.current;
+    if (!target || !leaves(now.root).includes(target) || (!allowFocus && now.focus === id)) return false;
+    const next = selectPane(now, key, id);
+    if (now.focus !== id) {
+      updateView({ ...next, focus: now.focus });
+      return false;
+    }
+    showView(next);
+    return true;
+  }
+  function focusPane(id: number) {
+    const before = currentView.current;
+    if (before.focus !== id) showView({ ...before, focus: id });
+  }
+  function selectServer(id: string) {
+    const before = currentView.current;
+    const active = focusedPane(before).key;
+    const visible = leaves(before.root);
+    const items = tabs.current.filter(t => t.connectionId === id);
+    // Browsing another host in an empty split must leave that split available.
+    const tab = paneLayout(before) === 'single' ? items.find(t => t.key === active) ?? items[0]
+      : active && (items.find(t => t.key === active) ?? items.find(t => visible.some(p => p.key === t.key)));
+    if (tab) selectTab(tab.key);
+    else setSelected(id);
+  }
+  function hidePane(id: number) {
+    const before = currentView.current;
+    if (paneLayout(before) !== 'single') showView(removePanes(before, p => p.id === id));
+  }
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const connections = useRef(new Map<string, ConnectionInfo>());
   const recoveredLists = useRef(new WeakMap<ConnectionInfo, PersistentSession[]>());
@@ -146,7 +202,8 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       const restoredTabs = saved.tabs.map(tab => ({ ...tab, id: '', backend: 'none' }));
       state.current = { servers: restoredServers, selected: saved.selected, activeId: saved.active };
       setServers(restoredServers); setTerminals(restoredTabs);
-      setSelected(saved.selected); setActiveId(saved.active); setLayout(saved.layout);
+      setSelected(saved.selected);
+      updateView(saved.view);
       setCollapsedGroups(saved.collapsedGroups);
       // Defer until credential listeners are installed, including StrictMode's second mount.
       const snapshot = saved;
@@ -195,10 +252,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   useEffect(() => {
     if (!initialized) return;
     try { localStorage.setItem(workspaceKey, JSON.stringify({ servers: servers.map(s => safeConnection(s.input)),
-      tabs: terminals.map(savedTab), selected, active: activeId, layout,
+      tabs: terminals.map(savedTab), selected, active: activeId, layout, view,
       collapsedGroups: collapsedGroups.filter(group => terminals.some(t => t.group === group)) })); }
     catch { report('工作区保存失败：本地存储不可用。'); }
-  }, [servers, terminals, selected, activeId, layout, collapsedGroups, initialized]);
+  }, [servers, terminals, selected, view, collapsedGroups, initialized]);
 
   async function addServer(input: ConnectInput) {
     const info = { ...await desktop.connect(input) };
@@ -208,13 +265,35 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setSelected(input.connectionId);
     return info;
   }
+  function removeTabs(keys: Set<string>, disconnected?: string) {
+    const before = currentView.current;
+    const ordered = groupTabs(tabs.current).flatMap(section => section.items);
+    const active = focusedPane(before).key;
+    const previous = ordered.find(t => t.key === active);
+    setTerminals(items => items.filter(t => !keys.has(t.key)));
+    let next = removePanes(before, p => p.key !== null && keys.has(p.key));
+    // Only single-tab mode automatically switches to a neighbouring tab.
+    if (previous && keys.has(previous.key) && paneLayout(before) === 'single') {
+      const index = ordered.indexOf(previous);
+      const neighbour = ordered.slice(index + 1).find(t => !keys.has(t.key))
+        ?? ordered.slice(0, index).reverse().find(t => !keys.has(t.key));
+      if (neighbour) next = selectPane(next, neighbour.key);
+    }
+    updateView(next);
+    if (state.current.selected === disconnected ||
+        (previous && keys.has(previous.key) && state.current.selected === previous.connectionId)) {
+      const key = focusedPane(next).key;
+      const focused = tabs.current.find(t => t.key === key);
+      if (focused) setSelected(focused.connectionId);
+      else if (disconnected) setSelected(state.current.servers.find(s => s.input.connectionId !== disconnected)?.input.connectionId ?? null);
+    }
+  }
   async function removeServer(id: string) {
     cancelRecovery(id);
     setServers(current => current.filter(s => s.input.connectionId !== id));
-    setTerminals(current => current.filter(t => t.connectionId !== id));
-    setSelected(current => current === id ? state.current.servers.find(s => s.input.connectionId !== id)?.input.connectionId ?? null : current);
+    removeTabs(new Set(tabs.current.filter(t => t.connectionId === id).map(t => t.key)), id);
     await desktop.disconnect(id);
   }
-  return { servers, terminals, setTerminals, selected, setSelected, activeId, setActiveId, layout, setLayout,
+  return { servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, panes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
     collapsedGroups, setCollapsedGroups, takeRecoveredList, isCurrentConnection, addServer, removeServer, recover, retryTab };
 }

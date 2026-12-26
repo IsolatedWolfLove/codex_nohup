@@ -12,20 +12,21 @@ interface Choice {
   session?: PersistentSession;
 }
 
-function SessionList({ choices, close, busy }: { choices: Choice[]; close?: () => void; busy?: boolean }) {
+export function SessionList({ choices, close, busy, pane }: { choices: Choice[]; close?: () => void; busy?: boolean; pane?: boolean }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!close && import.meta.env.MODE !== 'android' && window.matchMedia('(pointer: fine)').matches &&
+    if (!close && !pane && import.meta.env.MODE !== 'android' && window.matchMedia('(pointer: fine)').matches &&
         document.activeElement === document.body && !document.querySelector('dialog[open], .modal-backdrop, .connection-overlay')) {
       search.current?.focus({ preventScroll: true });
     }
-  }, [close]);
+  }, [close, pane]);
   const id = useId();
   const term = query.trim().toLowerCase();
-  const matches = choices.filter(choice => (close ? `${choice.server} ${choice.name}` : choice.name).toLowerCase().includes(term));
+  const includeServer = !!(close || pane);
+  const matches = choices.filter(choice => (includeServer ? `${choice.server} ${choice.name}` : choice.name).toLowerCase().includes(term));
   const active = Math.min(index, matches.length - 1);
   useEffect(() => {
     if (search.current === document.activeElement) current.current?.scrollIntoView({ block: 'nearest' });
@@ -43,7 +44,7 @@ function SessionList({ choices, close, busy }: { choices: Choice[]; close?: () =
   return <>
     <div className="search-field">
       <Search size={16}/>
-      <input ref={search} placeholder={close ? '搜索服务器、分组或会话' : '搜索当前主机的会话'} aria-label="搜索会话"
+      <input ref={search} placeholder={pane ? '搜索会话' : close ? '搜索服务器、分组或会话' : '搜索当前主机的会话'} aria-label="搜索会话"
         role="combobox" aria-expanded="true" aria-controls={id} aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
         autoCapitalize="none" spellCheck={false} value={query} onChange={event => filter(event.target.value)}
         onKeyDown={event => {
@@ -64,22 +65,22 @@ function SessionList({ choices, close, busy }: { choices: Choice[]; close?: () =
       {matches.map((item, i) => <button role="option" id={`${id}-${i}`} aria-selected={active === i} ref={active === i ? current : undefined}
         key={i} onClick={() => choose(item)} disabled={busy} title={item.server + ' · ' + item.name}>
         <SquareTerminal size={17}/>
-        <span>{close && <small>{item.server} · </small>}{item.name}</span>
+        <span>{includeServer && <small>{item.server}{!pane && ' · '}</small>}<span>{item.name}</span></span>
         {item.session && <small className="session-meta">
           {item.session.windows ? `${item.session.windows} 窗口 · ` : ''}{item.session.attached ? '已连接' : '可恢复'}
         </small>}
         <span className="switch-action">{item.opened ? '切换' : '进入'}<ArrowRight size={14}/></span>
       </button>)}
     </div>
-    {!matches.length && <p className="empty">{choices.length ? '没有匹配的会话' : '还没有可切换的会话'}</p>}
-    {matches.length > 0 && <div className="switch-hints" aria-hidden="true">
+    {!matches.length && <p className="empty">{choices.length ? '没有匹配的会话' : pane ? '暂无其他会话，可点上方 ＋ 新建' : '还没有可切换的会话'}</p>}
+    {!pane && matches.length > 0 && <div className="switch-hints" aria-hidden="true">
       <kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={12}/></kbd>进入{close && <><kbd>Esc</kbd>关闭</>}
     </div>}
   </>;
 }
 
-export function SessionSwitcher({ choices, close }: { choices: Choice[]; close: () => void }) {
-  return <Dialog title="切换会话" className="session-switcher" close={close}>
+export function SessionSwitcher({ choices, close, pane }: { choices: Choice[]; close: () => void; pane?: boolean }) {
+  return <Dialog title={pane ? '选择分屏会话' : '切换会话'} className="session-switcher" close={close}>
     <SessionList choices={choices} close={close}/>
   </Dialog>;
 }

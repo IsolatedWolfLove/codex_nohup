@@ -13,9 +13,10 @@ export function rememberTerminalCellSize(terminal: Terminal) {
 
 export function estimateTerminalGrid(stack: HTMLElement | null) {
   if (!stack?.clientWidth || !stack.clientHeight) return undefined;
-  const existing = stack.querySelector<HTMLElement>('.terminal-surface');
-  const width = existing?.clientWidth || Math.max(160, stack.clientWidth - 56);
-  const height = existing?.clientHeight || Math.max(80, stack.clientHeight - 66);
+  const pane = stack.querySelector<HTMLElement>('.terminal-pane.focused');
+  const existing = stack.querySelector<HTMLElement>('.terminal-pane.focused .terminal-surface');
+  const width = existing?.clientWidth || Math.max(160, (pane ?? stack).clientWidth - 56);
+  const height = existing?.clientHeight || Math.max(80, (pane ?? stack).clientHeight - 66);
   return {
     cols: Math.max(20, Math.min(500, Math.floor(width / lastCellSize.width))),
     rows: Math.max(5, Math.min(500, Math.floor(height / lastCellSize.height))),

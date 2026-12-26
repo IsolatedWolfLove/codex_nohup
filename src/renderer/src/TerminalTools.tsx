@@ -36,6 +36,7 @@ interface Tools {
   monitor: () => void;
   layout: Layout;
   setLayout: (layout: Layout) => void;
+  removePane: () => void;
   renderer: RendererMode;
   setRenderer: (value: RendererMode) => void;
   lowLatency: boolean;
@@ -50,13 +51,29 @@ interface Tools {
 }
 
 const layouts = [
-  ['single', '单屏', Square], ['columns', '左右分屏', Columns2], ['rows', '上下分屏', Rows2], ['grid', '网格', Grid2X2],
+  ['single', '单屏', Square, '保留当前会话，返回单屏'],
+  ['columns', '左右分屏', Columns2, '在当前窗口右侧新增一个分屏'],
+  ['rows', '上下分屏', Rows2, '在当前窗口下方新增一个分屏'],
+  ['grid', '网格', Grid2X2, '平铺已有分屏'],
+  ['remove', '减少分屏', Minus, '移除当前分屏，保留会话和标签'],
 ] as const;
 
 export function TerminalTools(props: Tools) {
   const [settings, setSettings] = useState(false);
   const [choosingLayout, setChoosingLayout] = useState(false);
   const LayoutIcon = layouts.find(([value]) => value === props.layout)![2];
+  function layoutButtons(compact: boolean) {
+    return layouts.map(([value, label, Icon, title]) => <button key={value} title={title} aria-label={label}
+      className={compact ? 'secondary' : undefined}
+      disabled={props.layout === 'single' && (value === 'remove' || value === 'grid')}
+      aria-pressed={value === 'single' || value === 'grid' ? props.layout === value : undefined}
+      onClick={() => {
+        setChoosingLayout(false);
+        if (value === 'remove') props.removePane();
+        else props.setLayout(value);
+        props.onReturn();
+      }}><Icon size={compact ? 16 : 15}/>{compact && label}</button>);
+  }
   return <div className="layout-toolbar">
     {import.meta.env.MODE !== 'android' && <button className="attach-files" title="发文件给 AI" aria-label="发文件给 AI"
       disabled={!props.terminalId} onClick={() => openTerminalFiles(props.terminalId!)}><Paperclip size={16}/><span>发文件给 AI</span><small>附件</small></button>}
@@ -69,13 +86,9 @@ export function TerminalTools(props: Tools) {
     {props.activity}
     <button className="layout-picker" title="终端布局" aria-label="终端布局" onClick={() => setChoosingLayout(true)}><LayoutIcon size={16}/><small>布局</small></button>
     {choosingLayout && <Dialog title="终端布局" close={() => setChoosingLayout(false)}>
-      <div className="layout-options">{layouts.map(([value, label, Icon]) => <button className="secondary" key={value} aria-pressed={props.layout === value}
-        onClick={() => { setChoosingLayout(false); props.setLayout(value); props.onReturn(); }}><Icon size={16}/>{label}</button>)}</div>
+      <div className="layout-options">{layoutButtons(true)}</div>
     </Dialog>}
-    <div className="segments" role="group" aria-label="终端布局">
-      {layouts.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label} aria-pressed={props.layout === value}
-        onClick={() => { props.setLayout(value); props.onReturn(); }}><Icon size={15}/></button>)}
-    </div>
+    <div className="segments" role="group" aria-label="终端布局">{layoutButtons(false)}</div>
     <button aria-label="终端设置" title="终端设置" onClick={() => setSettings(true)}><Settings2 size={17}/><span>终端设置</span><small>设置</small></button>
     {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
       <div className="settings">
