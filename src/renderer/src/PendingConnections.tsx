@@ -14,9 +14,17 @@ export interface PendingConnection {
   cancel: () => void;
 }
 
+export interface ConnectionOutcome { label: string; success: boolean }
+
 export function usePendingConnections(report: (message: string) => void) {
   const running = useRef(new Map<string, PendingConnection>());
   const [pending, setPending] = useState<PendingConnection[]>([]);
+  const [outcome, setOutcome] = useState<ConnectionOutcome>();
+  useEffect(() => {
+    if (!outcome) return;
+    const timer = window.setTimeout(() => setOutcome(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [outcome]);
   const foreground = useRef<string | undefined>(undefined);
   const stayHere = () => { foreground.current = undefined; };
   function disconnect(id: string) {
@@ -57,6 +65,7 @@ export function usePendingConnections(report: (message: string) => void) {
     };
     running.current.set(key, attempt);
     foreground.current = attempt.id;
+    setOutcome(undefined);
     setPending(items => [...items, attempt]);
     report('');
     const current = () => running.current.get(key) === attempt;
@@ -64,15 +73,19 @@ export function usePendingConnections(report: (message: string) => void) {
       const info = { ...await desktop.connect(input) };
       // Native connection completion can race a cancel or a new attempt at the same host.
       if (!current()) { disconnect(attempt.id); return; }
+      setOutcome({ label: attempt.label, success: true });
       return { info, select: foreground.current === attempt.id };
     } catch (error) {
-      if (current()) report(attempt.label + ' · ' + errorMessage(error));
+      if (current()) {
+        setOutcome({ label: attempt.label, success: false });
+        report(attempt.label + ' · ' + errorMessage(error));
+      }
     } finally {
       if (current()) remove(attempt);
     }
   }
 
-  return { start, stayHere, pending };
+  return { start, stayHere, pending, outcome };
 }
 
 export function PendingConnections({ items }: { items: PendingConnection[] }) {
@@ -81,7 +94,7 @@ export function PendingConnections({ items }: { items: PendingConnection[] }) {
     {items.map(attempt => <div key={attempt.id}>
       <LoaderCircle className="spin" size={16}/>
       <span title={attempt.label}>{attempt.progress ? connectionStage(attempt.progress) : '正在连接'} {attempt.label}</span>
-      <button id={'cancel-' + attempt.id} aria-label={'取消连接 ' + attempt.label} onClick={attempt.cancel}>取消</button>
+      <button aria-label={'取消连接 ' + attempt.label} onClick={attempt.cancel}>取消</button>
     </div>)}
   </div>;
 }

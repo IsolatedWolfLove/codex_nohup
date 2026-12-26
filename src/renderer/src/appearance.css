@@ -110,7 +110,7 @@
 [data-theme=light] .with-wallpaper .terminal-host { background: rgb(255 255 255 / calc(.55 + .45 * var(--terminal-shade, .45))); }
 [data-theme=light] .terminal-predicted-cell { color: #154655; text-decoration-color: #087f88; }
 [data-theme=light] .terminal-predicted-cursor { border-color: #087f88; }
-[data-theme=light] :is(.copy-pinned, .copy-toast, .layout-toolbar > button.activity-toast, .terminal-surface.file-drop-target-active::after,
+[data-theme=light] :is(.copy-pinned, .copy-toast, .terminal-surface.file-drop-target-active::after,
   .drop-queue > div, .download-status, .download-resume, .file-browser .transfer-summary) {
   background: #e3f6f1; border-color: #97cfbd; color: #11594e;
 }

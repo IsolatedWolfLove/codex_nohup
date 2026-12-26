@@ -1,6 +1,6 @@
 import { ThemePicker } from './Appearance';
-import { PendingConnections, type PendingConnection } from './PendingConnections';
-import { ConnectionProgressCard } from './ConnectionProgressCard';
+import { PendingConnections, type ConnectionOutcome, type PendingConnection } from './PendingConnections';
+import { LiveIsland } from './LiveIsland';
 import { connectionStage } from './connection-progress';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FilePenLine, KeyRound, LayoutGrid, List,
@@ -12,6 +12,7 @@ interface Props {
   firstHostForm?: ReactNode;
   connectedAliases?: Set<string>;
   pending?: PendingConnection[];
+  outcome?: ConnectionOutcome;
   version?: string;
   hosts: SSHHost[];
   busy: boolean;
@@ -62,7 +63,13 @@ function HostEntry({ host, pinned, toggle, busy, pending, connected, connect }: 
   const route = jumpPath(host);
   const pinLabel = (pinned ? '取消置顶 ' : '置顶 ') + host.alias;
   const endpoint = address(host);
-  return <li className={`host-item${route ? ' routed' : ''}${pending ? ' connecting' : connected ? ' connected' : ''}`}>
+  return <li className={`host-item${route ? ' routed' : ''}${pending ? ' connecting' : connected ? ' connected' : ''}`}
+    onPointerMove={event => {
+      if (event.pointerType !== 'mouse' || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+      const item = event.currentTarget;
+      const rect = item.getBoundingClientRect();
+      item.style.setProperty('--spot', `${event.clientX - rect.left}px ${event.clientY - rect.top}px`);
+    }}>
     <button className="host-card" disabled={busy || !!pending} aria-busy={!!pending} onClick={connect} title={host.alias + ' · ' + endpoint}>
       <span className="host-icon">{route ? <Network size={19}/> : <Server size={18}/>}</span>
       <strong>{host.alias}</strong>
@@ -75,7 +82,7 @@ function HostEntry({ host, pinned, toggle, busy, pending, connected, connect }: 
         ? <><LoaderCircle className="spin" size={14}/><span>{connectionStage(pending.progress)}</span></>
         : <>{connected ? '已连接' : '连接'}<ArrowRight size={14}/></>}</span>
     </button>
-    {pending && <button className="cancel-host" id={'cancel-' + pending.id} aria-label={'取消连接 ' + host.alias} onClick={pending.cancel}>取消</button>}
+    {pending && <button className="cancel-host" aria-label={'取消连接 ' + host.alias} onClick={pending.cancel}>取消</button>}
     <button className="pin-host" aria-label={pinLabel} aria-pressed={pinned} title={pinLabel} onClick={toggle}>
       <Pin size={15} fill={pinned ? 'currentColor' : 'none'}/>
     </button>
@@ -84,6 +91,7 @@ function HostEntry({ host, pinned, toggle, busy, pending, connected, connect }: 
 
 function ConnectionHeader({ onBack, busy, pending, updateButton, version, onManual, onLocal, onKeys }: Props) {
   return <header className="connection-hero">
+    <div className="hero-sky" aria-hidden="true"><i/><i/><i/></div>
     <div className="hero-actions">
       {onBack && <button className="back" onClick={onBack} title="返回工作区 (Esc)"><ArrowLeft size={15}/>返回工作区</button>}
       <ThemePicker compact/>
@@ -136,7 +144,6 @@ export function ConnectionCenter(props: Props) {
   // Hidden hosts and quick connections still need an accessible cancel action.
   const visibleKeys = pending.length && new Set(matches.map(hostKey));
   const outsideList = visibleKeys ? pending.filter(item => !visibleKeys.has(item.key)) : [];
-  const latest = pending.at(-1);
   const single = matches.length === 1 && !byKey.has(hostKey(matches[0])) ? matches[0] : undefined;
 
   useEffect(() => {
@@ -193,6 +200,15 @@ export function ConnectionCenter(props: Props) {
   const populated = hosts.length > 0;
   const filtered = onlyPins || !!query.trim();
   return <section className="connect-card">
+    <LiveIsland pending={pending} outcome={props.outcome} autoExpand
+      summary={{ icon: SquareTerminal, title: '连接中心', detail: loading ? '读取中' : hosts.length + ' 台主机', tone: 'idle' }}>
+      {close => <div className="island-actions">
+        {populated && <button onClick={() => { close(); search.current?.focus(); search.current?.select(); }}><Search size={15}/>搜索主机</button>}
+        <button disabled={busy} onClick={() => { close(); props.onManual(); }}><Zap size={15}/>快速连接</button>
+        {onBack ? <button onClick={() => { close(); onBack(); }}><ArrowLeft size={15}/>工作区</button>
+          : <button disabled={busy} onClick={() => { close(); onEdit(); }}><FilePenLine size={15}/>编辑配置</button>}
+      </div>}
+    </LiveIsland>
     <ConnectionHeader {...props}/>
     <section className="host-library" aria-label="SSH 主机">
       <div className="connect-title">
@@ -242,6 +258,5 @@ export function ConnectionCenter(props: Props) {
       </ul> : <HostPlaceholder {...props} noPins={onlyPins && !query.trim()}
         reset={() => { setQuery(''); setOnlyPins(false); search.current?.focus(); }}/>}
     </section>
-    {latest && latest.key !== 'local' && <ConnectionProgressCard key={latest.id} attempt={latest}/>}
   </section>;
 }

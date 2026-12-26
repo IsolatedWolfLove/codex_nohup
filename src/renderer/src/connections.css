@@ -217,6 +217,11 @@
 .host-item.connecting { border-color: var(--accent); }
 .host-card[aria-busy=true] { opacity: 1; cursor: progress; }
 .connecting .host-action { padding-right: 54px; white-space: nowrap; }
+.host-grid .connecting .host-action { min-width: 0; }
+.host-grid .connecting .host-action span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 365px) {
+  .host-grid .connecting .host-action { font-size: 11px; gap: 4px; }
+}
 .host-grid .list-stage, .host-list .connecting .host-route { display: none; }
 .list-stage { color: var(--accent); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-list .list-stage { grid-column: 4; grid-row: 1; }
@@ -246,52 +251,51 @@
 .pending-connections button { flex: none; margin-left: auto; padding: 9px; border-radius: 6px; font-weight: 600; }
 .pending-connections button:hover { background: var(--surface); }
 
-/* Leave room to scroll the last row clear of the floating status card. */
-.connection-progress-space { height: 112px; }
-.login-shell:has(.connection-progress:not(.at-top)) { scroll-padding-bottom: 150px; }
-.connection-progress.at-top { top: calc(var(--frame) + 56px); bottom: auto; }
-.connection-progress {
-  position: fixed; z-index: 3; right: 20px; bottom: 20px; width: min(364px, 100vw - 24px);
-  padding: 16px 18px 14px; border: 1px solid var(--edge); border-radius: 16px;
-  background: var(--surface); box-shadow: 0 10px 40px #06193133, 0 2px 8px #06193112;
-  background-image: radial-gradient(ellipse at top left, var(--selected), transparent 80%);
+.hero-sky { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes meteor {
+    0%, 68% { opacity: 0; transform: rotate(-24deg) translateX(32px) scaleX(.2); }
+    71% { opacity: 1; }
+    79%, 100% { opacity: 0; transform: rotate(-24deg) translateX(-220px) scaleX(1.3); }
+  }
+  @keyframes aurora {
+    from { opacity: .2; transform: translateX(-7%) rotate(-5deg); }
+    to { opacity: .65; transform: translateX(10%) rotate(7deg); }
+  }
+  .hero-sky::before {
+    content: ''; position: absolute; inset: -55% -5% 22% 12%;
+    background: radial-gradient(ellipse 42% 30% at 65% 44%, #3adbd54a, transparent),
+      radial-gradient(ellipse 35% 38% at 38% 58%, #8355ff59, transparent);
+    animation: aurora 8s ease-in-out infinite alternate;
+  }
+  .hero-sky i {
+    position: absolute; left: 61%; top: 7%; width: 90px; height: 1.5px; border-radius: 2px;
+    background: linear-gradient(90deg, white, #89eeff9c 12%, transparent);
+    animation: meteor 9s linear -5.4s infinite; transform-origin: left;
+  }
+  .hero-sky i::after { content: ''; display: block; width: 3px; height: 2px; background: white; box-shadow: 0 0 7px 2px #98e5ff; }
+  .hero-sky i:nth-child(2) { left: 90%; top: 1%; animation-delay: -1.3s; animation-duration: 11s; }
+  .hero-sky i:nth-child(3) { left: 69%; top: 5%; width: 48px; animation-delay: -5s; }
+  .connection-hero h1, .connection-hero h1 small { transition: opacity var(--feedback); }
+  @media (hover: hover) and (pointer: fine) {
+    .host-item::before {
+      content: ''; position: absolute; inset: 0; border-radius: inherit; opacity: 0;
+      pointer-events: none; transition: opacity 200ms;
+      background: radial-gradient(140px circle at var(--spot, 50% 50%), #59cfff20, transparent);
+    }
+    .host-item.routed::before { background: radial-gradient(140px circle at var(--spot, 50% 50%), #a58bff24, transparent); }
+    .host-item:hover::before { opacity: 1; }
+    .host-icon { transition: transform var(--enter); }
+    .host-card:enabled:hover .host-icon { transform: translateY(-2px) rotate(-5deg); }
+    .host-card:enabled:active .host-icon { transform: scale(.9); }
+  }
 }
-.connection-progress header { display: flex; align-items: center; gap: 13px; }
-.connection-progress [role=status] { min-width: 0; margin-right: auto; }
-.connection-progress strong, .connection-progress [role=status] span {
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+@media (max-width: 1430px) {
+  .live-island.expanded + .connection-hero h1 small { opacity: 0; }
 }
-.connection-progress [role=status] span { color: var(--accent); font-size: 13px; margin-top: 2px; }
-.connection-progress .icon { margin-right: -6px; width: 40px; height: 40px; }
-.connection-beacon {
-  width: 40px; height: 40px; border-radius: 50%; flex: none; position: relative;
-  display: grid; place-items: center; background: var(--surface); color: var(--accent);
+@media (max-width: 1180px) {
+  .custom-frame .live-island.expanded + .connection-hero .hero-actions button { font-size: 0; gap: 0; }
 }
-.connection-beacon::before, .connection-beacon::after {
-  content: ''; position: absolute; inset: -2px; border: 2px solid currentColor; border-radius: 50%; opacity: .18;
-}
-.connection-beacon::after { border-color: var(--accent) transparent transparent; opacity: 1; }
-.connection-progress ol { display: flex; list-style: none; gap: 5px; margin: 17px 0 0; padding: 0; }
-.connection-progress li { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); text-align: center; }
-.connection-progress li i {
-  display: block; position: relative; height: 4px; margin-bottom: 6px; border-radius: 4px;
-  background: var(--edge); overflow: hidden;
-}
-.connection-progress .complete i { background: var(--accent); }
-.connection-progress .complete svg { vertical-align: -1px; color: var(--accent); margin-right: 2px; }
-.connection-progress [aria-current] { color: var(--accent); font-weight: 600; }
-.connection-progress [aria-current] i { background: var(--selected); }
-.connection-progress [aria-current] i::after {
-  content: ''; position: absolute; inset: 0 25%; border-radius: inherit; background: var(--accent);
-}
-@media (max-width: 620px) {
-  .connection-progress { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); padding-inline: 14px; }
-  .connection-progress.at-top { top: calc(var(--frame) + 50px); padding-block: 10px 8px; }
-  .connection-progress.at-top ol { margin-top: 12px; }
-}
-@media (max-height: 450px) {
-  .connection-progress ol { display: none; }
-  .connection-progress-space { height: 68px; }
-  .connection-progress { padding-block: 10px; bottom: 10px; }
-  .connection-progress.at-top { top: calc(var(--frame) + 8px); }
+@media (max-width: 1130px) {
+  .live-island.expanded + .connection-hero h1 { opacity: 0; }
 }

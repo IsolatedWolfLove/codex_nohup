@@ -1,4 +1,5 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
+import { WorkspaceIsland } from './LiveIsland';
 import { PendingConnections, usePendingConnections } from './PendingConnections';
 import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
@@ -326,7 +327,7 @@ export function App() {
     setMessage(server?.input.local ? (connected?.backend === 'local' ? '已断开本机，本地控制台已结束。' : '已断开本机，tmux / screen 会话继续运行。') : '已断开；持久会话仍在服务器运行。');
   }
 
-  const login = <ConnectionsPage pending={connections.pending}
+  const login = <ConnectionsPage pending={connections.pending} outcome={connections.outcome}
     onBrowse={connections.stayHere} message={message} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
     onBack={servers.length ? () => { connections.stayHere(); setShowConnections(false); focusTerminal(); } : undefined}
@@ -381,6 +382,11 @@ export function App() {
     focusTerminal();
   }
   const covered = !!(fileServer || forwardServer || showConnections);
+  const activeSignal = active && activity.signals[active.id];
+  const sessionStatus = (server?.status ?? '') + (activeSignal ? ' · ' + activityLabel(activeSignal) : '');
+  function showConnectionCenter() {
+    setSidebarOpen(false); setMessage(''); setShowConnections(true);
+  }
   const fileTargets = fileServer ? terminals.filter(t =>
     t.id && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
   function attachRemoteFiles(id: string, paths: string[]) {
@@ -393,12 +399,16 @@ export function App() {
   }
   const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
     className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
+    {!covered && !sidebarOpen && <WorkspaceIsland pending={connections.pending} outcome={connections.outcome}
+      server={serverName} serverId={remote ? selected! : undefined} session={active && tabLabel(active)}
+      panes={panes.length} online={!!connected} message={message || sessionStatus} queue={queue} transfers={showTransfers} activity={activity}
+      switchSession={() => setSwitching({})} connect={showConnectionCenter}/>}
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
     <WorkspaceSidebar progress={!showConnections && <PendingConnections items={connections.pending}/>}
       servers={servers} terminals={terminals} sessions={sessions} selected={selected}
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
       refreshing={refreshing} canCreate={canCreate} inert={showConnections} selectServer={selectServer} close={() => setSidebarOpen(false)}
-      onConnect={() => { setSidebarOpen(false); setMessage(''); setShowConnections(true); }}
+      onConnect={showConnectionCenter}
       disconnect={disconnect} retry={recover} refresh={refresh} create={() => startSession()}
       open={name => { setSidebarOpen(false); void open(name); }} kill={kill}/>
     <section className={'terminal-area' + (toolsShown ? ' tools-expanded' : '')} inert={showConnections || undefined}>
@@ -492,7 +502,7 @@ export function App() {
           key={server.input.connectionId} server={server} sessions={sessions} refreshing={refreshing} busy={busy}
           create={() => startSession()} open={name => void open(name)} retry={() => recover(server.input)}/>}
       </div>
-      <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${server?.status}` + (active && activity.signals[active.id] ? ' · ' + activityLabel(activity.signals[active.id]) : '')}</span>
+      <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${sessionStatus}`}</span>
         {remote && selected && <Latency id={selected}/>}
         <TransferButton queue={queue} open={showTransfers}/>
         <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>

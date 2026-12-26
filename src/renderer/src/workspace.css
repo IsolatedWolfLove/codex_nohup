@@ -64,7 +64,7 @@
 .layout-toolbar { background: #141c29; min-height: 43px; gap: 4px; }
 .layout-toolbar > button, .segments button { display: flex; justify-content: center; align-items: center; padding: 7px 9px; gap: 7px; font-size: 12px; border-radius: 6px; color: #aec0d2; }
 .layout-toolbar > button > span { white-space: nowrap; }
-.layout-toolbar > button:not(.activity-toast) > small, .layout-toolbar > button.layout-picker { display: none; }
+.layout-toolbar > button > small, .layout-toolbar > button.layout-picker { display: none; }
 .layout-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .layout-options button:last-child { grid-column: 1 / -1; }
 .layout-options button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
@@ -192,12 +192,12 @@ html.android .terminal-scroll-error { bottom: 48px; }
 @media (max-width: 720px) {
   .layout-toolbar .segments { display: none; }
   .layout-toolbar > button.layout-picker { display: flex; }
-  .layout-toolbar > button:not(.activity-toast) {
+  .layout-toolbar > button {
     padding: 4px 0; gap: 2px; flex: 1; min-width: 0; flex-direction: column; height: 46px;
   }
-  .layout-toolbar > button:not(.activity-toast) > small { display: block; font-size: 11px; line-height: 15px; }
-  .short-screen .layout-toolbar > button:not(.activity-toast) { height: 38px; }
-  .short-screen .layout-toolbar > button:not(.activity-toast) > small { display: none; }
+  .layout-toolbar > button > small { display: block; font-size: 11px; line-height: 15px; }
+  .short-screen .layout-toolbar > button { height: 38px; }
+  .short-screen .layout-toolbar > button > small { display: none; }
   .session-card .icon, .server-row .icon, .session-heading .icon { min-width: 40px; min-height: 40px; }
 }
 @media (max-width: 480px) {

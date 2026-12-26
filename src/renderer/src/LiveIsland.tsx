@@ -1,0 +1,166 @@
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowDownToLine, ArrowUpDown, ArrowUpFromLine, Bell, Cable, Check, ChevronDown, CircleAlert,
+  Fingerprint, KeyRound, Network, Search, Server, ShieldCheck, SquareTerminal, Wifi, type LucideIcon } from 'lucide-react';
+import { connectionStage } from './connection-progress';
+import { bytes } from './DownloadStatus';
+import { useLatency } from './latency';
+import { inProgress, transferName, type TransferQueue } from './transfers';
+import type { ConnectionOutcome, PendingConnection } from './PendingConnections';
+import type { useActivity } from './use-activity';
+
+const icons = { prepare: KeyRound, dial: Cable, handshake: Network, verify: ShieldCheck, auth: Fingerprint, probe: Server };
+const steps = { prepare: '准备', dial: '网络', handshake: '握手', verify: '握手', auth: '认证', probe: '环境' };
+
+type Summary = {
+  icon: LucideIcon;
+  title: string;
+  detail?: string;
+  percent?: number;
+  tone: 'idle' | 'online' | 'connecting' | 'alert' | 'error' | 'transfer' | 'success';
+};
+type Props = {
+  pending: PendingConnection[];
+  outcome?: ConnectionOutcome;
+  summary: Summary;
+  expandedSummary?: Summary;
+  autoExpand?: boolean;
+  children: (close: () => void) => React.ReactNode;
+};
+
+function Steps({ attempt }: { attempt: PendingConnection }) {
+  const { progress } = attempt;
+  const stages = ['准备', ...(progress?.jumps ? ['跳板'] : []), '网络', '握手', '认证', '环境'];
+  const active = stages.indexOf(progress?.hop ? '跳板' : steps[progress?.phase ?? 'prepare']);
+  return <ol className="island-steps">{stages.map((step, index) =>
+    <li key={step} aria-current={index === active ? 'step' : undefined} className={index < active ? 'complete' : undefined}>
+      <i/>{index < active && <Check size={12}/>}{step}
+    </li>)}</ol>;
+}
+
+export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExpand, children }: Props) {
+  const root = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const timer = useRef<number>(undefined);
+  const panel = useId();
+  const attempts = pending.filter(attempt => attempt.key !== 'local');
+  const latest = attempts.at(-1)?.id;
+  const [selected, select] = useState<string>();
+  const [expanded, expand] = useState(false);
+  const current = attempts.find(item => item.id === selected) ?? attempts.at(-1);
+  const close = () => expand(false);
+
+  useEffect(() => {
+    select(undefined);
+    if (!latest || !autoExpand) { close(); return; }
+    // Don't flash the full stepper on fast handshakes.
+    timer.current = window.setTimeout(() => expand(true), 180);
+    return () => window.clearTimeout(timer.current);
+  }, [latest, autoExpand]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    function outside(event: Event) {
+      if (!root.current?.contains(event.target as Node)) close();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open], .modal-backdrop')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (root.current?.contains(document.activeElement)) trigger.current?.focus();
+      close();
+    }
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      window.removeEventListener('keydown', escape, true);
+    };
+  }, [expanded]);
+
+  const index = current ? attempts.indexOf(current) : -1;
+  const status: Summary = current ? {
+    icon: icons[current.progress?.phase ?? 'prepare'], title: current.label, detail: connectionStage(current.progress), tone: 'connecting',
+  } : outcome && !expanded ? {
+    icon: outcome.success ? Check : CircleAlert, title: outcome.label, detail: outcome.success ? '连接成功' : '连接失败',
+    tone: outcome.success ? 'success' : 'error',
+  } : expanded && expandedSummary ? expandedSummary : summary;
+  const { icon: Icon, title, detail, tone, percent } = status;
+  const label = (expanded ? '收起' : '展开') + (current ? '连接进度' : '灵动岛');
+  const description = [title, detail].filter(Boolean).join(' · ');
+  return <section ref={root} className={'live-island' + (expanded ? ' expanded' : '') + (current && expanded ? ' connection-progress' : '')}
+    data-tone={tone} aria-label="灵动岛" onMouseDown={event => {
+      if ((event.target as Element).closest('button')) event.preventDefault();
+    }}>
+    <div className="island-shell">
+      {percent !== undefined && !expanded && <span className="island-meter" aria-hidden="true" style={{ transform: `scaleX(${percent / 100})` }}/>}
+      <div className="island-head">
+        <button type="button" className="island-toggle" ref={trigger} title={description} aria-label={label}
+          aria-controls={panel} aria-describedby={panel + '-status'} aria-expanded={expanded}
+          onClick={() => { window.clearTimeout(timer.current); expand(value => !value); }}>
+          <span className="island-orb"><Icon key={tone} size={16}/></span>
+          <span className="island-text" id={panel + '-status'} role="status" aria-atomic="true"
+            aria-live={tone === 'transfer' || tone === 'online' ? 'off' : 'polite'}>
+            <strong key={title}>{title}</strong>
+            {detail && <span key={current?.progress?.phase}>{detail}</span>}
+          </span>
+          <span className="island-wave" aria-hidden="true"><i/><i/><i/><i/><i/><i/><i/></span>
+          <ChevronDown className="island-arrow" size={14}/>
+        </button>
+        {expanded && current && <>
+          {attempts.length > 1 && <button className="island-next" aria-label="查看下一条连接"
+            onClick={() => select(attempts[(index + 1) % attempts.length].id)}>{index + 1}/{attempts.length}</button>}
+          <button className="island-stop" aria-label="取消当前连接" onClick={current.cancel}>取消</button>
+        </>}
+      </div>
+      <div className="island-fold" id={panel} inert={!expanded} aria-hidden={!expanded}>
+        <div>{current ? <Steps attempt={current}/> : children(close)}</div>
+      </div>
+    </div>
+  </section>;
+}
+
+export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect }: {
+  pending: PendingConnection[]; outcome?: ConnectionOutcome; server: string; serverId?: string; session?: string; panes: number;
+  message: string; online: boolean; queue: TransferQueue; transfers: () => void; activity: Pick<ReturnType<typeof useActivity>, 'toast' | 'open'>;
+  switchSession: () => void; connect: () => void;
+}) {
+  const ms = useLatency(serverId ?? '');
+  const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  const running = tasks.filter(inProgress);
+  const task = running[0];
+  const progress = task?.progress;
+  const percent = progress?.total ? Math.min(100, Math.floor((progress.transferred ?? 0) * 100 / progress.total)) : undefined;
+  const speed = running.reduce((sum, item) => sum + (item.progress?.bytesPerSecond ?? 0), 0);
+  const rate = speed > 0 ? bytes(speed) + '/s' : '';
+  const fileSpeed = progress?.bytesPerSecond ? bytes(progress.bytesPerSecond) + '/s' : '';
+  const { toast } = activity;
+  const transferLabel = running.length > 1 ? running.length + ' 项传输' : task?.state === 'cancelling' ? '正在停止'
+    : task?.state === 'saving' ? '正在保存' : progress?.stage === 'packing' ? '打包中' : task?.kind === 'upload' ? '上传中' : '下载中';
+  const stats = [panes > 1 && panes + ' 分屏', ms !== undefined && ms + ' ms'].filter(Boolean).join(' · ');
+  const workspace = { icon: session ? SquareTerminal : Server, title: session || server };
+  const summary: Summary = toast ? { icon: Bell, title: toast.title, detail: toast.body, tone: 'alert' }
+    : task ? { icon: task.kind === 'upload' ? ArrowUpFromLine : ArrowDownToLine, title: transferLabel,
+      detail: running.length === 1 && percent !== undefined ? percent + '%' : rate, tone: 'transfer',
+      percent: running.length === 1 ? percent : undefined }
+    : { ...workspace, detail: message === '已连接' && stats ? stats : message, tone: online ? 'online' : 'alert' };
+  return <LiveIsland pending={pending} outcome={outcome} summary={summary}
+    expandedSummary={{ ...workspace, detail: session ? server : undefined, tone: summary.tone }}>
+    {close => <>
+      {toast && <button className="island-notice" onClick={() => { close(); activity.open(toast.id); }}>
+        <Bell size={16}/><span>{toast.title} · {toast.body}</span><b>前往</b>
+      </button>}
+      <div className="island-info"><Wifi size={14}/><span>{message}</span>{stats && <b>{stats}</b>}</div>
+      {task && <button className="island-file" onClick={() => { close(); transfers(); }}>
+        <span>{transferLabel} · {transferName(task)}</span><b>{[fileSpeed, percent !== undefined && percent + '%'].filter(Boolean).join(' · ')}</b>
+        <progress aria-label="当前文件进度" max={100} value={percent}/>
+      </button>}
+      <div className="island-actions">
+        <button onClick={() => { close(); switchSession(); }}><Search size={15}/>切换会话</button>
+        <button onClick={() => { close(); connect(); }}><Server size={15}/>连接主机</button>
+        <button onClick={() => { close(); transfers(); }}><ArrowUpDown size={15}/>传输中心</button>
+      </div>
+    </>}
+  </LiveIsland>;
+}

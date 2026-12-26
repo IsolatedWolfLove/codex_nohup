@@ -9,11 +9,6 @@
   @keyframes mark-in { from { transform: scaleY(.2); opacity: 0; } }
   @keyframes key-in { from { transform: scale(.93); } }
   @keyframes drawer-in { from { transform: translateX(-100%); } }
-  @keyframes stage-scan { from { transform: translateX(-150%); } to { transform: translateX(150%); } }
-  .connection-progress, .connection-progress [role=status] span { animation: surface-in var(--enter); }
-  .connection-beacon::after { animation: spin 1.25s linear infinite; }
-  .connection-beacon svg, .connection-progress .complete svg { animation: key-in var(--enter); }
-  .connection-progress [aria-current] i::after { animation: stage-scan 1.2s ease-in-out infinite; }
 
   .app-dialog[open], .session-launcher, .pane-chooser, .remote-copy {
     animation: surface-in var(--enter);

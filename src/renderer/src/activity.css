@@ -24,9 +24,6 @@
 .feed-list > button:hover { background: var(--raised); }
 .feed-list time { float: right; font-size: 12px; color: var(--muted); }
 .feed-list .unread strong { color: var(--accent); }
-.layout-toolbar > button.activity-toast { display: block; position: fixed; z-index: 35; bottom: 36px; right: 12px; text-align: left; width: min(330px, 90vw); height: auto; padding: 14px 18px; background: #162932; color: var(--text); border: 1px solid #296158; border-radius: 10px; font-size: 14px; box-shadow: 0 8px 26px #0008; overflow-wrap: anywhere; }
-.layout-toolbar > button.activity-toast:not(:disabled):hover { background: var(--selected); }
-.activity-toast small { display: block; color: var(--accent); font-size: 13px; margin-top: 5px; }
 .history-search input { min-width: 0; flex: 1; }
 .history-list { max-height: 52vh; overflow-y: auto; }
 .history-list section { padding-bottom: 10px; border-top: 1px solid var(--line); }
@@ -36,6 +33,3 @@
 .terminal-surface.file-drop-target-active::after { content: attr(data-drop-label); position: absolute; inset: 3px; pointer-events: none; display: grid; place-content: center; z-index: 5; border-radius: 10px; background: #112a32ec; border: 2px dashed var(--accent); padding: 20px; overflow-wrap: anywhere; color: var(--accent); }
 .drop-queue { position: absolute; top: 12px; left: 8px; right: 32px; z-index: 11; max-height: 68%; overflow-y: auto; }
 .drop-queue > div { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; gap: 8px; font-size: 13px; background: #192f3b; border-radius: 8px; overflow-wrap: anywhere; }
-@media (max-width: 425px) {
-  .layout-toolbar > button.activity-toast { bottom: 58px; }
-}

@@ -95,8 +95,5 @@ export function ActivityPanel({ feed, server, active, onReturn }: {
         <footer><button className="secondary" disabled={!active?.id} onClick={() => { if (active) { close(); feed.test(active.id); } }}>测试本机通知</button></footer>
       </div>}
     </Dialog>}
-    {feed.toast && !visible && <button className="activity-toast" role="status" onClick={() => feed.open(feed.toast!.id)}>
-      <strong>{feed.toast.title}</strong><small>{feed.toast.body}</small>
-    </button>}
   </>;
 }
