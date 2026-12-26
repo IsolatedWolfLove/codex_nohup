@@ -1,11 +1,3 @@
-.layout-toolbar > button.layout-picker { display: none; margin-left: auto; }
-.layout-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-.layout-options button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
-@media (max-width: 520px) {
-  .layout-toolbar .segments { display: none; }
-  .layout-toolbar > button.layout-picker { display: flex; }
-  .layout-toolbar > button:not(.activity-toast) { padding: 5px; flex-shrink: 0; width: min(44px, calc((100vw - 24px) / 9)); }
-}
 .app-dialog.resource-monitor { width: min(660px, 96vw); padding: 20px; font-variant-numeric: tabular-nums; overscroll-behavior: contain; }
 .resource-monitor header { position: sticky; top: -20px; z-index: 1; margin: -20px -20px 10px; padding: 12px 15px 10px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .resource-info, .resource-grid h3, .resource-meter > div, .resource-gpu > div:first-child, .resource-net span, .resource-rate, .resource-note { display: flex; gap: 8px; align-items: center; }

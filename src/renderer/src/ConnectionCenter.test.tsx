@@ -24,6 +24,14 @@ describe('SSH host filtering', () => {
     expect(routed.map(h => h.alias)).toEqual(['dev', 'west', 'east', 'build']);
   });
 
+  it('combines pin filtering with text search and ignores aliases removed from the config', () => {
+    const pins = new Set(['west', 'build', 'deleted']);
+    expect(visibleHosts(routed, 'gateway', pins, true).map(h => h.alias)).toEqual(['west', 'build']);
+    expect(visibleHosts(routed, 'bastion', pins, true)).toEqual([routed[1]]);
+    expect(visibleHosts(routed, 'test', pins, true)).toEqual([]);
+    expect(visibleHosts(routed, '', new Set(), true)).toEqual([]);
+  });
+
   it('matches any jump in a chain but treats ProxyJump none as direct', () => {
     expect(visibleHosts(routed, '  GATEWAY ', new Set()).map(h => h.alias)).toEqual(['west', 'build']);
     expect(visibleHosts(routed, 'Bastion', new Set()).map(h => h.alias)).toEqual(['west']);
@@ -45,6 +53,14 @@ describe('connection center', () => {
     expect(html).toContain('test@example.org:2222');
     expect(html).not.toContain('密钥管理');
   });
+  it('marks active aliases case-insensitively and provides refresh and filter controls', () => {
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={routed.map(h => ({ ...h, alias: h.alias.toUpperCase() }))}
+      connectedAliases={new Set(['dev'])} message="" onReload={vi.fn()}/>);
+    expect(html).toContain('刷新 SSH 主机');
+    expect(html).toContain('仅看置顶');
+    expect(html.match(/已连接/g)).toHaveLength(1);
+  });
+
   it('keeps local terminals out of the Android entry screen', () => {
     const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={[]} message="" onKeys={vi.fn()}/>);
     expect(html).toContain('密钥管理');

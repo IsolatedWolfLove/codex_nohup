@@ -33,7 +33,14 @@ describe('quick SSH connection', () => {
 });
 
 describe('add SSH host', () => {
-  it('explains the multi-hop syntax and that saving also connects', () => {
+  it('offers save-only and save-and-connect directly on the first launch', () => {
+    const html = renderToStaticMarkup(<AddHost keys={[]} saved={vi.fn()}/>);
+    expect(html).not.toContain('<dialog');
+    expect(html).toContain('仅保存');
+    expect(html).toContain('保存并连接');
+  });
+
+  it('explains the multi-hop syntax and offers saving in a dialog', () => {
     const html = renderToStaticMarkup(<AddHost keys={[]} close={vi.fn()} saved={vi.fn()}/>);
     expect(html).toContain('aria-label="添加 SSH 主机"');
     expect(html).toContain('SSH 命令');

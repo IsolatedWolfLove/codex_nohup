@@ -10,6 +10,7 @@ interface Props {
   busy: boolean;
   message: string;
   version: string;
+  connectedAliases: Set<string>;
   actions: ReactNode;
   report: (message: string) => void;
   onBack?: () => void;
@@ -19,12 +20,14 @@ interface Props {
 
 const isAndroid = import.meta.env.MODE === 'android';
 
-export function ConnectionsPage({ busy, message, version, actions, report, onBack, onLocal, connect }: Props) {
+export function ConnectionsPage({ busy, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [keys, setKeys] = useState<SSHKeyInfo[]>([]);
   const [dialog, setDialog] = useState<'manual' | 'add' | 'keys' | 'config'>();
+  const [savedAlias, setSavedAlias] = useState('');
   const [config, setConfig] = useState('');
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [configError, setConfigError] = useState('');
   const hostRequest = useRef(0);
 
@@ -46,7 +49,7 @@ export function ConnectionsPage({ busy, message, version, actions, report, onBac
     } catch (error) {
       if (hostRequest.current !== id) return;
       setHosts([]);
-      setConfigError(errorMessage(error) || (import.meta.env.DEV ? '' : '请检查主配置和 Include 引用的文件。'));
+      setConfigError(errorMessage(error, import.meta.env.DEV ? '' : '请检查主配置和 Include 引用的文件。'));
     } finally {
       if (hostRequest.current === id) setLoading(false);
     }
@@ -61,6 +64,17 @@ export function ConnectionsPage({ busy, message, version, actions, report, onBac
     connectionId: crypto.randomUUID(), alias, host: alias, port: 22, username: '', authMethod: 'auto',
   });
 
+  async function afterSave(alias: string, open: boolean) {
+    setDialog(undefined);
+    // Reset any search or pin filter that would hide the new host.
+    setSavedAlias(alias);
+    if (open) await Promise.all([loadHosts(), savedHost(alias)]);
+    else {
+      report(`已保存主机 ${alias}`);
+      await loadHosts();
+    }
+  }
+
   async function editConfig() {
     try { setConfig(await desktop.getSSHConfig()); setDialog('config'); }
     catch (error) { report(errorMessage(error)); }
@@ -72,7 +86,9 @@ export function ConnectionsPage({ busy, message, version, actions, report, onBac
   }
 
   return <main className={`login-shell ${onBack ? 'connection-overlay' : ''}`}>
-    <ConnectionCenter hosts={hosts} busy={busy} loading={loading} message={message}
+    <ConnectionCenter key={savedAlias} hosts={hosts} busy={busy || saving} loading={loading} message={dialog === 'manual' ? '' : message}
+      connectedAliases={connectedAliases}
+      firstHostForm={<AddHost keys={keys} disabled={busy} onSaving={setSaving} saved={afterSave}/>}
       configError={configError} onReload={loadHosts}
       version={version} updateButton={actions} onBack={onBack} onLocal={onLocal}
       onManual={() => { report(''); setDialog('manual'); }} onHost={savedHost}
@@ -80,10 +96,7 @@ export function ConnectionsPage({ busy, message, version, actions, report, onBac
       onAdd={() => setDialog('add')}/>
     {dialog === 'manual' && <QuickConnect busy={busy} message={message} close={close}
       connect={connect} keys={keys} refreshKeys={loadKeys}/>}
-    {dialog === 'add' && <AddHost keys={keys} close={close} saved={async alias => {
-      close();
-      await Promise.all([loadHosts(), savedHost(alias)]);
-    }}/>}
+    {dialog === 'add' && <AddHost keys={keys} close={close} saved={afterSave}/>}
     {dialog === 'keys' && <KeyManager sshKeys={keys} loadKeys={loadKeys} close={close}/>}
     {dialog === 'config' && <ConfigEditor original={config} close={close} saved={() => {
       setDialog(undefined);

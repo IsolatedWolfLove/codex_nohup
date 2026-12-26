@@ -59,15 +59,15 @@ export function TerminalTools(props: Tools) {
   const LayoutIcon = layouts.find(([value]) => value === props.layout)![2];
   return <div className="layout-toolbar">
     {import.meta.env.MODE !== 'android' && <button className="attach-files" title="发文件给 AI" aria-label="发文件给 AI"
-      disabled={!props.terminalId} onClick={() => openTerminalFiles(props.terminalId!)}><Paperclip size={16}/><span>发文件给 AI</span></button>}
-    <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span></button>
-    <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span></button>
-    <button title="资源监控" aria-label="资源监控" disabled={!props.remote} onClick={props.monitor}><Activity size={17}/><span>资源监控</span></button>
-    <button title="复制模式 (Ctrl+Shift+Space)" aria-label="复制模式" disabled={!props.terminalId} onClick={() => openCopyMode(props.terminalId!)}><Copy size={16}/><span>复制模式</span></button>
+      disabled={!props.terminalId} onClick={() => openTerminalFiles(props.terminalId!)}><Paperclip size={16}/><span>发文件给 AI</span><small>附件</small></button>}
+    <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span><small>文件</small></button>
+    <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span><small>转发</small></button>
+    <button title="资源监控" aria-label="资源监控" disabled={!props.remote} onClick={props.monitor}><Activity size={17}/><span>资源监控</span><small>监控</small></button>
+    <button title="复制模式 (Ctrl+Shift+Space)" aria-label="复制模式" disabled={!props.terminalId} onClick={() => openCopyMode(props.terminalId!)}><Copy size={16}/><span>复制模式</span><small>复制</small></button>
     <button title="剪贴板历史 (Ctrl+Shift+H)" aria-label="剪贴板历史" disabled={!props.terminalId}
-      onClick={() => window.dispatchEvent(new CustomEvent('nohop:history', { detail: props.terminalId }))}><ClipboardList size={16}/></button>
+      onClick={() => window.dispatchEvent(new CustomEvent('nohop:history', { detail: props.terminalId }))}><ClipboardList size={16}/><small>历史</small></button>
     {props.activity}
-    <button className="layout-picker" title="终端布局" aria-label="终端布局" onClick={() => setChoosingLayout(true)}><LayoutIcon size={16}/></button>
+    <button className="layout-picker" title="终端布局" aria-label="终端布局" onClick={() => setChoosingLayout(true)}><LayoutIcon size={16}/><small>布局</small></button>
     {choosingLayout && <Dialog title="终端布局" close={() => setChoosingLayout(false)}>
       <div className="layout-options">{layouts.map(([value, label, Icon]) => <button className="secondary" key={value} aria-pressed={props.layout === value}
         onClick={() => { setChoosingLayout(false); props.setLayout(value); props.onReturn(); }}><Icon size={16}/>{label}</button>)}</div>
@@ -76,7 +76,7 @@ export function TerminalTools(props: Tools) {
       {layouts.map(([value, label, Icon]) => <button key={value} title={label} aria-label={label} aria-pressed={props.layout === value}
         onClick={() => { props.setLayout(value); props.onReturn(); }}><Icon size={15}/></button>)}
     </div>
-    <button aria-label="终端设置" title="终端设置" onClick={() => setSettings(true)}><Settings2 size={17}/><span>终端设置</span></button>
+    <button aria-label="终端设置" title="终端设置" onClick={() => setSettings(true)}><Settings2 size={17}/><span>终端设置</span><small>设置</small></button>
     {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
       <div className="settings">
         <div>终端字号<span className="stepper">

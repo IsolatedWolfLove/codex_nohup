@@ -65,7 +65,7 @@ export function ActivityPanel({ feed, server, active, onReturn }: {
   return <>
     <button className="feed-bell" aria-label="AI 工具集成与通知" title="AI 工具集成与通知" onClick={() => {
       setPage(unread ? 'records' : 'integrations'); setVisible(true);
-    }}><Bell size={16}/>{unread > 0 && <b>{unread}</b>}</button>
+    }}><Bell size={16}/><small>通知</small>{unread > 0 && <b>{unread}</b>}</button>
     {visible && <Dialog title="AI 工具集成与通知" close={close}>
       <div className="feed-tabs">
         {([['integrations','工具集成'],['records','通知记录'],['settings','提醒设置']] as const).map(([id,name]) =>

@@ -6,6 +6,7 @@ import cliEchoes from './cli-echoes.json';
 import { bindTerminalScrolling } from '../src/terminal-scrolling';
 import { runCopyTests } from './terminal-copy.browser';
 import { runAttachmentTests } from './terminal-attachments.browser';
+import { runConnectionTests } from './connections.browser';
 import { runTerminalThroughput } from './terminal-throughput.browser';
 
 declare global { interface Window { runPredictionTests: () => Promise<unknown> } }
@@ -16,6 +17,7 @@ window.runPredictionTests = async () => {
   const surface = document.querySelector<HTMLElement>('#term')!;
   const scenarios = await runCopyTests(surface);
   scenarios.push(...await runAttachmentTests());
+  scenarios.push(...await runConnectionTests());
   const terminal = new Terminal({ cols: 80, rows: 20, fontSize: 16, cursorBlink: false, allowTransparency: true,
     theme: { background: '#00000000', foreground: '#d7e0ea' } });
   terminal.open(surface); terminal.focus();

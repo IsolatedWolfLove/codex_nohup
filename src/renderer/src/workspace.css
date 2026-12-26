@@ -14,8 +14,8 @@
 .server-row, .session-card { display: flex; align-items: center; gap: 2px; padding-right: 5px; color: #c4d0e4; border-radius: 10px; }
 .server-row + .server-row, .session-card + .session-card { margin-top: 3px; }
 .server-row:hover, .session-card:hover { background: var(--raised); }
-.server-row.selected { background: #222e43; box-shadow: inset 0 0 0 1px #354560; color: var(--text); }
-.session-card.selected { color: var(--accent); background: var(--selected); }
+.server-row.selected { background: #1b304a; box-shadow: inset 0 0 0 1px #2e4d70; color: var(--text); }
+.session-card.selected { color: var(--accent); background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
 .row-main { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; padding: 10px 6px 10px 12px; text-align: left; border-radius: 8px; }
 .row-main span { min-width: 0; }
 .row-main strong, .row-main small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -28,7 +28,9 @@
 .workspace aside footer { border-top: 1px solid var(--line); padding: 14px; }
 .workspace aside footer .primary { padding: 11px 14px; width: 100%; }
 .workspace aside footer kbd { margin-left: auto; font: 500 11px system-ui, sans-serif; border: 1px solid #122f5b44; border-radius: 5px; padding: 2px 5px; }
-.session-card .row-main > svg { flex: none; }
+.session-card .row-main { padding-block: 8px; }
+.session-card .row-main > svg { flex: none; color: var(--muted); }
+.session-card.selected .row-main > svg { color: var(--accent); }
 .session-card.selected .row-main small { color: #a1bddf; }
 @media (pointer: coarse), (max-width: 720px) { .workspace aside footer kbd { display: none; } }
 .local-session-note { font-size: 12px; margin: 0 0 12px; color: var(--muted); }
@@ -43,7 +45,7 @@
 .tab-bar nav::-webkit-scrollbar { display: none; }
 .terminal-tab { display: flex; flex-shrink: 0; max-width: 290px; gap: 1px; align-items: center; padding: 0 6px 0 0; height: 34px; border-radius: 8px; color: var(--muted); }
 .terminal-tab:hover { background: #ffffff0a; }
-.terminal-tab.active { background: #25334c; color: #eef5ff; box-shadow: inset 0 0 0 1px #3d5173; }
+.terminal-tab.active { background: var(--selected); color: #eef5ff; box-shadow: inset 0 0 0 1px #35577c; }
 .terminal-tab.active .tab-select svg { color: var(--accent); }
 .tab-server { color: #98a9c3; }
 .terminal-tab.active .tab-server { color: var(--accent); }
@@ -52,11 +54,14 @@
 .tab-select span, .pane-title, .status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-action { display: grid; place-content: center; flex: none; width: 24px; height: 26px; border-radius: 5px; color: var(--muted); }
 .tab-action:hover { color: white; background: #ffffff10; }
-.tab-bar .switch-button { margin-left: auto; }
+.tab-bar .switch-button { margin-left: auto; font-size: 12px; }
 .switch-button kbd { font: 11px system-ui,sans-serif; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge); }
 .layout-toolbar { background: #141c29; min-height: 43px; gap: 4px; }
 .layout-toolbar > button, .segments button { display: flex; justify-content: center; align-items: center; padding: 7px 9px; gap: 7px; font-size: 12px; border-radius: 6px; color: #aec0d2; }
 .layout-toolbar > button > span { white-space: nowrap; }
+.layout-toolbar > button:not(.activity-toast) > small, .layout-toolbar > button.layout-picker { display: none; }
+.layout-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.layout-options button[aria-pressed=true] { color: var(--accent); background: var(--selected); }
 /* Some Android WebViews report a fine pointer and a wide landscape viewport. */
 html.android .layout-toolbar > button > span { display: none; }
 @media (max-width: 1090px), (pointer: coarse), (any-pointer: coarse) {
@@ -89,8 +94,6 @@ body:not(.low-latency) .workspace .terminal-host, .with-wallpaper .terminal-host
 .terminal-empty h2 { color: var(--text); font-size: 22px; margin: 15px 0 0; max-width: 100%; overflow-wrap: anywhere; }
 .terminal-empty p { margin: 8px 0 22px; font-size: 13px; }
 .terminal-empty > div { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-.welcome { background: radial-gradient(ellipse at center, #1e335e55, transparent 65%), var(--terminal); }
-.welcome .entry-icon { display: grid; place-items: center; color: var(--accent); width: 56px; height: 56px; border: 1px solid #354e75; background: var(--selected); border-radius: 16px; }
 .status { display: flex; align-items: center; padding: 6px 14px; gap: 9px; background: #101723; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .status small { margin-left: auto; font-size: 11px; white-space: nowrap; }
 .terminal-predicted-cell, .terminal-prediction-mask { background: var(--cell-bg); }
@@ -136,7 +139,7 @@ html.android .terminal-host { padding-bottom: 48px; }
 html.android .terminal-scroll-track { bottom: 50px; }
 html.android .terminal-scroll-error { bottom: 48px; }
 @media (max-width: 865px) {
-  .switch-button kbd { display: none; }
+  .switch-button kbd, .switch-button span { display: none; }
 }
 @media (max-width: 720px), (pointer: coarse) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
@@ -158,6 +161,17 @@ html.android .terminal-scroll-error { bottom: 48px; }
   .mobile-keys { display: flex; }
   .terminal-scroll-error { bottom: 48px; }
   .status { padding: 3px 10px; }
+}
+@media (max-width: 720px) {
+  .layout-toolbar .segments { display: none; }
+  .layout-toolbar > button.layout-picker { display: flex; }
+  .layout-toolbar > button:not(.activity-toast) {
+    padding: 4px 0; gap: 2px; flex: 1; min-width: 0; flex-direction: column; height: 46px;
+  }
+  .layout-toolbar > button:not(.activity-toast) > small { display: block; font-size: 11px; line-height: 15px; }
+  .short-screen .layout-toolbar > button:not(.activity-toast) { height: 38px; }
+  .short-screen .layout-toolbar > button:not(.activity-toast) > small { display: none; }
+  .session-card .icon, .server-row .icon, .session-heading .icon { min-width: 40px; min-height: 40px; }
 }
 @media (max-width: 480px) {
   .tab-bar nav:not(:empty) { flex: 1; scroll-snap-type: x mandatory; }

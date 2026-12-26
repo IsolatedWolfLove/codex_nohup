@@ -1,7 +1,7 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
-import { SessionSwitcher } from './SessionSwitcher';
+import { SessionSwitcher, WorkspaceStart } from './SessionSwitcher';
 import { Dialog, TerminalTools } from './TerminalTools';
 import { groupTabs, serverKey, suggestSessionName, tabDescription, tabLabel, updateTab } from './workspace';
 import { TabEditor, GroupButton } from './TabEditor';
@@ -27,7 +27,7 @@ import { useWorkspace, type OpenTerminal } from './use-workspace';
 import { useTerminalSettings } from './use-terminal-settings';
 import { estimateTerminalGrid } from './terminal-layout';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Ellipsis, PanelLeft, Pencil, Search, Plus, SquareTerminal, X } from 'lucide-react';
+import { ArrowUpRight, Ellipsis, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession } from '../../shared/contracts';
 import { errorMessage } from './error-message';
 import { Latency } from './LatencyIndicator';
@@ -180,6 +180,8 @@ export function App() {
     return connect({ connectionId: crypto.randomUUID(), local: true, alias: '本机', host: '本机', port: 22, username: '', authMethod: 'auto' });
   }
 
+  const sessionExists = creating && (sessions.some(s => s.name === newName.trim())
+    || terminals.some(t => t.connectionId === selected && t.name === newName.trim()));
   const canCreate = !!connected && connected.backend !== 'none' && !busy;
   function focusTerminal() {
     requestAnimationFrame(() => {
@@ -322,6 +324,7 @@ export function App() {
   }
 
   const login = <ConnectionsPage busy={busy} message={message} report={setMessage}
+    connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
     onBack={servers.length ? () => { setShowConnections(false); focusTerminal(); } : undefined}
     onLocal={connectLocal} connect={connect} version={updates.version}
     actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>}/>;
@@ -414,7 +417,7 @@ export function App() {
           </Fragment>;
         })}</nav>
         <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
-        <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching(true)}><Search size={16}/><kbd>Ctrl ⇧ P</kbd></button>
+        <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching(true)}><Search size={16}/><span>切换会话</span><kbd>Ctrl ⇧ P</kbd></button>
         <button type="button" className="icon compact-toggle" aria-label="工具和连接状态" aria-expanded={toolsShown}
           title={message || server?.status} onClick={() => setToolsShown(value => !value)}>
           <Ellipsis size={19}/><i className={connected ? 'online' : ''}/>{message && <b>!</b>}
@@ -444,14 +447,9 @@ export function App() {
                 </> : '等待恢复远端会话…'}</div>}
           </div>;
         })}
-        {(!terminals.length || (!active && layout === 'single')) && <div className="terminal-empty welcome">
-          <span className="entry-icon"><SquareTerminal size={26}/></span>
-          <h2>{serverName}</h2>
-          <p>{!connected ? server?.status : connected.backend === 'none' ? '请安装 tmux 或 screen 后重新连接。'
-            : sessions.length ? '选择已有会话继续工作，或新建一个会话。' : '新建会话，打开第一个终端。'}</p>
-          <div>{!!sessions.length && <button className="secondary" onClick={() => setSwitching(true)}><Search size={16}/>选择会话</button>}
-            <button className="primary" disabled={!canCreate} onClick={() => startSession()}><Plus size={17}/>新建会话</button></div>
-        </div>}
+        {server && (!terminals.length || (!active && layout === 'single')) && <WorkspaceStart
+          key={server.input.connectionId} server={server} sessions={sessions} refreshing={refreshing} busy={busy}
+          create={() => startSession()} open={name => void open(name)} retry={() => recover(server.input)}/>}
       </div>
       <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${server?.status}` + (active && activity.signals[active.id] ? ' · ' + activityLabel(activity.signals[active.id]) : '')}</span>
         {remote && selected && <Latency id={selected}/>}
@@ -467,15 +465,15 @@ export function App() {
         closeEditor();
       }}/>}
     {creating && <Dialog title="新建会话" busy={busy} close={cancelSession}>
-      <form onSubmit={event => { event.preventDefault(); if (canCreate && !readingDirectory && newName.trim()) void open(newName.trim(), true); }}>
+      <form onSubmit={event => { event.preventDefault(); if (canCreate && (sessionExists || !readingDirectory) && newName.trim()) void open(newName.trim(), !sessionExists); }}>
         <p>{serverName} · {connected?.backend}</p>
         <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
-        <label>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
+        {sessionExists ? <p role="status">此会话已存在，可以直接进入。</p> : <label>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
           ? <input value={cwd} onChange={e => editDirectory(e.target.value)} placeholder="~" />
-          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={null} value={cwd} onChange={editDirectory} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>
+          : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={null} value={cwd} onChange={editDirectory} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>}
         {message && <p className="message" role="status">{message}</p>}
         <footer><button className="secondary" type="button" disabled={busy} onClick={cancelSession}>取消</button>
-          <button className="primary" disabled={!canCreate || readingDirectory || !newName.trim()}>{busy ? '正在进入…' : '创建并进入'}</button></footer>
+          <button className="primary" disabled={!canCreate || (!sessionExists && readingDirectory) || !newName.trim()}>{busy ? '正在进入…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
       </form>
     </Dialog>}
     {switching && <SessionSwitcher choices={choices} close={() => { setSwitching(false); focusTerminal(); }}/>}

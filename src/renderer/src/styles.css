@@ -9,16 +9,16 @@
 :root {
   color-scheme: dark;
   font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
-  --canvas: #0c1019;
+  --canvas: #0a101b;
   --terminal: #0b121a;
-  --surface: #151d2b;
-  --raised: #202b3e;
-  --line: #293447;
+  --surface: #131e2e;
+  --raised: #1c2a3e;
+  --line: #26364c;
   --edge: #39475d;
   --muted: #9eacc1;
   --text: #edf2fc;
-  --accent: #89bcff;
-  --selected: #1c3458;
+  --accent: #81cdff;
+  --selected: #193656;
   --danger: #ff9298;
   --frame: 0px;
   --content-height: calc(var(--app-height, 100dvh) - var(--frame));
@@ -38,7 +38,7 @@ button svg { flex-shrink: 0; }
   font-size: 13px; font-weight: 550; white-space: nowrap; border-radius: 9px; padding: 8px 13px;
 }
 .primary { background: var(--accent); color: #081a34; font-weight: 650; box-shadow: inset 0 1px #ffffff36, 0 2px 6px #060b151f; }
-.primary:not(:disabled):hover { background: #a5ceff; }
+.primary:not(:disabled):hover { background: #a7deff; }
 .primary:focus-visible { outline-color: #233e7c; }
 .secondary { box-shadow: inset 0 0 0 1px var(--edge); color: #cfdeef; background: var(--raised); }
 .secondary:not(:disabled):hover { box-shadow: inset 0 0 0 1px #57728b; background: #283750; }
@@ -69,12 +69,6 @@ input:focus, select:focus, .search-field:focus-within { border-color: var(--acce
 .manual-form > button { width: 100%; min-height: 41px; margin-top: 4px; }
 .danger-action { background: #ff9b9f; color: #3d0910; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; }
 .danger-action:hover { background: #ffb4b8; }
-.switch-results { margin-top: 12px; max-height: 44vh; overflow: auto; }
-.switch-results button { display:flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px; border-radius: 7px; }
-.switch-results button[aria-selected=true] { color: var(--accent); background: var(--selected); }
-.switch-results button:hover { background: var(--raised); }
-.switch-results span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.switch-results small { margin-left: auto; color: var(--muted); flex-shrink: 0; }
 .settings > div, .settings label { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; margin: 0; border-top: 1px solid var(--line); color: var(--text); font-size: 14px; white-space: nowrap; }
 .settings input { flex: 1; padding: 0; }
 .settings select { width: 130px; padding: 7px; font-size: 13px; }
