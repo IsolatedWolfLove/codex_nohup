@@ -162,3 +162,13 @@
   from { background-position: 140% 0; opacity: .7; }
   to { background-position: -40% 0; opacity: 0; }
 }
+.host-flight { position:fixed; z-index:49; pointer-events:none; display:grid; place-items:center; top:-20px; left:-20px; width:40px; height:40px; background:var(--selected); color:var(--accent); border:1px solid var(--accent); box-shadow:0 4px 15px #18386d44; border-radius:14px; }
+@media (hover:hover) and (pointer:fine) {
+  [data-effects]:not([data-busy]) :is(.entry-points button,.primary,.island-actions button):enabled:hover {
+    translate:calc(var(--mag-x,0px)*var(--strength,1)) calc(var(--mag-y,0px)*var(--strength,1));
+    transition:translate 110ms ease-out;
+  }
+  [data-effects]:not([data-busy]) .host-grid .host-item:not(.connecting):hover::before {
+    background:radial-gradient(ellipse 74% 150% at var(--spot,50% 50%),#b7fffc46,#eb9cff2a 25%,#ffde8824 43%,transparent 68%);
+  }
+}

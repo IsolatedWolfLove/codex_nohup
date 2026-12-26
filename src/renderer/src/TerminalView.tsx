@@ -1,3 +1,4 @@
+import { observeTraffic } from './visual-profile';
 import { useTerminalAppearance } from './Appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
@@ -34,9 +35,9 @@ const darkTerminalTheme = {
   brightBlack: '#9385a8', brightRed: '#ffadc1', brightGreen: '#c2f0b6', brightYellow: '#ffedc4', brightBlue: '#b4d2ff', brightMagenta: '#e0c2ff', brightCyan: '#b2f0e6', brightWhite: '#ffffff',
 };
 
-function terminalTheme(light: boolean, solid: boolean) {
+function terminalTheme(light: boolean, solid: boolean, oled: boolean) {
   const palette = light ? lightTerminalTheme : darkTerminalTheme;
-  return { ...palette, background: solid ? palette.cursorAccent : '#00000000' };
+  return { ...palette, background: solid ? (oled ? '#000000' : palette.cursorAccent) : '#00000000' };
 }
 
 interface TerminalViewProps {
@@ -58,9 +59,11 @@ export function TerminalView({
   item, server, scope, active, focused, fontSize = 14, lowLatency = true,
   renderer = 'auto', predictionEnabled, onFocus, onFile, onToggleFocus,
 }: TerminalViewProps) {
-  const { light, glassActive } = useTerminalAppearance();
+  const { light, glassActive, oled } = useTerminalAppearance();
   // Let xterm draw the glyphs over a static backing in both DOM and WebGL.
   const solid = lowLatency && !glassActive;
+  const draft = useRef('');
+  const closed = useRef(false);
   const surface = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<(() => void) | null>(null);
@@ -90,7 +93,7 @@ export function TerminalView({
       fontSize,
       lineHeight: 1.12,
       allowTransparency: !solid,
-      theme: terminalTheme(light, solid),
+      theme: terminalTheme(light, solid, oled),
     });
     const view = crypto.randomUUID();
     const addon = new FitAddon();
@@ -135,9 +138,11 @@ export function TerminalView({
     scrolling.current = scroller;
     scheduleFit();
     void document.fonts.ready.then(() => { if (!disposed) scheduleFit(); });
+    closed.current = false;
     let initialized = false;
     setInputReady(false);
     const output = bindTerminalOutput(view, (data, event, parsed) => {
+      if (!event.replay && activeRef.current) observeTraffic(data.length);
       rendering.observe(data);
       // A background tab starts its PTY view only when it first becomes
       // visible. Let xterm parse its paste mode before attaching an image.
@@ -155,10 +160,10 @@ export function TerminalView({
       } else predictor.write(data, complete);
     }, through => desktop.ackTerminal(item.id, view, through), error => setScrollError(errorMessage(error)));
     const unsubscribe = desktop.onTerminalEvent((event: TerminalEvent) => {
-      if (event.type === 'disconnected' && event.connectionId === item.connectionId) { alerts.stop(); copyEvents.stop(); predictor.stop(); return; }
+      if (event.type === 'disconnected' && event.connectionId === item.connectionId) { closed.current = true; alerts.stop(); copyEvents.stop(); predictor.stop(); return; }
       if (event.terminalId !== item.id) return;
       if (event.type === 'data') output.receive(event);
-      if (event.type === 'error' || event.type === 'exit') { alerts.stop(); copyEvents.stop(); predictor.stop(); }
+      if (event.type === 'error' || event.type === 'exit') { closed.current = true; alerts.stop(); copyEvents.stop(); predictor.stop(); }
       if (event.type === 'error') instance.writeln(`\r\n\x1b[31m${event.message}\x1b[0m`);
       if (event.type === 'exit') instance.writeln('\r\n\x1b[90m[终端已关闭，可从会话列表重新进入仍在运行的会话]\x1b[0m');
     });
@@ -196,8 +201,8 @@ export function TerminalView({
     if (!instance) return;
     instance.options.cursorBlink = !lowLatency;
     instance.options.allowTransparency = !solid;
-    instance.options.theme = terminalTheme(light, solid);
-  }, [lowLatency, light, solid]);
+    instance.options.theme = terminalTheme(light, solid, oled);
+  }, [lowLatency, light, solid, oled]);
 
   useEffect(() => {
     if (!terminal.current || terminal.current.options.fontSize === fontSize) return;
@@ -224,7 +229,14 @@ export function TerminalView({
       }}
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
     {import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
-    {active && <MobileKeys send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
+    {active && <MobileKeys draft={draft} target={server + ' · ' + tabDescription(item)}
+      submit={(value, enter) => {
+        const instance = terminal.current;
+        if (!instance || !activeRef.current || !focused || closed.current) return false;
+        resetPrediction(); instance.paste(value);
+        if (enter) instance.input('\r', true);
+        return true;
+      }} send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
       <TerminalAttachments terminalId={item.id} target={server + ' · ' + tabDescription(item)} focused={focused}
         local={!!item.local} mobile={import.meta.env.MODE === 'android'} ready={inputReady} disabled={!!imageProgress}
         insert={insert}/>

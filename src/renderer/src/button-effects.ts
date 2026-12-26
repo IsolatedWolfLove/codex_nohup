@@ -24,6 +24,7 @@ export function bindButtonEffects() {
   function press(event: MouseEvent) {
     // Bubble so a cancelled tab drag or island drop cannot look like a click.
     // The composed path survives React replacing the source view.
+    if (document.documentElement.hasAttribute('data-busy')) return;
     const button = event.composedPath().find(node => node instanceof HTMLButtonElement);
     if (!(button instanceof HTMLButtonElement) || event.button || !button.animate ||
         button.matches('.danger, .danger-action, .wheel-trigger, .sidebar-shade, [aria-disabled=true]') ||
@@ -41,7 +42,8 @@ export function bindButtonEffects() {
       ['1', '1.035 .89', '.971 1.065', '1.015 .979', '1'];
     const previous = running.get(button);
     previous?.cancel();
-    const bounce = button.animate(frames.map(scale => ({ scale })), {
+    const strength = Number(document.documentElement.style.getPropertyValue('--strength') || 1);
+    const bounce = button.animate(frames.map(f => ({ scale: f.split(' ').map(n => 1 + (+n - 1) * strength).join(' ') })), {
       duration: quick ? 185 : 380, easing: 'ease-out',
     });
     running.set(button, bounce);
@@ -63,8 +65,8 @@ export function bindButtonEffects() {
 // Share one frame across controls. Pointer movement never sets React
 // state and touch scrolling doesn't request a frame.
 let frame = 0;
-export function trackLight({ pointerType, buttons, currentTarget: card, clientX, clientY }: React.PointerEvent<HTMLElement>) {
-  if (pointerType !== 'mouse' || buttons || !document.documentElement.hasAttribute('data-effects')) return;
+export function trackLight({ pointerType, buttons, currentTarget: card, clientX, clientY }: Pick<React.PointerEvent<HTMLElement>, 'pointerType' | 'clientX' | 'clientY' | 'buttons' | 'currentTarget'>) {
+  if (pointerType !== 'mouse' || buttons || document.documentElement.hasAttribute('data-busy') || !document.documentElement.hasAttribute('data-effects')) return;
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => {
     if (!card.isConnected || !card.matches(':hover') || card.matches('.connecting, :disabled')) return;
@@ -72,8 +74,35 @@ export function trackLight({ pointerType, buttons, currentTarget: card, clientX,
     if (!box.width || !box.height) return;
     const x = clientX - box.left, y = clientY - box.top;
     card.style.setProperty('--spot', x + 'px ' + y + 'px');
+    if (card.matches('button:not(.studio-card)')) {
+      card.style.setProperty('--mag-x', (x / box.width - .5) * 7 + 'px');
+      card.style.setProperty('--mag-y', (y / box.height - .5) * 6 + 'px');
+    }
     if (!card.matches('.host-grid .host-item, .studio-card')) return;
     card.style.setProperty('--pitch', (0.5 - y / box.height) * 8 + 'deg');
     card.style.setProperty('--yaw', (x / box.width - 0.5) * 7 + 'deg');
+  });
+}
+
+// Carry only the host badge into the sidebar. No page snapshots, and no
+// transition is held open across the asynchronous SSH handshake.
+export function hostOrigin() {
+  if (!document.documentElement.hasAttribute('data-effects')) return;
+  const source = document.querySelector('.host-card:focus .host-icon, .host-card:hover .host-icon');
+  if (!source) return;
+  const rect = source.getBoundingClientRect();
+  return () => requestAnimationFrame(() => {
+    const dest = document.querySelector('.server-row.selected .row-main svg, .session-launcher .server-icon');
+    if (!dest || !document.documentElement.hasAttribute('data-effects') || document.documentElement.hasAttribute('data-busy')) return;
+    const end = dest.getBoundingClientRect();
+    if (!end.width) return;
+    const badge = source.cloneNode(true) as HTMLElement;
+    badge.className = 'host-flight';
+    badge.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(badge);
+    const transform = (r: DOMRect) => 'translate(' + (r.x + r.width / 2) + 'px,' + (r.y + r.height / 2) + 'px)';
+    const flight = badge.animate([{ transform: transform(rect) }, { transform: transform(end) + ' scale(.5)', opacity: .1 }],
+      { duration: 360, easing: 'cubic-bezier(.2,.6,.2,1)' });
+    flight.onfinish = flight.oncancel = () => badge.remove();
   });
 }

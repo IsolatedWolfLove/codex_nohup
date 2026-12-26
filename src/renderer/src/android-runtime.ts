@@ -3,7 +3,7 @@ import { downloadAndroidFile, downloadAndroidFolder, saveAndroidDownload } from 
 
 declare global {
   interface Window {
-    nohopAlerts?: { keyFeedback?(): void; enabled(): boolean; request(): boolean; show(id: string, title: string, text: string): boolean };
+    nohopAlerts?: { feedback?(action: string): void; powerSaving?(): boolean; keyFeedback?(): void; enabled(): boolean; request(): boolean; show(id: string, title: string, text: string): boolean };
   }
 }
 

@@ -20,9 +20,10 @@
   --glow:#67e5c6; text-align:left; padding:16px; min-width:0; border-radius:16px; background:var(--canvas);
   border:1px solid var(--edge); background-image:radial-gradient(ellipse at top left,color-mix(in srgb,var(--glow) 12%,transparent),transparent 80%);
 }
-.studio-card[data-tone=waiting],.studio-card[data-tone=attention] { --glow:#c5a0ff; }
-.studio-card[data-tone=failed] { --glow:#ff966f; }
-.studio-card[data-tone=running],.studio-card[data-tone=done] { --glow:#6fcaff; }
+.studio-card[data-tone=waiting],.studio-card[data-tone=attention] { --glow:#ffad42; }
+.studio-card[data-tone=failed] { --glow:#ff7989; }
+.studio-card[data-tone=running],.studio-card[data-tone=background] { --glow:#bc8cff; }
+.studio-card[data-tone=done] { --glow:#55ddb0; }
 .studio-card:is(:hover,.over,[aria-pressed=true]) { border-color:var(--glow); box-shadow:inset 0 0 0 1px var(--glow); }
 .studio-card > * { pointer-events:none; }
 .studio-cap svg,.studio-state { color:var(--glow); flex:none; }

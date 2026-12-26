@@ -18,7 +18,7 @@ export async function runConnectionTests() {
   const mount = document.body.appendChild(document.createElement('div'));
   const root = createRoot(mount);
   const { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
-  const { listSessions, listPortForwards, onTerminalEvent } = desktop;
+  const { listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession } = desktop;
   const savedWorkspace = localStorage.getItem(workspaceKey);
   const savedMode = localStorage.getItem('nohop.theme');
   const savedEffects = localStorage.getItem('nohop.buttonEffects');
@@ -246,6 +246,23 @@ export async function runConnectionTests() {
     check(opened.at(-1) === 'train' && !input('.live-island.expanded'), 'An alert should jump to its session');
     renderWorkspace();
     check(input('.live-island').dataset.tone === 'transfer', 'The transfer returns after reading a notice');
+    const sampling: string[] = [];
+    desktop.sampleResources = async (id, token) => {
+      sampling.push(id + token);
+      return { cpu: 23, memory: 100, available: 31, cores: 4, uptime: 0, load: [], swap: 0,
+        swapFree: 0, read: null, write: null, disks: [], gpus: [], network: [] };
+    };
+    desktop.stopResources = async (id, token) => { sampling.push('stop:' + id + token); };
+    flushSync(() => root.render(<WorkspaceIsland pending={[]} server="dev" serverId="dev" panes={1}
+      monitor={() => {}} online message="已连接" activity={{ toast: undefined, open: () => {} }}
+      queue={queue} transfers={() => {}} switchSession={() => {}} connect={() => {}}/>));
+    await frame();
+    check(!sampling.length, 'A compact island must not sample a host');
+    await click('.island-toggle');
+    for (let i = 0; i < 40 && !input('.island-metrics progress'); i++) await frame();
+    check(input('.island-metrics')?.textContent?.includes('69%') && sampling.length === 1, 'Show current memory usage only while expanded');
+    await click('.island-toggle');
+    check(sampling[1] === 'stop:' + sampling[0], 'Folding releases the resource channel');
     // An error in one recovery job should never become a global message
     // that survives a successful retry or leaks into a different server.
     const problem = 'ssh: unexpected packet in response to channel open: <nil>';
@@ -284,7 +301,22 @@ export async function runConnectionTests() {
     await frame();
     check(!input('.live-island').textContent?.includes(problem), 'Ignore late failures from a previous connection with the same ID');
 
-    return ['First-host save, retry, save-only, host keyboard navigation and session selection',
+    flushSync(() => workspace.setTerminals([{ id: 'old', connectionId: 'dev', name: 'work', key: 'tab', backend: 'tmux', cwd: '' }]));
+    flushSync(() => workspace.selectTab('tab'));
+    flushSync(() => workspace.setLayout('rows'));
+    flushSync(() => workspace.hidePane(workspace.focusedId));
+    await workspace.undoClose(); await frame();
+    check(workspace.panes.length === 2 && workspace.panes[0].key === 'tab', 'Undo restores an empty pane and keeps its sibling');
+    desktop.openSession = async input => {
+      check(input.name === 'work' && input.existingOnly === true, 'Undo may only reattach to an existing session');
+      return { terminalId: 'restored', sessionName: input.name, backend: 'tmux' };
+    };
+    flushSync(() => workspace.closeTab('tab'));
+    await workspace.undoClose(); await frame();
+    check(workspace.panes[0].key === 'tab' && workspace.terminals[0]?.id === 'restored', 'Undo restores the terminal in its former slot');
+
+    return ['Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
+      'First-host save, retry, save-only, host keyboard navigation and session selection',
       'Shared theme preference and system appearance', 'Independent surface and button preferences, accessible connection effects',
       'Retry and session button feedback across instant navigation',
       'Inline host progress, keyboard navigation and cancellation while filtering',
@@ -296,7 +328,7 @@ export async function runConnectionTests() {
   } finally {
     root.unmount();
     mount.remove();
-    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent });
+    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession });
     if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
     else localStorage.setItem(workspaceKey, savedWorkspace);
     if (savedMode === null) localStorage.removeItem('nohop.theme');

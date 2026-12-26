@@ -25,6 +25,20 @@ public final class NoHopAlerts {
     }
 
     @JavascriptInterface
+    public boolean powerSaving() {
+        android.os.PowerManager power = activity.getSystemService(android.os.PowerManager.class);
+        return power != null && power.isPowerSaveMode();
+    }
+
+    @JavascriptInterface
+    public void feedback(String action) {
+        int effect = "confirm".equals(action) ? android.view.HapticFeedbackConstants.LONG_PRESS
+            : "select".equals(action) ? android.view.HapticFeedbackConstants.VIRTUAL_KEY
+            : android.view.HapticFeedbackConstants.KEYBOARD_TAP;
+        activity.runOnUiThread(() -> activity.getWindow().getDecorView().performHapticFeedback(effect));
+    }
+
+    @JavascriptInterface
     public void keyFeedback() {
         activity.runOnUiThread(() -> activity.getWindow().getDecorView()
             .performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP));

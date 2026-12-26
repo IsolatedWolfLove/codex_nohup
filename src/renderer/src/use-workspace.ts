@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { connectionLog } from './diagnostics';
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { desktop } from './desktop-api';
 import { connectionStage, isNextStage } from './connection-progress';
 import { errorMessage } from './error-message';
@@ -6,13 +7,13 @@ import { setLatency } from './latency';
 import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import { invalidateDirectories } from './directory-requests';
 import type { ConnectInput, ConnectionInfo, ConnectionProgress, PersistentSession } from '../../shared/contracts';
-import { changeLayout, focusedPane, leaves, paneBoxes, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
+import { changeLayout, focusedPane, leaves, paneGeometry, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
 import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
 import { portForwardStore } from './port-forward-store';
 import type { mergePreset } from './workspace-presets';
 
 export interface OpenTerminal extends SavedTab { restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
-export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string; error?: string }
+export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string; error?: string; recoveredAt?: number }
 
 export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined) {
   const [servers, setServers] = useState<ServerConnection[]>([]);
@@ -29,7 +30,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   const [view, setView] = useState(() => singlePane(null));
   const activeId = focusedPane(view).key;
   const layout = paneLayout(view);
-  const panes = paneBoxes(view.root);
+  const geometry = useMemo(() => paneGeometry(view.root), [view.root]);
   // A native operation may finish after the user has focused or removed a pane.
   const currentView = useRef(view);
   function updateView(next: PaneView) {
@@ -81,7 +82,48 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   }
   function hidePane(id: number) {
     const before = currentView.current;
-    if (paneLayout(before) !== 'single') showView(removePanes(before, p => p.id === id));
+    if (paneLayout(before) !== 'single') {
+      showView(removePanes(before, p => p.id === id));
+      setUndo({ label: '已移除分屏', before, after: currentView.current });
+    }
+  }
+  const [undo, setUndo] = useState<{ label: string; before: PaneView; after: PaneView; tab?: OpenTerminal }>();
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(undefined), 7000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
+  async function undoClose() {
+    if (!undo) return;
+    const { before, after, tab } = undo;
+    setUndo(undefined);
+    if (tab) {
+      const id = tab.connectionId;
+      const info = connections.current.get(id);
+      if (!info) { report('连接恢复后可从会话列表重新进入'); return; }
+      const existing = () => tabs.current.find(t => t.connectionId === id && t.name === tab.name);
+      const current = existing();
+      if (current) { selectTab(current.key); return; }
+      try {
+        const grid = estimateGrid?.();
+        const result = await desktop.openSession({ connectionId: id, name: tab.name, existingOnly: true, ...grid });
+        if (!isCurrentConnection(id, info) || existing() || tabs.current.some(t => t.key === tab.key)) {
+          await desktop.closeTerminal(result.terminalId).catch(() => undefined);
+          return;
+        }
+        setTerminals(list => [...list, { ...tab, ...grid, id: result.terminalId, backend: result.backend, restoreError: undefined }]);
+      } catch (e) { report(errorMessage(e)); return; }
+    }
+    // If a later action modified the layout, leave it intact.
+    if (currentView.current === after && leaves(before.root).every(p => !p.key || tabs.current.some(t => t.key === p.key))) showView(before);
+    else if (!tab) report('分屏已改变，原会话仍保留在标签栏');
+  }
+  function closeTab(key: string) {
+    const tab = tabs.current.find(t => t.key === key);
+    if (!tab) return;
+    const before = currentView.current;
+    removeTabs(new Set([key]));
+    if (tab.backend !== 'local' && tab.id) setUndo({ label: '已关闭 ' + (tab.label || tab.name), before, after: currentView.current, tab });
   }
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const connections = useRef(new Map<string, ConnectionInfo>());
@@ -100,9 +142,12 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
 
   // The same server ID can reconnect while an old list request is in flight.
   // Only publish a result for the exact connection that made the request.
-  const setSessionError = useCallback((info: ConnectionInfo, error?: string) => {
+  const setSessionError = useCallback((info: ConnectionInfo, error?: string, stage = '读取会话') => {
+    const server = state.current.servers.find(s => s.info === info);
+    const recoveredAt = stage && server && isCurrentConnection(server.input.connectionId, info) &&
+      connectionLog.record(server.input, stage, error) ? Date.now() : undefined;
     setServers(current => current.some(s => s.info === info && s.error !== error)
-      ? current.map(s => s.info === info ? { ...s, error } : s) : current);
+      ? current.map(s => s.info === info ? { ...s, error, recoveredAt } : s) : current);
   }, []);
 
   function cancelRecovery(id: string) {
@@ -121,7 +166,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       sessions, grid, active: () => state.current.activeId, current,
       opened: (tab, result) => setTerminals(items => items.map(t => t.key === tab.key
         ? { ...t, ...grid, id: result.terminalId, name: result.sessionName, backend: result.backend, local: input.local, restoreError: undefined } : t)),
-      failed: (tab, error) => setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: error } : t)),
+      failed: (tab, error) => {
+        connectionLog.record(input, '恢复标签', error);
+        setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: error } : t));
+      },
     });
   }
 
@@ -136,9 +184,16 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       await attach(input, info, [tab], sessions);
     } catch (error) {
       if (connections.current.get(tab.connectionId) === info) {
+        connectionLog.record(input, '读取会话', errorMessage(error));
         setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: errorMessage(error) } : t));
       }
     }
+  }
+
+  function reconnect(input: ConnectInput) {
+    if (input.local) return;
+    if (connections.current.has(input.connectionId)) cancelRecovery(input.connectionId);
+    recover(input);
   }
 
   function recover(input: ConnectInput) {
@@ -172,6 +227,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       } catch (error) {
         if (job.cancelled) return;
         const reason = errorMessage(error);
+        connectionLog.record(input, connectionStage(progress), reason);
         if (requiresManualRetry(reason)) {
           updateStatus('恢复已暂停，请手动重试', reason);
           jobs.current.delete(id);
@@ -196,9 +252,11 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       if (job.cancelled) return;
       // The selected sidebar can use the reply immediately. Other servers
       // should get a fresh listing when the user eventually switches to them.
+      const recoveredAt = connectionLog.record(input, listError ? '读取会话' : '已连接', listError || undefined)
+        ? Date.now() : undefined;
       if (state.current.selected === id) recoveredLists.current.set(info, sessions);
       setServers(current => current.map(s => s.input.connectionId === id
-        ? { input, info, status: '已连接', error: listError || undefined } : s));
+        ? { input, info, status: '已连接', recoveredAt, error: listError || undefined } : s));
       if (listError) {
         setTerminals(items => items.map(t => t.connectionId === id && !t.id ? { ...t, restoreError: listError } : t));
       } else {
@@ -236,7 +294,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       if (!connections.current.has(event.connectionId) && !jobs.current.has(event.connectionId)) return;
       cancelRecovery(event.connectionId);
       const server = state.current.servers.find(s => s.input.connectionId === event.connectionId);
-      if (server) recover(server.input);
+      if (server) {
+        connectionLog.record(server.input, '终端连接', '连接已中断');
+        recover(server.input);
+      }
     });
     return () => {
       mounted.current = false; off();
@@ -283,6 +344,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setSelected(previous => select ? input.connectionId : previous ?? input.connectionId);
   }
   function removeTabs(keys: Set<string>, disconnected?: string) {
+    setUndo(undefined);
     const before = currentView.current;
     const ordered = groupTabs(tabs.current).flatMap(section => section.items);
     const active = focusedPane(before).key;
@@ -333,6 +395,6 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       });
     }
   }
-  return { view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, panes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
+  return { undo, undoClose, closeTab, reconnect, view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, geometry, panes: geometry.boxes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
     collapsedGroups, setCollapsedGroups, takeRecoveredList, isCurrentConnection, setSessionError, addServer, removeServer, recover, retryTab };
 }

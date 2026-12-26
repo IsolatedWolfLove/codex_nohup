@@ -1,11 +1,10 @@
 .ai-indicator { display: inline-block; width: 9px; height: 9px; flex: none; background: #708294; border-radius: 50%; }
-.ai-indicator.running, .ai-indicator.background { background: #65baff; }
-.ai-indicator.waiting { background: #ffbf65; }
+.ai-indicator.running, .ai-indicator.background { background: #bc8cff; }
+.ai-indicator.waiting, .ai-indicator.attention { background: #ffad42; }
 .ai-indicator.failed { background: #ff7989; }
 .ai-indicator.done { background: #55ddb0; }
 .ai-indicator.unread { outline: 1px solid currentColor; outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
-  .ai-indicator.running, .ai-indicator.waiting { animation: activity-pulse 1.7s ease-in-out infinite alternate; }
   @keyframes activity-pulse { from { opacity: .55; } to { opacity: 1; } }
 }
 .feed-bell { position: relative; }

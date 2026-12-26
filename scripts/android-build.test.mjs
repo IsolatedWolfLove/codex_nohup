@@ -79,7 +79,10 @@ test('Android app registers the opt-in notification bridge and routes taps back 
     assert.match(result, /new NoHopAlerts\(this\)/);
     assert.match(result, /emitEvent\("ai:permission"/);
     assert.match(result, /emitEvent\("ai:open"/);
-    assert.match(await readFile(path.join(dir, 'NoHopAlerts.java'), 'utf8'), /FLAG_IMMUTABLE/);
+    const alerts = await readFile(path.join(dir, 'NoHopAlerts.java'), 'utf8');
+    assert.match(alerts, /FLAG_IMMUTABLE/);
+    assert.match(alerts, /boolean powerSaving\(\)/);
+    assert.match(alerts, /void feedback\(String action\)/);
     await assert.rejects(installAndroidNotifications(project), /handler changed/);
   } finally {
     await rm(project, { recursive: true, force: true });

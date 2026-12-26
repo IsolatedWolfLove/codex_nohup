@@ -1,5 +1,8 @@
+import { trackLight } from './button-effects';
+import { useLazyView } from './use-lazy-view';
+import { haptic } from './feedback';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowDownToLine, ArrowUpDown, ArrowUpFromLine, Bell, Cable, Check, ChevronDown, CircleAlert,
+import { ArrowDownToLine, ArrowUpDown, ArrowUpFromLine, Bell, Cable, Check, ChevronDown, CircleAlert, Activity, FolderOpen, History,
   Fingerprint, KeyRound, LayoutGrid, Maximize, Network, Search, Server, ShieldCheck, SquareTerminal, Wifi, type LucideIcon } from 'lucide-react';
 import { connectionStage } from './connection-progress';
 import { bytes } from './DownloadStatus';
@@ -8,6 +11,11 @@ import { inProgress, transferName, type TransferQueue } from './transfers';
 import type { ConnectionOutcome, PendingConnection } from './PendingConnections';
 import type { useActivity } from './use-activity';
 
+const loadStats = () => import('./IslandStats').then(m => m.IslandStats);
+function Stats({ id }: { id: string }) {
+  const { View } = useLazyView(loadStats);
+  return View ? <View id={id}/> : null;
+}
 const icons = { prepare: KeyRound, dial: Cable, handshake: Network, verify: ShieldCheck, auth: Fingerprint, probe: Server };
 const steps = { prepare: '准备', dial: '网络', handshake: '握手', verify: '握手', auth: '认证', probe: '环境' };
 
@@ -25,7 +33,7 @@ type Props = {
   expandedSummary?: Summary;
   autoExpand?: boolean;
   dropAlert?: (target: number) => void;
-  children: (close: () => void) => React.ReactNode;
+  children: (close: () => void, expanded: boolean) => React.ReactNode;
 };
 
 function Steps({ attempt }: { attempt: PendingConnection }) {
@@ -42,6 +50,9 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
   const root = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = useRef<number>(undefined);
+  const press = useRef<number>(undefined);
+  const stopPress = () => window.clearTimeout(press.current);
+  useEffect(() => stopPress, []);
   const panel = useId();
   const attempts = pending.filter(attempt => attempt.key !== 'local');
   const latest = attempts.at(-1)?.id;
@@ -109,6 +120,12 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
     data-draggable={!!draggable}
     onPointerDown={e => {
       moved.current = false;
+      if (e.isPrimary && !e.button && !expanded && (e.target as Element).closest('.island-toggle')) {
+        stopPress();
+        press.current = window.setTimeout(() => {
+          endDrag(); moved.current = true; expand(true); haptic('select');
+        }, 420);
+      }
       if (!draggable || e.button !== 0 || !e.isPrimary) return;
       const button = (e.target as Element).closest(expanded ? '.island-notice' : '.island-toggle');
       if (!button) return;
@@ -118,7 +135,7 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
     onPointerMove={e => {
       const d = drag.current;
       if (!d || d.id !== e.pointerId || (!moved.current && Math.hypot(d.x - e.clientX, d.y - e.clientY) < 9)) return;
-      moved.current = true;
+      stopPress(); moved.current = true;
       const pane = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.terminal-pane.visible[data-pane-id]') ?? undefined;
       if (pane !== d.pane) {
         d.pane?.classList.remove('alert-target'); d.pane = pane; pane?.classList.add('alert-target');
@@ -127,8 +144,9 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
       e.currentTarget.style.setProperty('--drop-x', e.clientX - window.innerWidth / 2 + 'px');
       e.currentTarget.style.setProperty('--drop-y', e.clientY + 'px');
     }}
-    onPointerUp={e => { if (drag.current?.id === e.pointerId) endDrag(true); }}
-    onLostPointerCapture={() => endDrag()} onPointerCancel={() => endDrag()}
+    onPointerLeave={stopPress} onContextMenu={e => e.preventDefault()}
+    onPointerUp={e => { stopPress(); if (drag.current?.id === e.pointerId) endDrag(true); }}
+    onLostPointerCapture={() => endDrag()} onPointerCancel={() => { stopPress(); endDrag(); }}
     onClickCapture={e => { if (moved.current && e.detail) { e.stopPropagation(); moved.current = false; } }}
     data-tone={tone} aria-label="灵动岛" onMouseDown={event => {
       if ((event.target as Element).closest('button')) event.preventDefault();
@@ -155,17 +173,27 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
         </>}
       </div>
       <div className="island-fold" id={panel} inert={!expanded} aria-hidden={!expanded}>
-        <div>{current ? <Steps attempt={current}/> : children(close)}</div>
+        <div>{current ? <Steps attempt={current}/> : children(close, expanded)}</div>
       </div>
     </div>
   </section>;
 }
 
-export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect, overview, focus }: {
+export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect, overview, focus, files, monitor, logs, recoveredAt, failed }: {
   pending: PendingConnection[]; outcome?: ConnectionOutcome; server: string; serverId?: string; session?: string; panes: number;
+  files?: () => void; monitor?: () => void; logs?: () => void; recoveredAt?: number; failed?: boolean;
   message: string; online: boolean; queue: TransferQueue; transfers: () => void; activity: Pick<ReturnType<typeof useActivity>, 'toast' | 'open'>;
   switchSession: () => void; connect: () => void; overview?: () => void; focus?: () => void;
 }) {
+  const [confirmed, confirm] = useState(false);
+  useEffect(() => {
+    const remaining = (recoveredAt ?? 0) + 1800 - Date.now();
+    confirm(remaining > 0);
+    if (remaining > 0) {
+      const id = window.setTimeout(() => confirm(false), remaining);
+      return () => window.clearTimeout(id);
+    }
+  }, [recoveredAt]);
   const ms = useLatency(serverId ?? '');
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot);
   const running = tasks.filter(inProgress);
@@ -184,27 +212,34 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
     : task ? { icon: task.kind === 'upload' ? ArrowUpFromLine : ArrowDownToLine, title: transferLabel,
       detail: running.length === 1 && percent !== undefined ? percent + '%' : rate, tone: 'transfer',
       percent: running.length === 1 ? percent : undefined }
-    : { ...workspace, detail: message === '已连接' && stats ? stats : message, tone: online ? 'online' : 'alert' };
+    : confirmed && online && !failed ? { ...workspace, icon: Check, detail: '已连接 · 恢复成功', tone: 'success' }
+    : { ...workspace, detail: message === '已连接' && stats ? stats : message, tone: failed ? 'error' : online ? 'online' : 'alert' };
   return <LiveIsland pending={pending} outcome={outcome} summary={summary}
     dropAlert={toast ? slot => activity.open(toast.id, slot) : undefined}
     expandedSummary={{ ...workspace, detail: session ? server : undefined, tone: summary.tone }}>
-    {close => <>
+    {(close, expanded) => <>
       {toast && <button className="island-notice" title="点按前往，拖入终端分屏" onClick={() => { close(); activity.open(toast.id); }}>
         <Bell size={16}/><span>{toast.title} · {toast.body}</span><b>前往</b>
       </button>}
       <div className="island-info"><Wifi size={14}/><span>{message}</span>{stats && <b>{stats}</b>}</div>
+      {expanded && monitor && serverId && <Stats key={serverId} id={serverId}/>}
       {task && <button className="island-file" onClick={() => { close(); transfers(); }}>
         <span>{transferLabel} · {transferName(task)}</span><b>{[fileSpeed, percent !== undefined && percent + '%'].filter(Boolean).join(' · ')}</b>
         <progress aria-label="当前文件进度" max={100} value={percent}/>
       </button>}
       <div className="island-actions">
-        <button onClick={() => { close(); switchSession(); }}><Search size={15}/>切换会话</button>
-        <button onClick={() => { close(); connect(); }}><Server size={15}/>连接主机</button>
-        <button onClick={() => { close(); transfers(); }}><ArrowUpDown size={15}/>传输中心</button>
+        <button onPointerMove={trackLight} onClick={() => { close(); switchSession(); }}><Search size={15}/>切换会话</button>
+        <button onPointerMove={trackLight} onClick={() => { close(); connect(); }}><Server size={15}/>连接主机</button>
+        <button onPointerMove={trackLight} onClick={() => { close(); transfers(); }}><ArrowUpDown size={15}/>传输中心</button>
       </div>
       {overview && <div className="island-actions">
-        <button onClick={() => { close(); overview(); }}><LayoutGrid size={15}/>会话总览</button>
-        {focus && <button onClick={() => { close(); focus(); }}><Maximize size={15}/>专注模式</button>}
+        <button onPointerMove={trackLight} onClick={() => { close(); overview(); }}><LayoutGrid size={15}/>会话总览</button>
+        {files && <button onPointerMove={trackLight} onClick={() => { close(); files(); }}><FolderOpen size={15}/>文件管理</button>}
+        {monitor && <button onPointerMove={trackLight} onClick={() => { close(); monitor(); }}><Activity size={15}/>资源监控</button>}
+      </div>}
+      {logs && <div className="island-actions">
+        <button onPointerMove={trackLight} onClick={() => { close(); logs(); }}><History size={15}/>连接记录</button>
+        {focus && <button onPointerMove={trackLight} onClick={() => { close(); focus(); }}><Maximize size={15}/>专注模式</button>}
       </div>}
     </>}
   </LiveIsland>;

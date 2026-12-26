@@ -6,7 +6,8 @@ import { openTerminalFiles } from './terminal-attachments';
 import { terminalPath, type FileAction } from './remote-paths';
 import { desktop } from './desktop-api';
 import { Dialog } from './TerminalTools';
-import { CopyMode, type Snapshot } from './CopyMode';
+import type { Snapshot } from './CopyMode';
+import { deferred } from './Deferred';
 import { useCopyOptions } from './CopySettings';
 import { ClipboardHistory } from './ClipboardHistory';
 import { clipboardHistory } from './clipboard-history';
@@ -15,6 +16,7 @@ import { codeBlock, needsConfirmation, singleLine, textStats, wordSeparator } fr
 import type { OpenTerminal } from './use-workspace';
 import { tabDescription } from './workspace';
 
+const CopyMode = deferred(() => import('./CopyMode').then(m => m.CopyMode));
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 let pendingCopy = Promise.resolve();
 
@@ -199,7 +201,7 @@ export function useTerminalClipboard(
       <button role="menuitem" disabled={!menu.selected} onClick={() => { setSnapshot({ ...menu.snapshot, query: menu.selected }); setMenu(null); }}><Search size={15}/>搜索选中文字</button>
       <button role="menuitem" onClick={() => { setSnapshot(menu.snapshot); setMenu(null); }}>进入复制模式</button>
     </div>, document.body)}
-    {snapshot && <CopyMode snapshot={snapshot} title={server + ' · ' + tabDescription(item)} tmuxId={item.backend === 'tmux' ? item.id : undefined} onFile={onFile}
+    {snapshot && <CopyMode snapshot={snapshot} dismiss={() => setSnapshot(null)} title={server + ' · ' + tabDescription(item)} tmuxId={item.backend === 'tmux' ? item.id : undefined} onFile={onFile}
       run={(command, enter) => {
         setSnapshot(null);
         insert(command);

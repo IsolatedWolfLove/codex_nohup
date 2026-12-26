@@ -1,3 +1,7 @@
+import { PaneDividers } from './PaneDividers';
+import { hostOrigin } from './button-effects';
+import { haptic } from './feedback';
+import { useThemeChange } from './Appearance';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { WorkspaceIsland } from './LiveIsland';
 import { PendingConnections, usePendingConnections } from './PendingConnections';
@@ -37,6 +41,7 @@ import { Latency } from './LatencyIndicator';
 import { openTerminalFiles, quotePaths } from './terminal-attachments';
 import { prepareTerminal, TerminalPane } from './TerminalPane';
 
+const Log = deferred(() => import('./ConnectionLog').then(m => m.ConnectionLog));
 const Studio = deferred(() => import('./WorkspaceStudio').then(m => m.WorkspaceStudio));
 const Monitor = deferred(() => import('./ResourceMonitor').then(m => m.ResourceMonitor));
 const Forwards = deferred(() => import('./PortForwards').then(m => m.PortForwards));
@@ -47,6 +52,9 @@ function paneStyle({ x, y, width, height }: PaneBox) {
 }
 
 export function App() {
+  const changeTheme = useThemeChange();
+  const [logs, showLogs] = useState(false);
+  const swipe = useRef<{ x: number; y: number; at: number }>(undefined);
   const [detached, setDetached] = useState<Set<string>>(new Set());
   const detaching = useRef(new Set<string>());
   useEffect(() => window.runtime.EventsOn('terminal:docked', (key: string) => {
@@ -80,8 +88,8 @@ export function App() {
   const stackRef = useRef<HTMLDivElement>(null);
   const estimateGrid = useCallback(() => estimateTerminalGrid(stackRef.current), []);
   const [notice, setMessage] = useState('');
-  const { servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
-    view, showView, applyPreset, layout, setLayout, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
+  const { undo, undoClose, closeTab, reconnect, servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
+    view, showView, applyPreset, layout, setLayout, geometry, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
     takeRecoveredList, isCurrentConnection, setSessionError, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
@@ -160,11 +168,12 @@ export function App() {
 
   const connections = usePendingConnections(setMessage);
   async function connect(input: ConnectInput) {
+    const fly = hostOrigin();
     const key = serverKey(input);
     const existing = servers.find(item => serverKey(item.input) === key);
     if (existing) {
       connections.stayHere();
-      selectServer(existing.input.connectionId);
+      selectServer(existing.input.connectionId); fly?.();
       setShowConnections(false);
       if (!existing.info) recover(existing.input);
       focusTerminal();
@@ -177,7 +186,7 @@ export function App() {
     const { info, select } = result;
     addServer(input, info, select);
     if (!select) return;
-    setShowConnections(false);
+    setShowConnections(false); fly?.();
     try {
       const { connectionId } = input;
       if (!input.local) {
@@ -246,7 +255,7 @@ export function App() {
   useEffect(() => { if (!terminals.length) setZen(false); }, [terminals.length]);
   function startSession(directory?: string, slot = focusedId) {
     if (!canCreate) return;
-    if (connected) setSessionError(connected);
+    if (connected) setSessionError(connected, undefined, '');
     const initial = typeof directory === 'string' ? directory : '';
     setFileServer(null);
     editDirectory(initial || active?.cwd || '~');
@@ -275,7 +284,8 @@ export function App() {
       if (dismiss) {
         event.preventDefault(); event.stopPropagation(); setSidebarOpen(false); focusTerminal(); return;
       }
-      if (event.code === 'KeyO') openStudio('tabs');
+      if (event.code === 'KeyZ' && undo) void undoClose();
+      else if (event.code === 'KeyO') openStudio('tabs');
       else if (event.code === 'KeyT' && canCreate) startSession();
       else if (event.code === 'KeyP') { setSidebarOpen(false); setSwitching({}); }
       else return;
@@ -310,7 +320,7 @@ export function App() {
     const openingKey = JSON.stringify([selected, name]);
     if (opening.current.has(openingKey)) return;
     opening.current.add(openingKey);
-    setSessionError(connected);
+    setSessionError(connected, undefined, '');
     const entering = `正在进入 ${name}…`;
     setBusy(true); setMessage(entering);
     prepareTerminal();
@@ -327,13 +337,14 @@ export function App() {
         await desktop.closeTerminal(result.terminalId).catch(() => undefined);
         return;
       }
+      setSessionError(connected, undefined, '进入会话');
       const item = { key: crypto.randomUUID(), connectionId: selected, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
       setTerminals(current => [...current, item]);
       setCreating(undefined);
       if (placeOpenedTab(item.key, slot, selectedRef.current === selected)) focusTerminal();
       window.setTimeout(() => void refresh(), 500);
     } catch (error) {
-      setSessionError(connected, errorMessage(error));
+      setSessionError(connected, errorMessage(error), '进入会话');
     } finally {
       opening.current.delete(openingKey);
       setMessage(current => current === entering ? '' : current);
@@ -356,7 +367,7 @@ export function App() {
   async function closeTerminal(key: string) {
     const id = terminals.find(t => t.key === key)?.id;
     if (id) await desktop.closeTerminal(id).catch(() => undefined);
-    removeTabs(new Set([key]));
+    closeTab(key);
     void refresh();
   }
 
@@ -370,7 +381,7 @@ export function App() {
   }
 
   const login = <ConnectionsPage pending={connections.pending} outcome={connections.outcome}
-    openStudio={openStudio}
+    openStudio={openStudio} logs={() => showLogs(true)}
     onBrowse={connections.stayHere} message={notice} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
     onBack={servers.length ? () => { connections.stayHere(); setMessage(''); setShowConnections(false); focusTerminal(); } : undefined}
@@ -444,6 +455,9 @@ export function App() {
     className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed || zen ? 'collapsed' : ''} ${zen ? 'zen' : ''}`}>
     {zen && !covered && <button className="exit-zen" aria-label="退出专注模式" title="退出专注模式" onClick={toggleZen}><Minimize size={17}/></button>}
     {!covered && !sidebarOpen && !zen && <WorkspaceIsland pending={connections.pending} outcome={connections.outcome}
+      logs={() => showLogs(true)} recoveredAt={server?.recoveredAt} failed={!!server?.error}
+      files={remote ? () => setFileServer({ server: transferServer(server!), tab: active }) : undefined}
+      monitor={remote ? () => setMonitorId(selected!) : undefined}
       focus={active ? toggleZen : undefined} overview={() => openStudio('tabs')}
       server={serverName} serverId={remote ? selected! : undefined} session={active && tabLabel(active)}
       panes={panes.length} online={!!connected} message={message || sessionStatus} queue={queue} transfers={showTransfers} activity={activity}
@@ -460,7 +474,19 @@ export function App() {
       <div className="tab-bar">
         <button className="icon desktop-toggle" aria-label="切换侧栏" title="切换侧栏" aria-expanded={!collapsed} onClick={() => { setCollapsed(!collapsed); focusTerminal(); }}><PanelLeft size={17}/></button>
         <button className="icon mobile-menu" aria-label="服务器和会话" aria-expanded={sidebarOpen} onClick={() => { stackRef.current?.querySelector<HTMLTextAreaElement>('.focused textarea')?.blur(); setSidebarOpen(true); }}><PanelLeft size={18}/></button>
-        <nav aria-label="终端标签">{groupTabs(terminals).map(({ name, items }) => {
+        <nav aria-label="终端标签" onTouchStart={e => {
+          swipe.current = isAndroid && e.touches.length === 1 ?
+            { x: e.touches[0].clientX, y: e.touches[0].clientY, at: performance.now() } : undefined;
+        }} onTouchCancel={() => { swipe.current = undefined; }} onTouchEnd={e => {
+          const start = swipe.current; swipe.current = undefined;
+          if (!start || !e.changedTouches.length || performance.now() - start.at > 420) return;
+          const dx = start.x - e.changedTouches[0].clientX;
+          if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(start.y - e.changedTouches[0].clientY) * 1.4) return;
+          const list = groupTabs(terminals).flatMap(group => group.items);
+          const i = list.findIndex(tab => tab.key === active?.key);
+          const next = list[i + Math.sign(dx)];
+          if (i !== -1 && next) { activate(next); haptic('select'); }
+        }}>{groupTabs(terminals).map(({ name, items }) => {
           const folded = !!name && collapsedGroups.includes(name);
           return <Fragment key={name ? 'group:' + name : 'tab:' + items[0].key}>
             {name && <GroupButton name={name} count={items.length} collapsed={folded}
@@ -469,7 +495,7 @@ export function App() {
               const state = activity.signals[item.id];
               const title = `${serverLabel(item.connectionId)} · ${tabDescription(item)}` + (state ? ' · ' + activityLabel(state) : '');
               const edit = () => setEditingTab(item.key);
-              return <TerminalTab key={item.key} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id} onDetach={() => void detach(item)}
+              return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id} onDetach={() => void detach(item)}
                 onClose={() => void closeTerminal(item.key)} onKill={() => void kill(item.name, item.connectionId)}>
                 <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)} onDoubleClick={edit}>
                   <ActivityIcon value={state} unread={activity.records.some(n => n.id === item.id && n.unread)}/>
@@ -506,8 +532,8 @@ export function App() {
           if (pinch.current - touchDistance(e) > 46) { pinch.current = 0; openStudio('tabs'); }
         }}>
         <div className="pane-canvas" style={{
-          '--pane-cols': Math.max(...panes.map(p => 1 / p.width)),
-          '--pane-rows': Math.max(...panes.map(p => 1 / p.height)),
+          '--pane-cols': geometry.cols,
+          '--pane-rows': geometry.rows,
         } as React.CSSProperties}>
           {terminals.map(item => {
             const pane = panes.find(p => p.key === item.key);
@@ -549,6 +575,7 @@ export function App() {
                 <SessionList pane choices={sessionChoices(pane.id)} busy={busy}/>
               </div>
             </section>)}
+          {layout !== 'single' && <PaneDividers handles={geometry.handles} view={view} commit={showView}/>}
         </div>
         {server && !active && layout === 'single' && <WorkspaceStart
           key={server.input.connectionId} server={server} sessions={sessions} refreshing={refreshing} busy={busy}
@@ -562,6 +589,8 @@ export function App() {
         {updates.button}
       </div>
     </section>
+    {!covered && undo && <div className="undo-close" role="status"><span>{undo.label}</span>
+      <button title="撤销关闭 (Ctrl+Shift+Z)" onClick={() => void undoClose()}>撤销</button></div>}
     {editing && <TabEditor key={editing.key} tab={editing} tabs={terminals} server={serverLabel(editing.connectionId)} close={closeEditor}
       save={(label, group, whole) => {
         setTerminals(tabs => updateTab(tabs, editing.key, label, group, whole));
@@ -580,9 +609,28 @@ export function App() {
           <button className="primary" disabled={!canCreate || (!sessionExists && readingDirectory) || !newName.trim()}>{busy ? '正在进入…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
       </form>
     </Dialog>}
-    {switching && <SessionSwitcher pane={switching.slot !== undefined} choices={sessionChoices(switching.slot)} close={() => { setSwitching(undefined); focusTerminal(); }}/>}
+    {switching && <SessionSwitcher commands={switching.slot !== undefined ? undefined : [
+      { name: '左右分屏', run: () => setLayout('columns') },
+      { name: '上下分屏', run: () => setLayout('rows') },
+      ...(layout === 'single' ? [] : [{ name: '减少分屏', run: () => removePane(focusedId) }]),
+      ...(remote ? [
+        { name: '打开文件管理 SFTP', run: () => setFileServer({ server: transferServer(server!), tab: active }) },
+        { name: '查看 GPU 与资源监控', run: () => setMonitorId(selected!) },
+      ] : []),
+      ...(server && !server.input.local ? [{ name: '重连当前服务器', run: () => reconnect(server.input) }] : []),
+      ...(canCreate ? [{ name: '新建会话', run: () => startSession() }] : []),
+      { name: '切换黑暗模式', run: () => changeTheme('dark') },
+      { name: '切换白天模式', run: () => changeTheme('light') },
+      { name: '切换自动模式', run: () => changeTheme('auto') },
+      { name: '查看连接记录', run: () => showLogs(true) },
+      { name: '会话总览', run: () => openStudio('tabs') },
+      { name: '工作区快照', run: () => openStudio('layouts') },
+      { name: '传输中心', run: showTransfers },
+      ...(active ? [{ name: '专注模式', run: toggleZen }] : []),
+    ]} pane={switching.slot !== undefined} choices={sessionChoices(switching.slot)} close={() => { setSwitching(undefined); focusTerminal(); }}/>}
   </main>;
   return <>
+    {logs && <Log dismiss={() => showLogs(false)}/>}
     {studio && <Studio initial={studio} servers={servers} terminals={terminals} selected={selected} view={view}
       collapsedGroups={collapsedGroups} detached={detached} signals={activity.signals} pending={!!connections.pending.length}
       close={dismissStudio} dismiss={dismissStudio}

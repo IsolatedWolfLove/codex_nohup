@@ -1,3 +1,4 @@
+import { connectionLog } from './diagnostics';
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { ConnectInput, ConnectionProgress } from '../../shared/contracts';
@@ -33,11 +34,10 @@ export function usePendingConnections(report: (message: string) => void) {
   useEffect(() => {
     const attempts = running.current;
     const unsubscribe = desktop.onConnectionProgress(progress => {
-      setPending(items => {
-        const target = items.find(item => item.id === progress.connectionId);
-        if (!target || !isNextStage(target.progress, progress)) return items;
-        return items.map(item => item === target ? { ...item, progress } : item);
-      });
+      const attempt = [...attempts.values()].find(item => item.id === progress.connectionId);
+      if (!attempt || !isNextStage(attempt.progress, progress)) return;
+      attempt.progress = progress;
+      setPending(items => items.map(item => item.id === progress.connectionId ? { ...item, progress } : item));
     });
     return () => {
       unsubscribe();
@@ -66,17 +66,19 @@ export function usePendingConnections(report: (message: string) => void) {
     running.current.set(key, attempt);
     foreground.current = attempt.id;
     setOutcome(undefined);
-    setPending(items => [...items, attempt]);
+    setPending(items => [...items, { ...attempt }]);
     report('');
     const current = () => running.current.get(key) === attempt;
     try {
       const info = { ...await desktop.connect(input) };
       // Native connection completion can race a cancel or a new attempt at the same host.
       if (!current()) { disconnect(attempt.id); return; }
+      connectionLog.record(input, '已连接');
       setOutcome({ label: attempt.label, success: true });
       return { info, select: foreground.current === attempt.id };
     } catch (error) {
       if (current()) {
+        connectionLog.record(input, connectionStage(attempt.progress), errorMessage(error));
         setOutcome({ label: attempt.label, success: false });
         // A background failure gets a brief island notification. It must
         // not replace the status of another, already connected workspace.

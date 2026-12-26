@@ -1,7 +1,7 @@
 import type { Layout } from './workspace';
 
 export interface Pane { id: number; key: string | null }
-type Node = Pane | { axis: Exclude<Layout, 'single'>; children: Node[] };
+type Node = Pane | { axis: Exclude<Layout, 'single'>; children: Node[]; sizes?: number[] };
 export interface PaneView { root: Node; focus: number }
 export interface PaneBox extends Pane { x: number; y: number; width: number; height: number }
 
@@ -16,17 +16,75 @@ export const focusedPane = (view: PaneView) => leaves(view.root).find(p => p.id 
 
 // The tree controls geometry only. Terminal DOM nodes stay siblings keyed by tab,
 // so even a nested split never remounts xterm or disrupts the PTY.
-export function paneBoxes(node: Node, x = 0, y = 0, width = 1, height = 1): PaneBox[] {
+export interface Divider {
+  path: number[]; index: number; horizontal: boolean;
+  x: number; y: number; span: number; pair: number; ratio: number;
+}
+
+// Materialize the rows of a grid only when a user customizes a divider.
+function gridRows(children: Node[]): Node {
+  const cols = Math.ceil(Math.sqrt(children.length));
+  const rows: Node[] = [];
+  for (let i = 0; i < children.length; i += cols) {
+    const part = children.slice(i, i + cols);
+    rows.push(part.length === 1 ? part[0] : { axis: 'columns', children: part });
+  }
+  return rows.length === 1 ? rows[0] : { axis: 'rows', children: rows };
+}
+
+export function paneBoxes(node: Node, x = 0, y = 0, width = 1, height = 1, handles?: Divider[], path: number[] = []): PaneBox[] {
   if ('id' in node) return [{ ...node, x, y, width, height }];
-  const count = node.children.length;
-  const cols = node.axis === 'columns' ? count : node.axis === 'rows' ? 1 : Math.ceil(Math.sqrt(count));
-  const rows = Math.ceil(count / cols);
+  if (node.axis === 'grid') return paneBoxes(gridRows(node.children), x, y, width, height, handles, path);
+  const horizontal = node.axis === 'rows';
+  const total = node.sizes?.reduce((a, b) => a + b, 0) ?? node.children.length;
+  const unit = (horizontal ? height : width) / total;
+  let offset = 0;
   return node.children.flatMap((child, i) => {
-    const row = Math.floor(i / cols);
-    const w = width / Math.min(cols, count - row * cols);
-    const h = height / rows;
-    return paneBoxes(child, x + (i % cols) * w, y + row * h, w, h);
+    const size = (node.sizes?.[i] ?? 1) * unit;
+    const left = x + (horizontal ? 0 : offset), top = y + (horizontal ? offset : 0);
+    if (handles && i) {
+      const previous = (node.sizes?.[i - 1] ?? 1) * unit;
+      handles.push({ path, index: i, horizontal, x: left, y: top, span: horizontal ? width : height,
+        pair: previous + size, ratio: previous / (previous + size) });
+    }
+    offset += size;
+    return paneBoxes(child, left, top, horizontal ? width : size, horizontal ? size : height, handles, [...path, i]);
   });
+}
+
+// Keep minimum canvas dimensions independent of the divider position.
+// Otherwise dragging one side would enlarge the scrollable area underneath it.
+export function paneGeometry(root: Node) {
+  const handles: Divider[] = [];
+  const boxes = paneBoxes(root, 0, 0, 1, 1, handles);
+  function minimum(node: Node): [number, number] {
+    if ('id' in node) return [1, 1];
+    if (node.axis === 'grid') return minimum(gridRows(node.children));
+    const children = node.children.map(minimum);
+    const count = children.length;
+    return [Math.max(...children.map(c => c[0])) * (node.axis === 'columns' ? count : 1),
+      Math.max(...children.map(c => c[1])) * (node.axis === 'rows' ? count : 1)];
+  }
+  const [cols, rows] = minimum(root);
+  return { boxes, handles, cols, rows };
+}
+
+export function resizePair(view: PaneView, divider: Divider, ratio: number): PaneView {
+  if (!Number.isFinite(ratio) || ratio < .18 || ratio > .82) return view;
+  const { path, index } = divider;
+  function resize(node: Node, depth: number): Node {
+    if ('id' in node) return node;
+    if (node.axis === 'grid') return resize(gridRows(node.children), depth);
+    if (depth < path.length) return { ...node, children: node.children.map((child, i) =>
+      i === path[depth] ? resize(child, depth + 1) : child) };
+    if (index < 1 || index >= node.children.length) return node;
+    const sizes = node.sizes?.slice() ?? node.children.map(() => 1);
+    const pair = sizes[index - 1] + sizes[index];
+    sizes[index - 1] = pair * ratio;
+    sizes[index] = pair * (1 - ratio);
+    return { ...node, sizes };
+  }
+  return { ...view, root: resize(view.root, 0) };
 }
 
 function edit(node: Node, update: (pane: Pane) => Node | null): Node | null {
@@ -36,10 +94,11 @@ function edit(node: Node, update: (pane: Pane) => Node | null): Node | null {
     const next = edit(child, update);
     if (!next) continue;
     // Repeated splits along one axis divide the available space evenly.
-    if ('axis' in next && next.axis === node.axis && node.axis !== 'grid') children.push(...next.children);
+    if (!node.sizes && 'axis' in next && !next.sizes && next.axis === node.axis && node.axis !== 'grid') children.push(...next.children);
     else children.push(next);
   }
-  return children.length > 1 ? { axis: node.axis, children } : children[0] ?? null;
+  const sizes = node.sizes && children.length === node.children.length ? node.sizes : undefined;
+  return children.length > 1 ? { axis: node.axis, children, ...(sizes && { sizes }) } : children[0] ?? null;
 }
 
 export function changeLayout(view: PaneView, layout: Layout): PaneView {
@@ -88,7 +147,10 @@ export function restorePanes(saved: unknown, active: string | null, keys: Map<st
     if ('axis' in node && 'children' in node && Array.isArray(node.children)) {
       if (node.axis !== 'rows' && node.axis !== 'columns' && node.axis !== 'grid') return null;
       const children = node.children.map(child => read(child, depth + 1)).filter(child => child !== null);
-      return children.length > 1 ? { axis: node.axis, children } : children[0] ?? null;
+      const sizes = 'sizes' in node && Array.isArray(node.sizes) && children.length === node.children.length &&
+        node.sizes.length === children.length && node.sizes.every(v => Number.isFinite(v) && v >= .001 && v <= children.length)
+        ? node.sizes : undefined;
+      return children.length > 1 ? { axis: node.axis, children, ...(sizes && { sizes }) } : children[0] ?? null;
     }
     if (!('id' in node) || !('key' in node) || typeof node.id !== 'number' || !Number.isSafeInteger(node.id)
       || node.id < 0 || ids.has(node.id)) return null;

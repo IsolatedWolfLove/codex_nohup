@@ -1,4 +1,5 @@
-import { ThemePicker } from './Appearance';
+import { Dialog } from './TerminalTools';
+import { AppearanceSettings, ThemePicker } from './Appearance';
 import { trackLight } from './button-effects';
 import { PendingConnections, type ConnectionOutcome, type PendingConnection } from './PendingConnections';
 import { LiveIsland } from './LiveIsland';
@@ -10,6 +11,7 @@ import type { SSHHost } from '../../shared/contracts';
 import type { StudioPage } from './WorkspaceStudio';
 
 interface Props {
+  logs?: () => void;
   openStudio?: (page: StudioPage) => void;
   updateButton?: ReactNode;
   firstHostForm?: ReactNode;
@@ -129,6 +131,7 @@ function HostPlaceholder({ loading, configError, busy, onReload, hosts, firstHos
 }
 
 export function ConnectionCenter(props: Props) {
+  const [appearance, showAppearance] = useState(false);
   const { hosts, busy, loading, onReload, message, onBack, onHost, onAdd, onEdit, connectedAliases, pending = [] } = props;
   const [query, setQuery] = useState('');
   const [grid, setGrid] = useState(() => {
@@ -210,8 +213,15 @@ export function ConnectionCenter(props: Props) {
       {props.openStudio && <div className="island-actions">
         <button onClick={() => { close(); props.openStudio?.('map'); }}><Network size={15}/>服务器星图</button>
         <button onClick={() => { close(); props.openStudio?.('layouts'); }}><LayoutGrid size={15}/>工作区快照</button>
-      </div>}</>}
+      </div>}
+      <div className="island-actions">
+        <button onClick={() => { close(); showAppearance(true); }}>主题与性能</button>
+        {props.logs && <button onClick={() => { close(); props.logs?.(); }}>连接记录</button>}
+      </div></>}
     </LiveIsland>
+    {appearance && <Dialog title="主题与性能" close={() => showAppearance(false)} focusInput={false}>
+      <div className="settings"><ThemePicker/><AppearanceSettings/></div>
+    </Dialog>}
     <ConnectionHeader {...props}/>
     <section className="host-library" aria-label="SSH 主机">
       <div className="connect-title">

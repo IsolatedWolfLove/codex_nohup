@@ -1,0 +1,13 @@
+dialog.composer { width:min(94vw,510px); margin:auto auto 10px; padding:17px; }
+.composer > strong { display:block; color:var(--accent); overflow-wrap:anywhere; font-size:13px; }
+.composer textarea,.composer pre { padding:10px; width:100%; margin:12px 0 4px; border-radius:10px; background:var(--canvas); color:var(--text); font:15px/1.45 monospace; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--edge); }
+.composer textarea { resize:vertical; height:clamp(84px,calc(var(--app-height,100dvh)*.32),240px); }
+.composer pre { max-height:34vh; overflow:auto; user-select:text; }
+.composer small { color:var(--muted); }
+.composer footer { gap:6px; flex-wrap:wrap; margin-top:12px; }
+.composer footer .icon:first-child { margin-right:auto; }
+.template-style { display:flex; gap:18px; }
+.template-style input { padding:3px; height:42px; width:78px; }
+.template-list:not(:empty) { display:flex; gap:6px; overflow:auto; margin-top:10px; }
+.template-list button { border-radius:15px; background:var(--raised); padding:5px 10px; white-space:nowrap; }
+.template-list b { margin-right:6px; }

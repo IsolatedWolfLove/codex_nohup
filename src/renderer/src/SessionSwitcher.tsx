@@ -1,3 +1,4 @@
+import { fuzzyMatch, savedCommands, saveCommands, type Command } from './palette';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, CornerDownLeft, Plus, RefreshCw, Search, Server, SquareTerminal, X } from 'lucide-react';
 import type { PersistentSession } from '../../shared/contracts';
@@ -10,9 +11,10 @@ interface Choice {
   opened: boolean;
   select: () => void;
   session?: PersistentSession;
+  command?: boolean;
 }
 
-export function SessionList({ choices, close, busy, pane }: { choices: Choice[]; close?: () => void; busy?: boolean; pane?: boolean }) {
+export function SessionList({ choices, close, busy, pane, commands }: { commands?: Command[]; choices: Choice[]; close?: () => void; busy?: boolean; pane?: boolean }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
@@ -26,7 +28,16 @@ export function SessionList({ choices, close, busy, pane }: { choices: Choice[];
   const id = useId();
   const term = query.trim().toLowerCase();
   const includeServer = !!(close || pane);
-  const matches = choices.filter(choice => (includeServer ? `${choice.server} ${choice.name}` : choice.name).toLowerCase().includes(term));
+  const [stars, setStars] = useState(() => commands ? savedCommands('stars') : []);
+  const [recent] = useState(() => commands ? savedCommands('recent') : []);
+  const actions = commands && term.startsWith('>');
+  const order = [...stars, ...recent];
+  const rank = (name: string) => order.includes(name) ? order.indexOf(name) : order.length;
+  const matches: Choice[] = actions ? commands.filter(c => fuzzyMatch(c.name, term.slice(1)))
+    .sort((a,b) => rank(a.name) - rank(b.name)).map(({ name, run }) => ({
+      name, opened: false, command: true, server: stars.includes(name) ? '★ 收藏' : recent.includes(name) ? '最近' : '操作',
+      select: () => { saveCommands('recent', [name, ...recent.filter(v => v !== name)].slice(0, 6)); run(); },
+    })) : choices.filter(choice => (includeServer ? `${choice.server} ${choice.name}` : choice.name).toLowerCase().includes(term));
   const active = Math.min(index, matches.length - 1);
   useEffect(() => {
     if (search.current === document.activeElement) current.current?.scrollIntoView({ block: 'nearest' });
@@ -41,10 +52,19 @@ export function SessionList({ choices, close, busy, pane }: { choices: Choice[];
     setIndex(0);
   }
 
+  const actionName = actions && matches[active]?.name;
   return <>
+    {commands && <div className="palette-tabs">
+      <button aria-pressed={!actions} onClick={() => { filter(''); search.current?.focus(); }}>会话</button>
+      <button aria-pressed={actions} onClick={() => { filter('> '); search.current?.focus(); }}>&gt; 操作</button>
+      {actionName && <button onClick={() => {
+        const next = stars.includes(actionName) ? stars.filter(n => n !== actionName) : [actionName, ...stars];
+        saveCommands('stars', next); setStars(next); setIndex(0); search.current?.focus();
+      }}>{stars.includes(actionName) ? '取消收藏' : '☆ 收藏当前操作'}</button>}
+    </div>}
     <div className="search-field">
       <Search size={16}/>
-      <input ref={search} placeholder={pane ? '搜索会话' : close ? '搜索服务器、分组或会话' : '搜索当前主机的会话'} aria-label="搜索会话"
+      <input ref={search} placeholder={pane ? '搜索会话' : close ? '搜索会话，输入 > 查找操作' : '搜索当前主机的会话'} aria-label="搜索会话"
         role="combobox" aria-expanded="true" aria-controls={id} aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
         autoCapitalize="none" spellCheck={false} value={query} onChange={event => filter(event.target.value)}
         onKeyDown={event => {
@@ -63,25 +83,25 @@ export function SessionList({ choices, close, busy, pane }: { choices: Choice[];
     </div>
     <div className="switch-results" id={id} role="listbox" aria-label="会话" aria-busy={busy}>
       {matches.map((item, i) => <button role="option" id={`${id}-${i}`} aria-selected={active === i} ref={active === i ? current : undefined}
-        key={i} onClick={() => choose(item)} disabled={busy} title={item.server + ' · ' + item.name}>
+        key={i} onPointerEnter={() => { if (actions) setIndex(i); }} onClick={() => choose(item)} disabled={busy} title={item.server + ' · ' + item.name}>
         <SquareTerminal size={17}/>
         <span>{includeServer && <small>{item.server}{!pane && ' · '}</small>}<span>{item.name}</span></span>
         {item.session && <small className="session-meta">
           {item.session.windows ? `${item.session.windows} 窗口 · ` : ''}{item.session.attached ? '已连接' : '可恢复'}
         </small>}
-        <span className="switch-action">{item.opened ? '切换' : '进入'}<ArrowRight size={14}/></span>
+        <span className="switch-action">{item.command ? '执行' : item.opened ? '切换' : '进入'}<ArrowRight size={14}/></span>
       </button>)}
     </div>
-    {!matches.length && <p className="empty">{choices.length ? '没有匹配的会话' : pane ? '暂无其他会话，可点上方 ＋ 新建' : '还没有可切换的会话'}</p>}
+    {!matches.length && <p className="empty">{actions ? '没有匹配的操作' : choices.length ? '没有匹配的会话' : pane ? '暂无其他会话，可点上方 ＋ 新建' : '还没有可切换的会话'}</p>}
     {!pane && matches.length > 0 && <div className="switch-hints" aria-hidden="true">
       <kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={12}/></kbd>进入{close && <><kbd>Esc</kbd>关闭</>}
     </div>}
   </>;
 }
 
-export function SessionSwitcher({ choices, close, pane }: { choices: Choice[]; close: () => void; pane?: boolean }) {
+export function SessionSwitcher({ choices, close, pane, commands }: { commands?: Command[]; choices: Choice[]; close: () => void; pane?: boolean }) {
   return <Dialog title={pane ? '选择分屏会话' : '切换会话'} className="session-switcher" close={close}>
-    <SessionList choices={choices} close={close}/>
+    <SessionList choices={choices} close={close} commands={commands}/>
   </Dialog>;
 }
 

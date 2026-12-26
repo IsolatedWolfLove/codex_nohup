@@ -1,3 +1,4 @@
+import { haptic } from './feedback';
 import { useEffect, useRef, useState } from 'react';
 import { Hand, Settings2, X } from 'lucide-react';
 import { defaultShortcuts, presets, shortcutData, shortcutLabel, type MobileShortcut } from './mobile-shortcuts';
@@ -27,7 +28,7 @@ export function ShortcutWheel({ keys, send, pointer, dismiss }: {
   const hub = useRef<HTMLButtonElement>(null);
   const drag = useRef({ id: pointer, fromHub: false, moved: false });
   const fire = (i: number) => {
-    window.nohopAlerts?.keyFeedback?.();
+    haptic('select');
     dismiss(); send(shortcutData(items[i]));
   };
   const current = useRef({ fire, dismiss });

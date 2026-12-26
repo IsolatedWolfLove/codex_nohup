@@ -27,7 +27,7 @@ type Props = Pick<ReturnType<typeof useWorkspace>, 'servers' | 'terminals' | 'se
 
 const hideKey = 'nohop.preview.hidden';
 function revealSession() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (document.documentElement.matches('[data-still], [data-busy]') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   requestAnimationFrame(() => {
     document.querySelector('.terminal-pane.visible.focused')?.animate([
       { opacity: .65, transform: 'scale(.975)' }, { opacity: 1, transform: 'scale(1)' },
@@ -81,9 +81,11 @@ function Overview(props: Props) {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(hideKey) === '1'; } catch { return false; } });
   const [axis, setAxis] = useState<'columns' | 'rows'>(() => window.innerWidth < 720 ? 'rows' : 'columns');
   const [choosing, setChoosing] = useState(false);
+  const [attention, filter] = useState(false);
+  const filtered = attention ? terminals.filter(t => t.restoreError || ['attention','failed','waiting'].includes(signals[t.id]?.phase)) : terminals;
   const [first, pick] = useState<string>();
   const [page, setPage] = useState(0);
-  const pages = Math.max(1, Math.ceil(terminals.length / 8));
+  const pages = Math.max(1, Math.ceil(filtered.length / 8));
   const offset = Math.min(page, pages - 1) * 8;
   function pair(a: string, b: string) {
     if (a === b || ![a, b].every(key => !detached.has(key) && terminals.some(t => t.key === key))) return;
@@ -98,10 +100,14 @@ function Overview(props: Props) {
       <span>{first ? '再选一个' : choosing ? '选择两个' : terminals.length + ' 个会话'}</span>
       <button className="secondary" aria-label="切换分屏方向" onClick={() => setAxis(axis === 'rows' ? 'columns' : 'rows')}>
         {axis === 'columns' ? <><Columns2 size={15}/>左右</> : <><Rows2 size={15}/>上下</>}</button>
-      <button className="primary" disabled={terminals.length - detached.size < 2} onClick={() => { pick(undefined); setChoosing(!choosing); }}>
+      <button className="primary" disabled={!choosing && filtered.filter(t => !detached.has(t.key)).length < 2} onClick={() => { pick(undefined); setChoosing(!choosing); }}>
         {choosing ? '取消' : '分屏'}</button>
     </div>
-    <div className="studio-grid">{terminals.slice(offset, offset + 8).map(tab =>
+    <label className="needs-attention"><input type="checkbox" checked={attention} onChange={e => {
+      filter(e.target.checked); setPage(0); pick(undefined);
+    }}/>只看需要我处理的会话{attention && ' · ' + filtered.length}</label>
+    {attention && !filtered.length && <p>目前没有需要处理的会话。</p>}
+    <div className="studio-grid">{filtered.slice(offset, offset + 8).map(tab =>
       <SessionCard key={tab.key} tab={tab} host={servers.find(s => s.input.connectionId === tab.connectionId)}
         signal={signals[tab.id]} hidden={hidden} selected={first === tab.key} disabled={detached.has(tab.key)}
         pair={a => pair(a, tab.key)} choose={() => {
