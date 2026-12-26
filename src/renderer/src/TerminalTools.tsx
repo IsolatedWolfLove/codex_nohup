@@ -1,4 +1,4 @@
-import { ThemePicker } from './Appearance';
+import { ButtonEffectsSetting, ThemePicker } from './Appearance';
 import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
 import { openTerminalFiles } from './terminal-attachments';
@@ -94,6 +94,7 @@ export function TerminalTools(props: Tools) {
     {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
       <div className="settings">
         <ThemePicker/>
+        <ButtonEffectsSetting/>
         <div>终端字号<span className="stepper">
           <button className="icon" disabled={props.fontSize <= 10} aria-label="缩小字号" onClick={() => props.setFontSize(props.fontSize - 1)}><Minus size={15}/></button>
           <output>{props.fontSize} px</output>

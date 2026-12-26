@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
+import { bindButtonEffects } from './button-effects';
+import './button-effects.css';
 
 const themes = [
   { value: 'auto', label: '自动', icon: Monitor },
@@ -8,6 +10,10 @@ const themes = [
 ] as const;
 type Mode = typeof themes[number]['value'];
 const storageKey = 'nohop.theme';
+const effectsKey = 'nohop.buttonEffects';
+function readEffects() {
+  try { return localStorage.getItem(effectsKey) !== 'simple'; } catch { return true; }
+}
 function readMode(): Mode {
   try {
     const saved = localStorage.getItem(storageKey);
@@ -16,22 +22,42 @@ function readMode(): Mode {
   return 'auto';
 }
 
-const Appearance = createContext<{ mode: Mode; light: boolean; change: (value: Mode) => void }>({
-  mode: 'auto', light: false, change: () => {},
+const Appearance = createContext<{ mode: Mode; light: boolean; change: (value: Mode) => void;
+  effects: boolean; setEffects: (enabled: boolean) => void }>({
+  mode: 'auto', light: false, change: () => {}, effects: true, setEffects: () => {},
 });
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState(readMode);
+  const [effects, enable] = useState(readEffects);
   const [system] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'));
   const [dark, setDark] = useState(system.matches);
   const light = mode === 'light' || (mode === 'auto' && !dark);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
   }, [light]);
+  useLayoutEffect(() => {
+    if (!effects) return;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active), (prefers-reduced-transparency: reduce)');
+    let dispose: (() => void) | undefined;
+    function update() {
+      dispose?.();
+      document.documentElement.toggleAttribute('data-effects', !media.matches);
+      dispose = media.matches ? undefined : bindButtonEffects();
+    }
+    update();
+    media.addEventListener('change', update);
+    return () => {
+      media.removeEventListener('change', update);
+      document.documentElement.removeAttribute('data-effects');
+      dispose?.();
+    };
+  }, [effects]);
   useEffect(() => {
     const update = () => setDark(system.matches);
     const sync = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) setMode(readMode());
+      if (event.key === effectsKey || event.key === null) enable(readEffects());
     };
     update();
     system.addEventListener('change', update);
@@ -45,10 +71,22 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     setMode(value);
     try { localStorage.setItem(storageKey, value); } catch { /* Session only. */ }
   }
-  return <Appearance.Provider value={{ mode, light, change }}>{children}</Appearance.Provider>;
+  function setEffects(enabled: boolean) {
+    enable(enabled);
+    try { localStorage.setItem(effectsKey, enabled ? 'enhanced' : 'simple'); } catch { /* Session only. */ }
+  }
+  return <Appearance.Provider value={{ mode, light, change, effects, setEffects }}>{children}</Appearance.Provider>;
 }
 
 export const useLightTheme = () => useContext(Appearance).light;
+
+export function ButtonEffectsSetting() {
+  const { effects, setEffects } = useContext(Appearance);
+  return <label>按钮特效<select aria-label="按钮特效" value={effects ? 'enhanced' : 'simple'}
+    onChange={e => setEffects(e.target.value === 'enhanced')}>
+    <option value="enhanced">增强</option><option value="simple">简洁</option>
+  </select></label>;
+}
 
 export function ThemePicker({ compact = false }: { compact?: boolean }) {
   const { mode, change } = useContext(Appearance);

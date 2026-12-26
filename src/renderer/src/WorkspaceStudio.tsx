@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, Columns2, Eye, EyeOff, Layers, LayoutGrid, Network, Plus, Rows2, SquareTerminal, Trash2 } from 'lucide-react';
 import { Dialog } from './TerminalTools';
+import { trackLight } from './button-effects';
 import type { OpenTerminal, ServerConnection, useWorkspace } from './use-workspace';
 import { activityLabel, type Activity } from './activity';
 import { leaves, type PaneView } from './panes';
@@ -55,7 +56,7 @@ function SessionCard({ tab, host, signal, hidden, selected, disabled, choose, pa
     : disabled ? '独立窗口' : warning ? '检测到错误' : progress || '已连接';
   const tone = signal?.phase ?? (warning || tab.restoreError ? 'failed' : progress ? 'running' : 'idle');
   return <button className={'studio-card' + (over ? ' over' : '')} draggable={!disabled} aria-pressed={selected}
-    data-tone={tone} onClick={choose} onDragStart={e => {
+    data-tone={tone} onPointerMove={trackLight} onClick={choose} onDragStart={e => {
       e.dataTransfer.setData('application/x-nohop-tab', tab.key); e.dataTransfer.effectAllowed = 'move';
     }} onDragOver={e => {
       if (disabled || !e.dataTransfer.types.includes('application/x-nohop-tab')) return;

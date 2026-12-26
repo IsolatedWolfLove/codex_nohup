@@ -1,0 +1,134 @@
+/* The appearance provider removes data-effects for reduced motion, reduced
+   transparency, forced colors and the simple preset. */
+[data-effects] {
+  --glass-face: linear-gradient(115deg, #8cecff, #80c1ff 63%, #adbcff);
+  --glass-rim: #83daff;
+  --press-light: #81daff;
+}
+[data-effects][data-theme=light] {
+  --glass-face: linear-gradient(115deg, #056999, #105bbc 55%, #5346bc);
+  --glass-rim: #465af5;
+  --press-light: #2881eb;
+}
+
+/* Thin rim, curved highlights and a tinted lower edge. Reuse the hero's
+   existing backdrop blur, with no additional blur over streaming text. */
+[data-effects] button.primary:not(.danger):enabled {
+  --press-light: white;
+  position: relative;
+  background-image:
+    radial-gradient(ellipse 80% 70% at 20% -10%, #fff8, transparent 80%),
+    radial-gradient(ellipse 70% 48% at 89% 115%, #fff6, transparent),
+    var(--glass-face);
+  box-shadow: inset 0 1px 1px #ffffffba, inset 0 -2px 3px #14327238,
+    inset 0 0 0 1px #e6f8ff57, 0 3px 9px #11387924;
+}
+[data-effects] .entry-points button:enabled,
+[data-effects] .entry-points button:not(.primary):enabled {
+  border-radius: 15px;
+  box-shadow: inset 0 1px 1px #ffffffb0, inset 0 -1px 2px #75cfff66,
+    inset 0 0 0 1px #cfecff61, 0 4px 15px #07183930, 0 6px 19px #32afff16;
+}
+[data-effects] .entry-points button:not(.primary):enabled,
+[data-effects] .island-actions button:enabled {
+  position: relative;
+  background-image: radial-gradient(ellipse 95% 69% at 20% -10%, #fff4, transparent),
+    linear-gradient(145deg, #c9f8ff19, #808dff0c 55%, #53d5fa1c);
+}
+[data-effects] .island-actions button { --press-light: var(--ink); }
+[data-effects] .entry-points button:enabled:hover,
+[data-effects] button.primary:not(.danger):enabled:hover {
+  box-shadow: inset 0 1px 1px #fff, inset 0 -1px 2px #87ecff9c,
+    0 1px 4px #102a6c30, 0 4px 18px color-mix(in srgb, var(--glass-rim) 28%, transparent);
+}
+
+/* A single sweep on hover/focus. Only a pending connection loops. */
+@keyframes glass-sweep { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+/* Keep the stage text and cancel button immediate. Avoid flashing the
+   decorative layers when a connection completes within a few frames. */
+@keyframes edge-run {
+  from { visibility: visible; }
+  to { visibility: visible; transform: translateX(50%); }
+}
+.loading-edge { display: none; }
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  [data-effects] :is(.entry-points button, button.primary:not(.danger), .island-actions button):enabled:is(:hover,:focus-visible)::before,
+  [data-effects] .loading-edge {
+    display: block;
+    position: absolute; inset: -1px; z-index: 1; border-radius: inherit; pointer-events: none;
+    padding: 2px; overflow: hidden;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+  [data-effects] :is(.entry-points button, button.primary:not(.danger), .island-actions button):enabled:is(:hover,:focus-visible)::before {
+    content: '';
+    background: linear-gradient(115deg, transparent 30%, #67ecff 41%, white 47% 53%, #b0a4ff 59%, transparent 70%) 130% 0 / 240% 100%;
+    animation: glass-sweep 950ms ease-out both;
+  }
+  [data-effects] .loading-edge::before {
+    content: ''; position: absolute; inset: 0 0 0 -100%;
+    background: linear-gradient(112deg, transparent 15%, var(--glass-rim) 32%, #51ecdc 40%, #b992ff 45%, transparent 49%) 0 0 / 50% 100%;
+    visibility: hidden; animation: edge-run 1.65s 150ms linear infinite;
+  }
+}
+
+/* Keep the highlight inside the original button, including in native dialogs. */
+@keyframes press-wave {
+  0% { transform: scale(.06); opacity: .8; }
+  65% { opacity: .34; }
+  100% { transform: scale(1); opacity: 0; }
+}
+:where([data-effects] button[data-pulse]) { position: relative; }
+[data-effects] button[data-pulse]::after {
+  content: ''; pointer-events: none; position: absolute; inset: 0;
+  border-radius: inherit; transform-origin: var(--press-at);
+  background: radial-gradient(circle farthest-corner at var(--press-at),
+    transparent 12%, color-mix(in srgb, var(--press-light) 35%, transparent) 55%,
+    var(--press-light) 76%, transparent 81%);
+  animation: press-wave 360ms ease-out both;
+}
+[data-effects] :is(.mobile-keys,.segments,.key-grid) button[data-pulse]::after { animation-duration: 180ms; }
+
+/* Two tiny particle trails orbit the server and the expanded SSH stage. */
+@keyframes orbit {
+  from { visibility: visible; }
+  to { visibility: visible; transform: rotate(1turn); }
+}
+[data-effects] .connecting .host-icon { position: relative; border-radius: 50%; }
+[data-effects] .connecting .host-icon::after,
+[data-effects] .live-island.expanded[data-tone=connecting] .island-orb::after {
+  content: ''; position: absolute; pointer-events: none; width: 4px; height: 4px; border-radius: 50%;
+  top: calc(50% - 2px); left: calc(50% - 2px);
+  box-shadow: 0 -18px currentColor, -6px -17px 0 -.4px currentColor, -11px -14px 0 -1px currentColor,
+    0 18px #987cff, 6px 17px 0 -.4px #a590ff, 11px 14px 0 -1px #a590ff;
+  visibility: hidden; animation: orbit 1.25s 150ms linear infinite;
+}
+[data-effects] .live-island.expanded[data-tone=connecting] .island-orb::before {
+  border: 1px solid #ffffff20; animation: none;
+}
+[data-effects] .host-grid .connecting .host-action .spin { display: none; }
+
+@media (hover: hover) and (pointer: fine) {
+  [data-effects] .entry-points button:enabled:hover:not([data-pulse])::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: radial-gradient(55px circle at var(--spot,50% 50%), #fff3, transparent),
+      linear-gradient(116deg, transparent 30%, #fff2, transparent 62%);
+  }
+  [data-effects] .host-grid .host-item {
+    transition: transform 190ms ease-out, background-color var(--feedback), border-color var(--feedback);
+  }
+  [data-effects] .host-grid .host-item:not(.connecting):hover,
+  [data-effects] .workspace-studio .studio-card:enabled:hover:not(:active) {
+    transform: perspective(850px) translateY(-3px) rotateX(var(--pitch,0deg)) rotateY(var(--yaw,0deg));
+    box-shadow: 0 10px 22px #061b4130, inset 0 1px 0 #ffffff2b;
+    transition-duration: 95ms;
+  }
+  [data-effects] .host-grid .host-item:not(.connecting):hover::before,
+  [data-effects] .studio-card:hover::before {
+    content: ''; pointer-events: none; position: absolute; inset: 0; border-radius: inherit;
+    background: radial-gradient(ellipse 65% 110% at var(--spot,50% 50%),
+      color-mix(in srgb, var(--glow, var(--glass-rim)) 18%, transparent), transparent);
+  }
+  [data-effects] .studio-card { position: relative; }
+}

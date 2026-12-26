@@ -5,7 +5,7 @@ import { ConnectionsPage } from '../src/ConnectionsPage';
 import { WorkspaceStart } from '../src/SessionSwitcher';
 import { desktop } from '../src/desktop-api';
 import { usePendingConnections } from '../src/PendingConnections';
-import { AppearanceProvider, ThemePicker } from '../src/Appearance';
+import { AppearanceProvider, ButtonEffectsSetting, ThemePicker } from '../src/Appearance';
 import { WorkspaceIsland } from '../src/LiveIsland';
 import { TransferQueue, type Transfer } from '../src/transfers';
 
@@ -17,6 +17,8 @@ export async function runConnectionTests() {
   const root = createRoot(mount);
   const { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
   const savedMode = localStorage.getItem('nohop.theme');
+  const savedEffects = localStorage.getItem('nohop.buttonEffects');
+  const originalEffects = document.documentElement.hasAttribute('data-effects');
   const originalTheme = document.documentElement.dataset.theme;
   const hosts: SSHHost[] = [];
   const opened: string[] = [];
@@ -89,11 +91,24 @@ export async function runConnectionTests() {
         connectedAliases={new Set()} onLocal={() => {}} report={() => {}}
         connect={async item => { await attempts.start(item); }}/>;
     }
-    flushSync(() => root.render(<AppearanceProvider><ThemePicker/><Pending/></AppearanceProvider>));
+    flushSync(() => root.render(<AppearanceProvider><ThemePicker/><ButtonEffectsSetting/><Pending/></AppearanceProvider>));
+    const setEffects = async (preset: string) => {
+      const control = input('[aria-label="按钮特效"]');
+      control.value = preset;
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+      await frame();
+    };
+    await setEffects('enhanced');
+    const animated = document.documentElement.hasAttribute('data-effects');
     await click('[title="白天"]');
+    if (animated) check(input('[title="白天"]').hasAttribute('data-pulse'), 'Keyboard activation should start button feedback');
     check(document.documentElement.dataset.theme === 'light' && input('.theme-picker select').value === 'light',
       'Both theme controls must reflect the active preference');
+    await setEffects('simple');
     await click('[title="黑暗"]');
+    check(!document.documentElement.hasAttribute('data-effects') && !input('[data-pulse]') &&
+      localStorage.getItem('nohop.buttonEffects') === 'simple', 'Simple mode must stop feedback, persist and leave buttons usable');
+    await setEffects('enhanced');
     check(document.documentElement.dataset.theme === 'dark' && localStorage.getItem('nohop.theme') === 'dark',
       'A manual choice must apply and persist');
     await click('[title="跟随系统"]');
@@ -112,6 +127,7 @@ export async function runConnectionTests() {
     const initialTop = hostTop();
     const slow = attempts.start(inputData);
     await frame();
+    check(input('.connecting .loading-edge')?.getAttribute('aria-hidden') === 'true', 'Loading decoration must stay out of the accessibility tree');
     check(input('.host-card').disabled && input('.host-item .cancel-host') && !input('.pending-connections')
       && initialTop === hostTop(), 'A visible connection should provide inline cancellation without shifting any hosts');
     progress({ connectionId: 'dev', phase: 'auth', hop: 1, jumps: 2 });
@@ -195,7 +211,8 @@ export async function runConnectionTests() {
     renderWorkspace();
     check(input('.live-island').dataset.tone === 'transfer', 'The transfer returns after reading a notice');
     return ['First-host save, retry, save-only, host keyboard navigation and session selection',
-      'Shared theme preference and system appearance', 'Inline host progress, keyboard navigation and cancellation while filtering',
+      'Shared theme preference and system appearance', 'Button feedback, simple mode and accessible connection effects',
+      'Inline host progress, keyboard navigation and cancellation while filtering',
       'SSH hop progress, stale events and non-blocking popup dismissal',
       'Island quick actions, keyboard dismissal, concurrent switching and success feedback',
       'Workspace island transfer progress, notification priority and session navigation',
@@ -206,6 +223,9 @@ export async function runConnectionTests() {
     Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress });
     if (savedMode === null) localStorage.removeItem('nohop.theme');
     else localStorage.setItem('nohop.theme', savedMode);
+    if (savedEffects === null) localStorage.removeItem('nohop.buttonEffects');
+    else localStorage.setItem('nohop.buttonEffects', savedEffects);
+    document.documentElement.toggleAttribute('data-effects', originalEffects);
     if (originalTheme) document.documentElement.dataset.theme = originalTheme;
     else delete document.documentElement.dataset.theme;
   }

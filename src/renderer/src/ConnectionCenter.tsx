@@ -1,4 +1,5 @@
 import { ThemePicker } from './Appearance';
+import { trackLight } from './button-effects';
 import { PendingConnections, type ConnectionOutcome, type PendingConnection } from './PendingConnections';
 import { LiveIsland } from './LiveIsland';
 import { connectionStage } from './connection-progress';
@@ -66,12 +67,8 @@ function HostEntry({ host, pinned, toggle, busy, pending, connected, connect }: 
   const pinLabel = (pinned ? '取消置顶 ' : '置顶 ') + host.alias;
   const endpoint = address(host);
   return <li className={`host-item${route ? ' routed' : ''}${pending ? ' connecting' : connected ? ' connected' : ''}`}
-    onPointerMove={event => {
-      if (event.pointerType !== 'mouse' || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
-      const item = event.currentTarget;
-      const rect = item.getBoundingClientRect();
-      item.style.setProperty('--spot', `${event.clientX - rect.left}px ${event.clientY - rect.top}px`);
-    }}>
+    onPointerMove={trackLight}>
+    {pending && <i className="loading-edge" aria-hidden="true"/>}
     <button className="host-card" disabled={busy || !!pending} aria-busy={!!pending} onClick={connect} title={host.alias + ' · ' + endpoint}>
       <span className="host-icon">{route ? <Network size={19}/> : <Server size={18}/>}</span>
       <strong>{host.alias}</strong>
@@ -102,9 +99,9 @@ function ConnectionHeader({ onBack, busy, pending, updateButton, version, onManu
     <h1>Nohop Codex<span aria-hidden="true"/>{version && <small>v{version.replace(/^v/, '')}</small>}</h1>
     <p>连接{!onKeys && '本机或'}远程主机，继续上次的会话。</p>
     <div className="entry-points">
-      <button className="primary" disabled={busy} onClick={onManual}><Zap size={17}/>快速连接</button>
-      {onKeys ? <button disabled={busy} onClick={onKeys}><KeyRound size={17}/>密钥管理</button>
-        : <button disabled={busy || pending?.some(item => item.key === 'local')} onClick={onLocal}><SquareTerminal size={17}/>本机终端</button>}
+      <button className="primary" disabled={busy} onPointerMove={trackLight} onClick={onManual}><Zap size={17}/>快速连接</button>
+      {onKeys ? <button disabled={busy} onPointerMove={trackLight} onClick={onKeys}><KeyRound size={17}/>密钥管理</button>
+        : <button disabled={busy || pending?.some(item => item.key === 'local')} onPointerMove={trackLight} onClick={onLocal}><SquareTerminal size={17}/>本机终端</button>}
     </div>
   </header>;
 }
