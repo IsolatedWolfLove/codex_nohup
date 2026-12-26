@@ -15,7 +15,7 @@ export async function runCopyTests(surface: HTMLElement) {
   const scenarios: string[] = [], sent: string[] = [], copies: string[] = [];
   const files: { path: string; download: boolean }[] = [];
   const original = { clipboardSetText: desktop.clipboardSetText, clipboardGetText: desktop.clipboardGetText,
-    clipboardGetImage: desktop.clipboardGetImage };
+    clipboardGetImage: desktop.clipboardGetImage, terminalSnapshot: desktop.terminalSnapshot };
   let clipboardText = 'previous', imageReads = 0, failCopy = false;
   const runtime = window.runtime;
   let drop: ((data: Drop) => void) | undefined;
@@ -211,6 +211,8 @@ export async function runCopyTests(surface: HTMLElement) {
     scenarios.push('Touch scrolling cancels long press and Android contextmenu opens a single actionable path');
 
     copies.length = sent.length = 0;
+    item.backend = 'tmux';
+    desktop.terminalSnapshot = async () => 'alpha beta gamma\n中文测试';
     await output('\x1b[?1049h\x1b[Hbefore redraw\x1b[?1002h\x1b[?1006h');
     screen.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
     for (let n = 0; n < 10; n++) {
@@ -226,9 +228,38 @@ export async function runCopyTests(surface: HTMLElement) {
     touchMode.querySelector<HTMLButtonElement>('footer .primary')!.click();
     await frame();
     check(copies.join('') === 'before' && !sent.length, 'IME dismissal or native selection collapse must not discard a touch selection');
+    scenarios.push('Long press freezes the touched word despite alternate-screen mouse reporting and continuous redraw');
+
+    touchMode.querySelector<HTMLButtonElement>('header .secondary')!.click();
+    await frame(); await frame();
+    const pre = touchMode.querySelector('pre')!;
+    const node = pre.firstChild!;
+    const copyButton = touchMode.querySelector<HTMLButtonElement>('footer .primary')!;
+    check(pre.textContent?.startsWith('alpha beta') && copyButton.disabled, 'Switching to tmux must clear the old selection');
+    window.getSelection()!.setBaseAndExtent(node, 19, node, 6);
+    await frame();
+    check(!copyButton.disabled, 'Native Android selection handles should activate the copy button');
+    window.getSelection()!.collapse(node, 0);
+    await frame();
+    copyButton.click();
+    await frame();
+    check(copies.at(-1) === 'beta gamma\n中文', 'Keep the backwards multi-line selection through a native collapse');
+    for (const [type, offset] of [['pointerdown', 10], ['pointermove', 0], ['pointerup', 0]] as const) {
+      const range = new Range();
+      range.setStart(node, offset); range.collapse(true);
+      const box = range.getBoundingClientRect();
+      pre.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 5, bubbles: true, isPrimary: true,
+        clientX: box.left + 1, clientY: box.top + box.height / 2 }));
+    }
+    pre.click();
+    await frame();
+    copyButton.click();
+    await frame();
+    check(copies.at(-1) === 'alpha beta', 'A finger drag should not be replaced by a tap after release');
+    item.backend = 'local';
     touchMode.querySelector<HTMLButtonElement>('header .icon')!.click();
     await frame();
-    scenarios.push('Long press freezes the touched word despite alternate-screen mouse reporting and continuous redraw');
+    scenarios.push('Touch drag, reverse native selection and clipboard buttons in tmux history');
 
     copies.length = sent.length = 0;
     await output('\x1b[Hstart redraw');

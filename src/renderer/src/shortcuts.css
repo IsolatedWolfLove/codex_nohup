@@ -1,0 +1,49 @@
+.app-dialog.shortcuts-modal { width: min(480px, 96vw); padding: 18px 16px 14px; overflow: hidden; }
+.shortcuts-modal[open] { display: flex; flex-direction: column; }
+.shortcuts-modal > header { margin-bottom: 10px; }
+.shortcuts-modal .shortcut-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: 0 -3px; }
+.shortcut-tabs, .key-presets, .key-modifiers, .key-categories, .key-grid { display: grid; gap: 6px; }
+.shortcut-tabs, .key-presets, .key-modifiers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.shortcut-tabs { margin-bottom: 12px; padding: 4px; background: var(--canvas); border-radius: 10px; gap: 3px; }
+.shortcuts-modal button[aria-pressed] {
+  color: var(--text); background: var(--raised); font-size: 13px; border-radius: 7px; min-height: 40px;
+  touch-action: manipulation; overflow-wrap: anywhere; font-weight: 500;
+}
+.shortcuts-modal :is(.shortcut-tabs, .key-categories) button { background: transparent; color: var(--muted); }
+.shortcuts-modal button[aria-pressed=true] {
+  color: var(--accent); background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600;
+}
+.key-preview { display: flex; align-items: center; gap: 12px; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+.key-preview kbd { border: 1px solid var(--edge); border-bottom-width: 3px; border-radius: 7px; padding: 5px 12px; color: var(--accent); font: 600 15px/1.5 monospace; }
+.shortcuts-modal .key-presets button { min-height: 36px; font-size: 12px; }
+.key-modifiers { margin: 16px 0 8px; border-top: 1px solid var(--line); padding-top: 16px; }
+.key-modifiers button { border: 1px solid var(--edge); }
+.key-categories { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; margin-block: 6px; }
+.key-grid { grid-template-columns: repeat(auto-fit, minmax(38px, 1fr)); }
+.key-grid.special-keys { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.special-keys button:last-child { grid-column: span 2; }
+.shortcuts-modal .key-grid:not(.special-keys) button { font: 15px monospace; }
+.shortcuts-modal .key-grid.special-keys button { font-size: 12px; }
+.shortcuts-modal textarea { resize: vertical; color: inherit; background: var(--canvas); border: 1px solid var(--edge); border-radius: 7px; padding: 10px; font: inherit; }
+.shortcuts-modal .shortcut-enter, .shortcuts-modal .shortcut-name { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.shortcut-enter input { width: 18px; height: 18px; margin: 0; }
+.shortcuts-modal .shortcut-name { margin: 14px 0 0; }
+.shortcut-list > div { display: flex; align-items: center; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.shortcut-list span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.shortcut-list small { display: block; color: var(--muted); }
+.shortcut-list .secondary { margin-top: 14px; }
+.shortcut-list > div button { width: 40px; min-height: 40px; display: grid; place-items: center; border-radius: 7px; }
+.shortcut-list > div button:active { background: var(--selected); }
+.shortcut-list button.danger { color: var(--danger); }
+.shortcuts-modal > footer { margin-top: 12px; }
+.shortcuts-modal > footer button { min-height: 42px; }
+.shortcuts-modal > footer .primary { flex: 1; }
+@media (max-width: 360px) {
+  .app-dialog.shortcuts-modal { padding-inline: 12px; }
+  .shortcuts-modal .key-presets button, .shortcuts-modal .key-grid.special-keys button { font-size: 11px; }
+}
+@media (max-height: 440px) {
+  .app-dialog.shortcuts-modal { padding-block: 9px; }
+  .shortcuts-modal > header, .shortcut-tabs { margin-bottom: 4px; }
+  .shortcuts-modal > footer { margin-top: 4px; }
+}

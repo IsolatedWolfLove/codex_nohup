@@ -23,9 +23,9 @@
 .copy-mode header span { font-size: 13px; color: var(--muted); margin-right: auto; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .copy-search { padding-top: 0; gap: 4px; }
 .copy-search .search-field { flex: 1; }
-.copy-mode pre { margin: 0; padding: 14px 20px; background: var(--terminal); border-block: 1px solid var(--line); overflow: auto; overscroll-behavior: contain; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55 'JetBrains Mono', 'Cascadia Code', monospace; color: #e1e9f2; tab-size: 4; cursor: text; user-select: text; -webkit-user-select: text; }
+.copy-mode pre { margin: 0; padding: 14px 20px; background: var(--terminal); border-block: 1px solid var(--line); overflow: auto; overscroll-behavior: contain; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.55 'JetBrains Mono', 'Cascadia Code', monospace; color: var(--text); tab-size: 4; cursor: text; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
 .copy-mode pre::selection { background: #276667; color: white; }
-.copy-mode pre.touch-select { touch-action: pan-y; -webkit-touch-callout: none; }
+.copy-mode pre.touch-select { -webkit-touch-callout: none; }
 .copy-info { color: var(--accent); font-size: 12px; justify-content: space-between; overflow-wrap: anywhere; padding-block: 4px 0; min-height: 36px; }
 .copy-info span { color: var(--muted); margin-left: auto; }
 .copy-info button { display: flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: 6px; min-height: 32px; flex: none; color: var(--accent); background: var(--selected); }

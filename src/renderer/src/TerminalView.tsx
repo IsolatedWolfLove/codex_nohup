@@ -1,3 +1,4 @@
+import { useLightTheme } from './Appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
@@ -20,11 +21,21 @@ import { useTerminalClipboard } from './use-terminal-clipboard';
 import type { OpenTerminal } from './use-workspace';
 import { tabDescription } from './workspace';
 
-const baseTerminalTheme = {
+const lightTerminalTheme = {
+  foreground: '#1c304a', cursor: '#006b78', cursorAccent: '#ffffff', selectionBackground: '#3a88ec4d',
+  black: '#19263b', red: '#b02645', green: '#097347', yellow: '#8e5707', blue: '#185aba', magenta: '#8437ac', cyan: '#006b7e', white: '#53667f',
+  brightBlack: '#69788c', brightRed: '#c32b53', brightGreen: '#007450', brightYellow: '#905a00', brightBlue: '#005fcb', brightMagenta: '#883bbb', brightCyan: '#00748b', brightWhite: '#293d59',
+};
+const darkTerminalTheme = {
   foreground: '#e1e9f2', cursor: '#65e1cc', cursorAccent: '#0b121a', selectionBackground: '#6094cb68',
   black: '#282234', red: '#f38ba8', green: '#a6e3a1', yellow: '#f9e2af', blue: '#89b4fa', magenta: '#cba6f7', cyan: '#94e2d5', white: '#ddd6ee',
   brightBlack: '#9385a8', brightRed: '#ffadc1', brightGreen: '#c2f0b6', brightYellow: '#ffedc4', brightBlue: '#b4d2ff', brightMagenta: '#e0c2ff', brightCyan: '#b2f0e6', brightWhite: '#ffffff',
 };
+
+function terminalTheme(light: boolean, solid: boolean) {
+  const palette = light ? lightTerminalTheme : darkTerminalTheme;
+  return { ...palette, background: solid ? palette.cursorAccent : '#00000000' };
+}
 
 interface TerminalViewProps {
   item: OpenTerminal;
@@ -44,6 +55,7 @@ export function TerminalView({
   item, server, scope, active, focused, fontSize = 14, lowLatency = true,
   renderer = 'auto', predictionEnabled, onFocus, onFile,
 }: TerminalViewProps) {
+  const light = useLightTheme();
   const surface = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const fit = useRef<(() => void) | null>(null);
@@ -73,7 +85,7 @@ export function TerminalView({
       fontSize,
       lineHeight: 1.12,
       allowTransparency: !lowLatency,
-      theme: { ...baseTerminalTheme, background: lowLatency ? '#0b121a' : '#00000000' },
+      theme: terminalTheme(light, lowLatency),
     });
     const view = crypto.randomUUID();
     const addon = new FitAddon();
@@ -177,8 +189,8 @@ export function TerminalView({
     if (!instance) return;
     instance.options.cursorBlink = !lowLatency;
     instance.options.allowTransparency = !lowLatency;
-    instance.options.theme = { ...baseTerminalTheme, background: lowLatency ? '#0b121a' : '#00000000' };
-  }, [lowLatency]);
+    instance.options.theme = terminalTheme(light, lowLatency);
+  }, [lowLatency, light]);
 
   useEffect(() => {
     if (!terminal.current || terminal.current.options.fontSize === fontSize) return;

@@ -7,7 +7,8 @@ const colors = ['#76d9c8', '#c8acff', '#8fc4ff', '#f6bb7b', '#f49fae', '#b3db83'
 export function groupColor(name: string) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (31 * hash + name.charCodeAt(i)) >>> 0;
-  return colors[hash % colors.length];
+  const index = hash % colors.length;
+  return `var(--group-${index}, ${colors[index]})`;
 }
 
 export function GroupButton({ name, count, collapsed, toggle }: {

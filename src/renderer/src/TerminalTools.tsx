@@ -1,3 +1,4 @@
+import { ThemePicker } from './Appearance';
 import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
 import { openTerminalFiles } from './terminal-attachments';
@@ -7,13 +8,13 @@ import type { RendererMode } from './terminal-rendering';
 import type { PredictionMode } from './terminal-prediction';
 import type { Layout } from './workspace';
 
-export function Dialog({ title, children, close, busy, className = '' }: { title: string; children: ReactNode; close: () => void; busy?: boolean; className?: string }) {
+export function Dialog({ title, children, close, busy, className = '', focusInput = true }: { title: string; children: ReactNode; close: () => void; busy?: boolean; className?: string; focusInput?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     const input = dialog.querySelector('input:not([type=range]):not([type=checkbox])');
-    if (input instanceof HTMLInputElement) { input.focus(); input.select(); }
+    if (focusInput && input instanceof HTMLInputElement) { input.focus(); input.select(); }
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} className={`app-dialog ${className}`} aria-label={title} onCancel={event => {
@@ -92,6 +93,7 @@ export function TerminalTools(props: Tools) {
     <button aria-label="终端设置" title="终端设置" onClick={() => setSettings(true)}><Settings2 size={17}/><span>终端设置</span><small>设置</small></button>
     {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
       <div className="settings">
+        <ThemePicker/>
         <div>终端字号<span className="stepper">
           <button className="icon" disabled={props.fontSize <= 10} aria-label="缩小字号" onClick={() => props.setFontSize(props.fontSize - 1)}><Minus size={15}/></button>
           <output>{props.fontSize} px</output>

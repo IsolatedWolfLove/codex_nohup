@@ -70,7 +70,7 @@ export function bindTerminalPrediction(
         fontWeight: String(terminal.options.fontWeight),
         lineHeight: `${bounds.height / terminal.rows}px`,
       });
-      layer.style.setProperty('--cell-bg', terminal.options.allowTransparency ? '#0b121a' : terminal.options.theme?.background ?? '#0b121a');
+      layer.style.setProperty('--cell-bg', terminal.options.allowTransparency ? 'var(--terminal)' : terminal.options.theme?.background ?? 'var(--terminal)');
       layer.append(mask, cursor);
       surface.classList.add('has-prediction');
     }

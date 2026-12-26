@@ -1,3 +1,4 @@
+import { ThemePicker } from './Appearance';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FilePenLine, KeyRound, LayoutGrid, List,
   LoaderCircle, Network, Pin, Plus, RefreshCw, Search, Server, SquareTerminal, X, Zap } from 'lucide-react';
@@ -7,6 +8,8 @@ interface Props {
   updateButton?: ReactNode;
   firstHostForm?: ReactNode;
   connectedAliases?: Set<string>;
+  pendingKeys?: Set<string>;
+  progress?: ReactNode;
   version?: string;
   hosts: SSHHost[];
   busy: boolean;
@@ -50,21 +53,21 @@ export function visibleHosts(hosts: SSHHost[], query: string, pinned: Set<string
   return matches.sort((a, b) => Number(pinned.has(b.alias)) - Number(pinned.has(a.alias)));
 }
 
-function HostEntry({ host, pinned, toggle, busy, connected, connect }: {
-  host: SSHHost; pinned: boolean; toggle: () => void; busy: boolean; connected: boolean; connect: () => void;
+function HostEntry({ host, pinned, toggle, busy, pending, connected, connect }: {
+  host: SSHHost; pinned: boolean; toggle: () => void; busy: boolean; pending: boolean; connected: boolean; connect: () => void;
 }) {
   const route = jumpPath(host);
   const pinLabel = (pinned ? '取消置顶 ' : '置顶 ') + host.alias;
   const endpoint = address(host);
   return <li className={`host-item${route ? ' routed' : ''}${connected ? ' connected' : ''}`}>
-    <button className="host-card" disabled={busy} onClick={connect} title={host.alias + ' · ' + endpoint}>
+    <button className="host-card" disabled={busy || pending} aria-busy={pending} onClick={connect} title={host.alias + ' · ' + endpoint}>
       <span className="host-icon">{route ? <Network size={19}/> : <Server size={18}/>}</span>
       <strong>{host.alias}</strong>
       <code>{endpoint}</code>
       <span className="host-route" title={route ? 'ProxyJump ' + route : '直接连接'}>
         <span>{route ? '经 ' + route.split(',').join(' → ') : '直连'}</span>
       </span>
-      <span className="host-action">{connected ? '已连接' : '连接'}<ArrowRight size={14}/></span>
+      <span className="host-action">{pending ? <>连接中<LoaderCircle className="spin" size={14}/></> : <>{connected ? '已连接' : '连接'}<ArrowRight size={14}/></>}</span>
     </button>
     <button className="pin-host" aria-label={pinLabel} aria-pressed={pinned} title={pinLabel} onClick={toggle}>
       <Pin size={15} fill={pinned ? 'currentColor' : 'none'}/>
@@ -72,10 +75,11 @@ function HostEntry({ host, pinned, toggle, busy, connected, connect }: {
   </li>;
 }
 
-function ConnectionHeader({ onBack, busy, updateButton, version, onManual, onLocal, onKeys }: Props) {
+function ConnectionHeader({ onBack, busy, pendingKeys, updateButton, version, onManual, onLocal, onKeys }: Props) {
   return <header className="connection-hero">
     <div className="hero-actions">
       {onBack && <button className="back" onClick={onBack} title="返回工作区 (Esc)"><ArrowLeft size={15}/>返回工作区</button>}
+      <ThemePicker compact/>
       {updateButton}
     </div>
     <h1>Nohop Codex<span aria-hidden="true"/>{version && <small>v{version.replace(/^v/, '')}</small>}</h1>
@@ -83,7 +87,7 @@ function ConnectionHeader({ onBack, busy, updateButton, version, onManual, onLoc
     <div className="entry-points">
       <button className="primary" disabled={busy} onClick={onManual}><Zap size={17}/>快速连接</button>
       {onKeys ? <button disabled={busy} onClick={onKeys}><KeyRound size={17}/>密钥管理</button>
-        : <button disabled={busy} onClick={onLocal}><SquareTerminal size={17}/>本机终端</button>}
+        : <button disabled={busy || pendingKeys?.has('local')} onClick={onLocal}><SquareTerminal size={17}/>本机终端</button>}
     </div>
   </header>;
 }
@@ -166,7 +170,10 @@ export function ConnectionCenter(props: Props) {
       search.current?.focus();
     } else if (offsets[event.key]) {
       event.preventDefault();
-      cards[index + offsets[event.key]]?.focus();
+      const step = offsets[event.key];
+      let next = index + step;
+      while (cards[next]?.disabled) next += step;
+      cards[next]?.focus();
     }
   }
 
@@ -191,7 +198,7 @@ export function ConnectionCenter(props: Props) {
               if (event.key === 'Enter' && matches.length === 1 && !busy && !loading) onHost(matches[0].alias);
               if (event.key === 'ArrowDown' && matches.length && !busy) {
                 event.preventDefault();
-                list.current?.querySelector<HTMLButtonElement>('.host-card')?.focus();
+                list.current?.querySelector<HTMLButtonElement>('.host-card:not(:disabled)')?.focus();
               }
               if (event.key === 'Escape') {
                 event.stopPropagation();
@@ -211,11 +218,13 @@ export function ConnectionCenter(props: Props) {
           <button aria-pressed={!grid} aria-label="列表视图" title="列表视图" onClick={() => setView(false)}><List size={18}/></button>
         </div>
       </div>}
+      {props.progress}
       {message && <div className="message" role="status">
         {busy && <LoaderCircle className="spin" size={16}/>}{message}
       </div>}
       {matches.length > 0 ? <ul ref={list} className={grid ? 'host-grid' : 'host-list'} onKeyDown={navigate}>
         {matches.map(host => <HostEntry key={host.alias} host={host} busy={busy || !!loading} pinned={pinned.has(host.alias)}
+          pending={!!props.pendingKeys?.has('ssh:' + host.alias.toLowerCase())}
           connected={!!connectedAliases?.has(host.alias.toLowerCase())} toggle={() => togglePin(host.alias)} connect={() => onHost(host.alias)}/>)}
       </ul> : <HostPlaceholder {...props} noPins={onlyPins && !query.trim()}
         reset={() => { setQuery(''); setOnlyPins(false); search.current?.focus(); }}/>}

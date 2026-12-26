@@ -1,0 +1,118 @@
+.theme-picker {
+  display: inline-flex; align-items: center; gap: 6px; position: relative; padding: 7px 10px;
+  margin: 0; border-radius: 8px; font-size: 12px; background: #0a1831ad; color: #e5f0ff;
+  box-shadow: inset 0 0 0 1px #d6eaff38; backdrop-filter: blur(10px);
+}
+.theme-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-picker select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.theme-picker option { color: var(--text); background: var(--surface); }
+.theme-setting > span { display: flex; background: var(--canvas); border: 1px solid var(--line); padding: 3px; border-radius: 9px; }
+.theme-setting button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 8px; font-size: 13px; border-radius: 6px; color: var(--muted); }
+.theme-setting button[aria-pressed=true] { color: var(--accent); background: var(--selected); font-weight: 600; }
+@media (max-width: 760px) {
+  .hero-actions { max-width: calc(100% - 2 * var(--gutter)); }
+  .theme-picker { padding: 8px; }
+}
+@media (max-width: 440px) {
+  .connection-overlay .connection-hero h1 small, .connection-overlay .theme-picker span { display: none; }
+  .settings > .theme-setting { flex-wrap: wrap; }
+  .theme-setting > span { flex: 1; }
+  .theme-setting button { flex: 1; padding-inline: 5px; }
+}
+@media (max-width: 370px) {
+  .theme-setting button svg, .theme-picker span { display: none; }
+}
+
+:root[data-theme=light] {
+  color-scheme: light;
+  --canvas: #f3f6fb;
+  --terminal: #fff;
+  --surface: #fff;
+  --raised: #edf2f9;
+  --line: #d9e2ee;
+  --edge: #c2d0e2;
+  --muted: #526983;
+  --text: #162d49;
+  --accent: #105fbd;
+  --selected: #e0efff;
+  --danger: #b4253b;
+  --warning: #8b5100;
+  --success: #087454;
+  --group-0: #0a7168;
+  --group-1: #7240a2;
+  --group-2: #1d62b1;
+  --group-3: #995305;
+  --group-4: #b93855;
+  --group-5: #436b16;
+}
+[data-theme=light] * { scrollbar-color: #9db1cb transparent; }
+[data-theme=light] :is(.primary, .files-page .forward-form .primary) { color: white; }
+[data-theme=light] .primary:not(:disabled):hover { background: #094d9d; }
+[data-theme=light] .primary:focus-visible { outline-color: white; }
+[data-theme=light] :is(.secondary, label, .config-path, .config-editor textarea, .path-completions,
+  .switch-results button, .updates pre, .key-section textarea, .clipboard-preview, .resource-rate) { color: var(--text); }
+[data-theme=light] .secondary:not(:disabled):hover { box-shadow: inset 0 0 0 1px #88b0dd; background: var(--selected); }
+[data-theme=light] input::placeholder { color: #647991; }
+[data-theme=light] .count { color: #425e80; background: #e3ebf6; }
+[data-theme=light] :is(.message, .app-dialog p.message, .backend-warning, .config-path span, .hosts-empty [role=alert], .latency.moderate) { color: var(--warning); }
+[data-theme=light] :is(.app-dialog, .tab-context-menu, .terminal-context-menu, .copy-mode, .remote-copy) { box-shadow: 0 18px 65px #1d42613b; }
+[data-theme=light] .app-dialog::backdrop, [data-theme=light] .copy-mode::backdrop,
+[data-theme=light] :is(.modal-backdrop, .sidebar-open .sidebar-shade) { background: #203b5a63; }
+[data-theme=light] .window-controls { background: var(--surface); border-color: var(--line); color: var(--muted); }
+[data-theme=light] .window-controls button:not(:last-child):hover { color: var(--text); }
+
+[data-theme=light] .connection-hero::before {
+  background: linear-gradient(0deg, var(--canvas), transparent 26%),
+    linear-gradient(90deg, #f3f6fb 4%, #f3f6fbec 26%, #e6f0ff33 66%, #d5e7ff0a);
+}
+[data-theme=light] .connection-hero h1 { color: #0c2c53; }
+[data-theme=light] .connection-hero h1 span { background: var(--accent); box-shadow: none; }
+[data-theme=light] .connection-hero h1 small { color: #235287; background: #ffffffbd; border-color: #b6cbe5; }
+[data-theme=light] .connection-hero p { color: #354f6f; }
+[data-theme=light] :is(.theme-picker, .hero-actions button, .entry-points button:not(.primary)) {
+  color: #15385e; background: #fffffff0; box-shadow: inset 0 0 0 1px #b8cce5, 0 2px 8px #2544670a;
+}
+[data-theme=light] :is(.theme-picker:hover, .hero-actions button:not(:disabled):hover, .entry-points button:not(.primary, :disabled):hover) {
+  color: var(--accent); background: var(--selected);
+}
+@media (max-width: 760px) {
+  [data-theme=light] .connection-hero::before {
+    background: linear-gradient(0deg, var(--canvas), #f3f6fb70 62%, transparent),
+      linear-gradient(90deg, #f3f6fbf5, #f3f6fbbf 55%, #f3f6fb15);
+  }
+}
+[data-theme=light] :is(.filter-pins:not([aria-pressed=true]), .host-card code, .pin-host[aria-pressed=false]) { color: var(--muted); }
+[data-theme=light] .host-library > .message { color: var(--accent); border-color: #b5d5f6; background: var(--selected); }
+[data-theme=light] .host-item { box-shadow: 0 2px 5px #19355605; }
+[data-theme=light] .host-item:is(:hover, :focus-within) { background: #f8fbff; border-color: #76aae4; box-shadow: 0 4px 12px #143e7510; }
+[data-theme=light] .routed .host-icon { color: #7040b2; background: #efe8ff; }
+[data-theme=light] :is(.connected .host-action, .latency.fast) { color: var(--success); }
+[data-theme=light] .first-host { background: linear-gradient(110deg, #e6efff, var(--surface) 60%); }
+[data-theme=light] .host-form :is(input, select) { background: var(--canvas); }
+
+[data-theme=light] :is(.server-row, .session-card, .terminal-tab.active) { color: var(--text); }
+[data-theme=light] :is(.server-row.selected, .terminal-tab.active) { background: var(--selected); box-shadow: inset 0 0 0 1px #b5d5f6; }
+[data-theme=light] :is(.session-card.selected, .server-icon, .preview-link, .resource-memory h3 svg, .resource-memory .resource-history, .resource-net > div:last-child svg) { color: var(--accent); }
+[data-theme=light] :is(.session-card.selected .row-main small, .tab-server, .layout-toolbar > button, .segments button, .update-button,
+  .transfer-button, .file-preview-body > p, .markdown-preview blockquote, .preview-toolbar span, .remove-sample, .path-completion-status) { color: var(--muted); }
+[data-theme=light] :is(.server-icon, .layout-toolbar > .attach-files, .path-completion.selected) { background: var(--selected); }
+[data-theme=light] :is(.layout-toolbar > .attach-files, .terminal-tab.active .tab-server, .segments button[aria-pressed=true], .update-button.available) { color: var(--accent); }
+[data-theme=light] :is(.server-icon i.online, .status i.online, .ai-indicator.done) { background: #079669; }
+[data-theme=light] :is(.tab-bar, .status) { background: #f6f9fd; }
+[data-theme=light] .layout-toolbar { background: var(--surface); }
+[data-theme=light] :is(.icon:hover:not(:disabled), .terminal-tab:hover, .tab-action:hover, .pane-title button:hover,
+  .layout-toolbar > button:not(:disabled):hover, .segments button:not(:disabled):hover, .group-toggle:hover,
+  .terminal-context-menu button:hover:not(:disabled), .files-page button:not(:disabled, .primary):hover) { background: var(--selected); color: var(--accent); }
+[data-theme=light] :is(.latency.slow, .files-page button.danger, .key-item-actions button.danger, .icon.danger:hover) { color: var(--danger); border-color: #e6acb5; }
+[data-theme=light] .workspace-start { background: radial-gradient(ellipse at 50% 38%, #deedff, transparent 68%), var(--canvas); }
+[data-theme=light] .terminal-empty { background: #f7faffed; }
+[data-theme=light] body:not(.low-latency) .workspace .terminal-host,
+[data-theme=light] .with-wallpaper .terminal-host { background: rgb(255 255 255 / calc(.55 + .45 * var(--terminal-shade, .45))); }
+[data-theme=light] .terminal-predicted-cell { color: #154655; text-decoration-color: #087f88; }
+[data-theme=light] .terminal-predicted-cursor { border-color: #087f88; }
+[data-theme=light] :is(.copy-pinned, .copy-toast, .layout-toolbar > button.activity-toast, .terminal-surface.file-drop-target-active::after,
+  .drop-queue > div, .download-status, .download-resume, .file-browser .transfer-summary) {
+  background: #e3f6f1; border-color: #97cfbd; color: #11594e;
+}
+[data-theme=light] :is(.download-resume p, .file-browser .directory-history button) { color: var(--text); }
+[data-theme=light] :is(.terminal-scroll-error, .preview-notice) { color: var(--warning); background: #fff3d9; border-color: #ecd29a; }

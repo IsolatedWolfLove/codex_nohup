@@ -5,6 +5,8 @@ import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import '@xterm/xterm/css/xterm.css';
 import './styles.css';
+import './appearance.css';
+import { AppearanceProvider } from './Appearance';
 import { App } from './App';
 import { TerminalPane } from './TerminalPane';
 import type { RendererMode } from './terminal-rendering';
@@ -68,7 +70,7 @@ async function start() {
   const native = window.runtime as unknown as { WindowMinimise?: () => void; WindowToggleMaximise?: () => void; Quit?: () => void };
   const framed = import.meta.env.MODE !== 'android' && !!native?.WindowMinimise;
   if (framed) document.body.classList.add('custom-frame');
-  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode>
+  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><AppearanceProvider>
     {framed && <div className="window-controls" onDoubleClick={() => native.WindowToggleMaximise?.()}>
       <span><img src="./appicon.png" alt=""/>Nohop Codex</span>
       <button aria-label="最小化" onClick={() => native.WindowMinimise?.()}>—</button>
@@ -76,6 +78,6 @@ async function start() {
       <button aria-label="关闭窗口" onClick={() => native.Quit?.()}>×</button>
     </div>}
     {detached ? <Detached initial={detached}/> : <App/>}
-  </React.StrictMode>);
+  </AppearanceProvider></React.StrictMode>);
 }
 void start();

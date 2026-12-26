@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession, SessionBackend } from '../../shared/contracts';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
@@ -5,6 +6,7 @@ import { Latency } from './LatencyIndicator';
 import { tabLabel } from './workspace';
 
 interface SidebarProps {
+  progress?: ReactNode;
   servers: ServerConnection[];
   sessions: PersistentSession[];
   terminals: OpenTerminal[];
@@ -26,7 +28,7 @@ interface SidebarProps {
   kill: (name: string) => void;
 }
 
-export function WorkspaceSidebar({ servers, sessions, terminals, selected, activeName, backend,
+export function WorkspaceSidebar({ progress, servers, sessions, terminals, selected, activeName, backend,
   local, refreshing, canCreate, inert, selectServer, close, onConnect, disconnect, retry, refresh,
   create, open, kill }: SidebarProps) {
   const tabsByName = new Map(terminals.filter(t => t.connectionId === selected).map(t => [t.name, t]));
@@ -36,7 +38,7 @@ export function WorkspaceSidebar({ servers, sessions, terminals, selected, activ
       <button className="secondary" onClick={onConnect}><Plus size={15}/>连接</button>
       <button className="icon mobile-menu" aria-label="收起侧栏" onClick={close}><X size={17}/></button>
     </header>
-    <div className="server-list">{servers.map(s => {
+    <div className="server-list">{progress}{servers.map(s => {
       const current = selected === s.input.connectionId;
       return <div className={`server-row ${current ? 'selected' : ''}`} key={s.input.connectionId}>
         <button className="row-main" aria-pressed={current} onClick={() => selectServer(s.input.connectionId)}>

@@ -58,11 +58,12 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
   const [query, setQuery] = useState(snapshot.query?.slice(0, maxQuery) ?? '');
   const [span, setSpan] = useState<Span | null>(null);
   const selected = useRef<Span | null>(null);
-  const [touch, setTouch] = useState(!!snapshot.touch);
+  const [touch, setTouch] = useState(!!snapshot.touch || import.meta.env.MODE === 'android');
   const [hint, setHint] = useState('');
   const [match, setMatch] = useState(0);
   const [matches, setMatches] = useState<Span[]>([]);
   const drag = useRef<{ side: 'start' | 'end'; x: number; y: number } | null>(null);
+  const finger = useRef<{ id: number; x: number; y: number; anchor: number; moved: boolean } | null>(null);
   const frame = useRef(0);
 
   function positionHandles() {
@@ -128,23 +129,48 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
     return () => observer.disconnect();
   }, [text, local]);
   useLayoutEffect(positionHandles, [span, touch]);
-  useEffect(() => {
-    // Touch has its own handles. WebView may collapse native selection as
-    // the IME closes or when the finger is lifted over the new dialog.
-    if (touch) return;
-    const change = () => {
-      const selection = window.getSelection();
-      const node = view.current?.firstChild;
-      if (!node || selection?.anchorNode !== node || selection.focusNode !== node) return;
-      const next = selection.isCollapsed ? null : { start: Math.min(selection.anchorOffset, selection.focusOffset),
-        end: Math.max(selection.anchorOffset, selection.focusOffset) };
-      if (next?.start === selected.current?.start && next?.end === selected.current?.end) return;
+  function syncSelection() {
+    const node = view.current?.firstChild;
+    const selection = window.getSelection();
+    if (!text || !(node instanceof Text) || !selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!range.intersectsNode(node)) return;
+    // A drag can finish in the padding or outside the pre. Use only the
+    // intersection with the snapshot, including a backwards selection.
+    const start = range.startContainer === node ? range.startOffset : 0;
+    const end = range.endContainer === node ? range.endOffset : node.length;
+    const next = !range.collapsed && end > start ? { start, end } : null;
+    // Android can collapse the native range when the finger or IME lifts.
+    // Keep the last useful offsets for the handles and the footer buttons.
+    if (!next && touch) return;
+    if (next?.start !== selected.current?.start || next?.end !== selected.current?.end) {
       selected.current = next;
       setSpan(next); setHint('');
-    };
-    document.addEventListener('selectionchange', change);
-    return () => document.removeEventListener('selectionchange', change);
-  }, [touch]);
+    }
+    return next;
+  }
+  useEffect(() => {
+    document.addEventListener('selectionchange', syncSelection);
+    return () => document.removeEventListener('selectionchange', syncSelection);
+  }, [touch, text]);
+
+  function dragText(event: React.PointerEvent<HTMLPreElement>) {
+    const press = finger.current;
+    const node = view.current?.firstChild;
+    if (!press || press.id !== event.pointerId || !(node instanceof Text)) return;
+    const dx = Math.abs(event.clientX - press.x);
+    const dy = Math.abs(event.clientY - press.y);
+    if (!press.moved) {
+      if (Math.max(dx, dy) < 7) return;
+      // Leave vertical swipes to the native scroller.
+      if (dy > dx) { finger.current = null; return; }
+      press.moved = true;
+    }
+    const offset = caretAt(node, event.clientX, event.clientY);
+    if (offset === undefined || offset === press.anchor) return;
+    const start = Math.min(press.anchor, offset), end = Math.max(press.anchor, offset);
+    if (start !== selected.current?.start || end !== selected.current?.end) select({ start, end });
+  }
   useEffect(() => {
     const results: Span[] = [];
     if (query && text) {
@@ -197,7 +223,7 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
   const contents = span ? text.slice(span.start, span.end) : '';
   const path = onFile && selectedPath(contents);
   const stats = useMemo(() => textStats(contents), [contents]);
-  const status = contents ? '已选 ' + stats.chars + ' 字符 · ' + stats.lines + ' 行' : error || (touch ? '点按选词，拖动手柄调整选区' : '拖动选择文字');
+  const status = contents ? '已选 ' + stats.chars + ' 字符 · ' + stats.lines + ' 行' : error || (touch ? '左右拖选，点按选词，上下滑动浏览' : '拖动选择文字');
   return <dialog ref={dialog} className="copy-mode" aria-label="复制模式" onCancel={e => { e.preventDefault(); close(); }}
     onKeyDown={e => {
       if (e.nativeEvent.isComposing) return;
@@ -218,21 +244,26 @@ export function CopyMode({ snapshot, title, tmuxId, options, copy, notice, close
     </div>
     <pre ref={view} tabIndex={0} className={touch ? 'touch-select' : ''} onScroll={positionHandles}
       onPointerDown={e => {
-        setTouch(e.pointerType === 'touch');
-        if (e.pointerType !== 'touch') { selected.current = null; setSpan(null); }
+        const isTouch = e.pointerType === 'touch';
+        setTouch(isTouch);
+        finger.current = null;
+        if (!isTouch) { selected.current = null; setSpan(null); return; }
+        const node = e.currentTarget.firstChild;
+        if (!text || !e.isPrimary || !(node instanceof Text)) return;
+        const anchor = caretAt(node, e.clientX, e.clientY);
+        if (anchor !== undefined) finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, anchor, moved: false };
       }}
+      onPointerMove={dragText}
+      onPointerUp={dragText}
+      onPointerCancel={() => { finger.current = null; }}
       onMouseUp={e => {
-        if (touch || e.button !== 0 || !options.autoCopy) return;
-        const selection = window.getSelection();
-        if (selection && selection.anchorNode === view.current?.firstChild && selection?.focusNode === selection?.anchorNode && !selection.isCollapsed) {
-          const current = { start: Math.min(selection.anchorOffset, selection.focusOffset), end: Math.max(selection.anchorOffset, selection.focusOffset) };
-          selected.current = current; setSpan(current);
-          copyText();
-        }
+        if (touch || e.button !== 0) return;
+        if (syncSelection() && options.autoCopy) copyText();
       }}
       onClick={e => {
         const node = view.current?.firstChild as Text | null;
         if (!touch || !node || !text) return;
+        if (finger.current?.moved) { select(selected.current); return; }
         const offset = caretAt(node, e.clientX, e.clientY);
         if (offset !== undefined) select(wordSpan(text, offset, options.word));
       }}

@@ -218,3 +218,14 @@
 .config-editor footer { flex-wrap: wrap; }
 .config-editor footer small { color: var(--muted); margin-right: auto; }
 @media (max-width: 620px) { .config-editor footer small { width: 100%; } }
+
+.host-card[aria-busy=true] { opacity: .8; cursor: progress; }
+.pending-connections { display: grid; gap: 6px; margin-bottom: 12px; }
+.pending-connections > div {
+  display: flex; gap: 8px; align-items: center; padding: 3px 6px 3px 12px;
+  color: var(--accent); background: var(--selected); border-radius: 8px; font-size: 13px;
+}
+.pending-connections svg { flex: none; }
+.pending-connections span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pending-connections button { flex: none; margin-left: auto; padding: 9px; border-radius: 6px; font-weight: 600; }
+.pending-connections button:hover { background: var(--surface); }

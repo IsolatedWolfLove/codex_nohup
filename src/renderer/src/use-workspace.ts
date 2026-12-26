@@ -257,13 +257,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     catch { report('工作区保存失败：本地存储不可用。'); }
   }, [servers, terminals, selected, view, collapsedGroups, initialized]);
 
-  async function addServer(input: ConnectInput) {
-    const info = { ...await desktop.connect(input) };
-    if (!mounted.current) { void desktop.disconnect(input.connectionId); return; }
+  function addServer(input: ConnectInput, info: ConnectionInfo, select: boolean) {
     connections.current.set(input.connectionId, info);
     setServers(current => [...current, { input: safeConnection(input), info, status: '已连接' }]);
-    setSelected(input.connectionId);
-    return info;
+    setSelected(previous => select ? input.connectionId : previous ?? input.connectionId);
   }
   function removeTabs(keys: Set<string>, disconnected?: string) {
     const before = currentView.current;

@@ -7,7 +7,10 @@ import { desktop } from './desktop-api';
 import { errorMessage } from './error-message';
 
 interface Props {
-  busy: boolean;
+  busy?: boolean;
+  progress?: ReactNode;
+  pendingKeys?: Set<string>;
+  onBrowse?: () => void;
   message: string;
   version: string;
   connectedAliases: Set<string>;
@@ -20,7 +23,7 @@ interface Props {
 
 const isAndroid = import.meta.env.MODE === 'android';
 
-export function ConnectionsPage({ busy, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
+export function ConnectionsPage({ busy = false, pendingKeys, progress, onBrowse, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [keys, setKeys] = useState<SSHKeyInfo[]>([]);
   const [dialog, setDialog] = useState<'manual' | 'add' | 'keys' | 'config'>();
@@ -68,14 +71,13 @@ export function ConnectionsPage({ busy, message, version, connectedAliases, acti
     setDialog(undefined);
     // Reset any search or pin filter that would hide the new host.
     setSavedAlias(alias);
-    if (open) await Promise.all([loadHosts(), savedHost(alias)]);
-    else {
-      report(`已保存主机 ${alias}`);
-      await loadHosts();
-    }
+    if (open) void savedHost(alias);
+    else report(`已保存主机 ${alias}`);
+    await loadHosts();
   }
 
   async function editConfig() {
+    onBrowse?.();
     try { setConfig(await desktop.getSSHConfig()); setDialog('config'); }
     catch (error) { report(errorMessage(error)); }
   }
@@ -87,15 +89,15 @@ export function ConnectionsPage({ busy, message, version, connectedAliases, acti
 
   return <main className={`login-shell ${onBack ? 'connection-overlay' : ''}`}>
     <ConnectionCenter key={savedAlias} hosts={hosts} busy={busy || saving} loading={loading} message={dialog === 'manual' ? '' : message}
-      connectedAliases={connectedAliases}
+      pendingKeys={pendingKeys} progress={progress} connectedAliases={connectedAliases}
       firstHostForm={<AddHost keys={keys} disabled={busy} onSaving={setSaving} saved={afterSave}/>}
       configError={configError} onReload={loadHosts}
       version={version} updateButton={actions} onBack={onBack} onLocal={onLocal}
-      onManual={() => { report(''); setDialog('manual'); }} onHost={savedHost}
-      onKeys={isAndroid ? () => setDialog('keys') : undefined} onEdit={editConfig}
-      onAdd={() => setDialog('add')}/>
+      onManual={() => { onBrowse?.(); report(''); setDialog('manual'); }} onHost={savedHost}
+      onKeys={isAndroid ? () => { onBrowse?.(); setDialog('keys'); } : undefined} onEdit={editConfig}
+      onAdd={() => { onBrowse?.(); setDialog('add'); }}/>
     {dialog === 'manual' && <QuickConnect busy={busy} message={message} close={close}
-      connect={connect} keys={keys} refreshKeys={loadKeys}/>}
+      connect={input => { setDialog(undefined); return connect(input); }} keys={keys} refreshKeys={loadKeys}/>}
     {dialog === 'add' && <AddHost keys={keys} close={close} saved={afterSave}/>}
     {dialog === 'keys' && <KeyManager sshKeys={keys} loadKeys={loadKeys} close={close}/>}
     {dialog === 'config' && <ConfigEditor original={config} close={close} saved={() => {

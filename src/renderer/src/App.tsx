@@ -1,4 +1,5 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
+import { usePendingConnections } from './PendingConnections';
 import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
 import type { PaneBox } from './panes';
@@ -140,27 +141,28 @@ export function App() {
     }
   }, [refresh, connected, takeRecoveredList]);
 
-  const connecting = useRef(false);
+  const connections = usePendingConnections(setMessage);
   async function connect(input: ConnectInput) {
-    if (busy || connecting.current) return;
     const key = serverKey(input);
     const existing = servers.find(item => serverKey(item.input) === key);
     if (existing) {
+      connections.stayHere();
       selectServer(existing.input.connectionId);
       setShowConnections(false);
       if (!existing.info) recover(existing.input);
       focusTerminal();
       return;
     }
-    // Guard synchronous submissions before React disables the host cards.
-    connecting.current = true;
-    setBusy(true);
-    setMessage(input.local ? '正在打开本机…' : `正在连接 ${input.alias || input.host}…`);
+    // Keep the connection center open if a background host finishes first.
+    setShowConnections(true);
+    const result = await connections.start(input);
+    if (!result) return;
+    const { info, select } = result;
+    addServer(input, info, select);
+    if (!select) return;
+    setShowConnections(false);
     try {
       const { connectionId } = input;
-      const info = await addServer(input);
-      if (!info) return;
-      setShowConnections(false);
       if (!input.local) {
         setMessage(info.backend === 'none' ? '已连接，但 Linux 服务器未安装 tmux/screen。' : '已连接');
         return;
@@ -173,11 +175,12 @@ export function App() {
         return;
       }
       const item = { key: crypto.randomUUID(), connectionId, local: true, cwd: '', id: opened.terminalId, name: opened.sessionName, backend: opened.backend, cols: grid?.cols, rows: grid?.rows };
-      setTerminals(current => [...current, item]); placeOpenedTab(item.key, focusedId); setMessage('');
+      setTerminals(current => [...current, item]);
+      if (selectedRef.current === connectionId || selectedRef.current === selected) placeOpenedTab(item.key, focusedId);
+      setMessage('');
       const currentSessions = await desktop.listSessions(connectionId);
       if (selectedRef.current === connectionId && isCurrentConnection(connectionId, info)) setSessions(currentSessions);
     } catch (error) { setMessage(errorMessage(error)); }
-    finally { connecting.current = false; setBusy(false); }
   }
 
   function connectLocal() {
@@ -323,9 +326,10 @@ export function App() {
     setMessage(server?.input.local ? (connected?.backend === 'local' ? '已断开本机，本地控制台已结束。' : '已断开本机，tmux / screen 会话继续运行。') : '已断开；持久会话仍在服务器运行。');
   }
 
-  const login = <ConnectionsPage busy={busy} message={message} report={setMessage}
+  const login = <ConnectionsPage pendingKeys={connections.pendingKeys} progress={connections.progress}
+    onBrowse={connections.stayHere} message={message} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
-    onBack={servers.length ? () => { setShowConnections(false); focusTerminal(); } : undefined}
+    onBack={servers.length ? () => { connections.stayHere(); setShowConnections(false); focusTerminal(); } : undefined}
     onLocal={connectLocal} connect={connect} version={updates.version}
     actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>}/>;
 
@@ -390,7 +394,7 @@ export function App() {
   const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
     className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
-    <WorkspaceSidebar servers={servers} terminals={terminals} sessions={sessions} selected={selected}
+    <WorkspaceSidebar progress={!showConnections && connections.progress} servers={servers} terminals={terminals} sessions={sessions} selected={selected}
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
       refreshing={refreshing} canCreate={canCreate} inert={showConnections} selectServer={selectServer} close={() => setSidebarOpen(false)}
       onConnect={() => { setSidebarOpen(false); setMessage(''); setShowConnections(true); }}

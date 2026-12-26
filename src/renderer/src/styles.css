@@ -3,6 +3,7 @@
 @import './clipboard.css';
 @import './activity.css';
 @import './workspace-tools.css';
+@import './shortcuts.css';
 @import './files.css';
 @import './resources.css';
 
@@ -177,8 +178,8 @@ input:focus, select:focus, .search-field:focus-within { border-color: var(--acce
 .download-resume button { margin: 0 8px 6px 0; }
 .file-preview-backdrop { z-index: 60; }
 .file-preview-modal { display: flex; flex-direction: column; width: min(1050px, 96vw); height: min(88vh, 1000px); background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; }
-.file-preview-modal > header, .shortcuts-modal > header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 15px 20px; border-bottom: 1px solid var(--line); }
-.file-preview-modal h2, .shortcuts-modal h2 { font-size: 18px; margin: 0 0 4px; overflow-wrap: anywhere; }
+.file-preview-modal > header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 15px 20px; border-bottom: 1px solid var(--line); }
+.file-preview-modal h2 { font-size: 18px; margin: 0 0 4px; overflow-wrap: anywhere; }
 .file-preview-modal header small { color: var(--muted); }
 .file-preview-body { flex: 1; min-height: 0; overflow: auto; padding: 18px; }
 .file-preview-body > p { color: #9db0bd; }
@@ -199,28 +200,13 @@ input:focus, select:focus, .search-field:focus-within { border-color: var(--acce
 .preview-toolbar span { min-width: 54px; text-align: center; color: #a5b7c4; }
 .pdf-pages { overflow: auto; padding: 8px; background: #26303a; border-radius: 6px; }
 .pdf-pages canvas { display: block; margin: auto; background: white; }
-.shortcuts-modal { width: min(640px, 96vw); max-height: calc(var(--app-height, 100dvh) - 28px); overflow: auto; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); padding-bottom: 18px; }
-.shortcuts-modal > p, .shortcuts-modal > form, .shortcuts-modal > .message { margin: 16px 20px; }
-.shortcuts-modal > p { color: var(--muted); font-size: 13px; }
-.shortcuts-modal button, .file-preview-modal button { border: 1px solid var(--edge); border-radius: 6px; padding: 7px 10px; background: var(--raised); cursor: pointer; }
-.shortcuts-modal button:disabled, .file-preview-modal button:disabled { opacity: .4; cursor: default; }
-.shortcuts-modal textarea { width: 100%; resize: vertical; color: inherit; background: var(--canvas); border: 1px solid var(--edge); border-radius: 6px; padding: 10px; font: inherit; }
-.shortcut-list { margin: 0 20px; }
-.shortcut-list > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px 0; border-bottom: 1px solid var(--line); }
-.shortcut-list strong { min-width: 70px; flex: 1; overflow-wrap: anywhere; }
-.shortcut-list small { color: var(--muted); margin-right: 8px; }
-.shortcut-modifiers { display: flex; gap: 16px; }
-.shortcuts-modal .shortcut-modifiers label, .shortcuts-modal .shortcut-enter { display: flex; gap: 7px; align-items: center; }
-.shortcuts-modal input[type=checkbox] { width: auto; margin: 0; }
-.shortcuts-modal footer { display: flex; justify-content: flex-end; gap: 8px; margin: 16px 20px 0; }
+.file-preview-modal button { border: 1px solid var(--edge); border-radius: 6px; padding: 7px 10px; background: var(--raised); cursor: pointer; }
+.file-preview-modal button:disabled { opacity: .4; cursor: default; }
 @media (max-width: 720px), (pointer: coarse) {
   .file-preview-modal { width: 100%; height: calc(var(--app-height, 100dvh) - 24px); }
   .file-preview-body { padding: 12px; }
   .files-header { padding: 14px; gap: 14px; }
   .files-content { padding: 14px; }
-  .shortcut-list > div { gap: 4px; }
-  .shortcuts-modal button { min-height: 36px; }
-  .shortcuts-modal .shortcut-list small { display: none; }
   .preview-toolbar button { padding: 8px; }
 }
 

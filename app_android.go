@@ -75,7 +75,9 @@ func (a *App) ClipboardSetText(value string) error {
 func (a *App) ConfirmKill(name string) (bool, error) {
 	result := make(chan bool, 1)
 	dialog := application.Get().Dialog.Question().SetTitle("结束远端会话").SetMessage(fmt.Sprintf("结束远端会话“%s”？其中运行的进程也会结束。", name))
-	dialog.AddButton("取消").SetAsDefault().SetAsCancel().OnClick(func() { result <- false })
+	// Android maps default and cancel to separate AlertDialog slots.
+	// Marking one button as both displays it twice.
+	dialog.AddButton("取消").SetAsCancel().OnClick(func() { result <- false })
 	dialog.AddButton("结束会话").OnClick(func() { result <- true })
 	dialog.Show()
 	select {
