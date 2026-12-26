@@ -1,0 +1,64 @@
+/* Keep the terminal grid, drag targets and copy selection in their final positions. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --feedback: 120ms ease-out;
+    --enter: 180ms cubic-bezier(.2, .8, .2, 1);
+  }
+  @keyframes reveal { from { opacity: 0; } }
+  @keyframes surface-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes mark-in { from { transform: scaleY(.2); opacity: 0; } }
+  @keyframes key-in { from { transform: scale(.93); } }
+  @keyframes drawer-in { from { transform: translateX(-100%); } }
+  @keyframes stage-scan { from { transform: translateX(-150%); } to { transform: translateX(150%); } }
+  .connection-progress, .connection-progress [role=status] span { animation: surface-in var(--enter); }
+  .connection-beacon::after { animation: spin 1.25s linear infinite; }
+  .connection-beacon svg, .connection-progress .complete svg { animation: key-in var(--enter); }
+  .connection-progress [aria-current] i::after { animation: stage-scan 1.2s ease-in-out infinite; }
+
+  .app-dialog[open], .session-launcher, .pane-chooser, .remote-copy {
+    animation: surface-in var(--enter);
+  }
+  .app-dialog[open]::backdrop, .copy-mode[open]::backdrop,
+  .tab-context-menu, .terminal-context-menu, .copy-toast, .pending-connections > div, .cancel-host {
+    animation: reveal var(--feedback);
+  }
+  @media (max-width: 720px), (pointer: coarse) {
+    .workspace.sidebar-open > aside { animation: drawer-in 220ms cubic-bezier(.2, .8, .2, 1); }
+    .sidebar-open .sidebar-shade { animation: reveal var(--enter); }
+  }
+
+  .server-row, .session-card, .terminal-tab, .pane-title, .switch-results button,
+  .layout-toolbar button, .shortcuts-modal button[aria-pressed], .filter-pins, .host-item, .search-field {
+    transition: background-color var(--feedback), border-color var(--feedback);
+  }
+  .session-card.selected::before, .terminal-tab.active::before { animation: mark-in var(--enter); }
+  .session-card .icon, .copy-mode footer .primary { transition: opacity var(--feedback); }
+  .copy-mode footer .primary:enabled, .key-preview kbd { animation: key-in var(--enter); }
+
+  .entry-points button, .connect-title button, .app-dialog footer button, .mobile-keys button, .key-grid button {
+    transition: transform var(--feedback), background-color var(--feedback);
+  }
+  :is(.entry-points, .connect-title, .app-dialog footer, .mobile-keys, .key-grid) button:enabled:active {
+    transform: translateY(1px) scale(.97); transition-duration: 55ms;
+  }
+  .pin-host svg, .host-action svg, .switch-action svg { transition: transform var(--enter); }
+  .pin-host[aria-pressed=true] svg { transform: rotate(35deg); }
+  @media (hover: hover) {
+    .host-card:enabled:hover .host-action svg, .switch-results button:enabled:hover .switch-action svg {
+      transform: translateX(3px);
+    }
+  }
+
+  /* A single highlight moves between the grid cells without moving either button. */
+  @supports selector(:has(*)) {
+    :is(.host-view, .theme-setting > span) { position: relative; isolation: isolate; }
+    :is(.host-view, .theme-setting > span)::before {
+      content: ''; position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0; z-index: -1;
+      border-radius: 6px; background: var(--selected); transition: transform var(--enter);
+    }
+    :is(.host-view, .theme-setting > span) button[aria-pressed=true] { background: transparent; }
+    .host-view:has(:nth-child(2)[aria-pressed=true])::before { transform: translateX(calc(100% + 2px)); }
+    .theme-setting > span:has(:nth-child(2)[aria-pressed=true])::before { transform: translateX(100%); }
+    .theme-setting > span:has(:nth-child(3)[aria-pressed=true])::before { transform: translateX(200%); }
+  }
+}

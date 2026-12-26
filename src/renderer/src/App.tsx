@@ -1,5 +1,5 @@
 import { WorkspaceSidebar } from './WorkspaceSidebar';
-import { usePendingConnections } from './PendingConnections';
+import { PendingConnections, usePendingConnections } from './PendingConnections';
 import { ConnectionsPage } from './ConnectionsPage';
 import { CredentialPrompt } from './CredentialPrompt';
 import type { PaneBox } from './panes';
@@ -326,7 +326,7 @@ export function App() {
     setMessage(server?.input.local ? (connected?.backend === 'local' ? '已断开本机，本地控制台已结束。' : '已断开本机，tmux / screen 会话继续运行。') : '已断开；持久会话仍在服务器运行。');
   }
 
-  const login = <ConnectionsPage pendingKeys={connections.pendingKeys} progress={connections.progress}
+  const login = <ConnectionsPage pending={connections.pending}
     onBrowse={connections.stayHere} message={message} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
     onBack={servers.length ? () => { connections.stayHere(); setShowConnections(false); focusTerminal(); } : undefined}
@@ -394,7 +394,8 @@ export function App() {
   const workspace = <main style={{ '--terminal-shade': wallpaperShade / 100 } as React.CSSProperties}
     className={`workspace ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'collapsed' : ''}`}>
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
-    <WorkspaceSidebar progress={!showConnections && connections.progress} servers={servers} terminals={terminals} sessions={sessions} selected={selected}
+    <WorkspaceSidebar progress={!showConnections && <PendingConnections items={connections.pending}/>}
+      servers={servers} terminals={terminals} sessions={sessions} selected={selected}
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
       refreshing={refreshing} canCreate={canCreate} inert={showConnections} selectServer={selectServer} close={() => setSidebarOpen(false)}
       onConnect={() => { setSidebarOpen(false); setMessage(''); setShowConnections(true); }}

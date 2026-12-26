@@ -110,7 +110,7 @@ func pooledSFTP(t *testing.T, rotate bool) (*Client, *atomic.Int32, chan *metere
 	t.Cleanup(func() { listener.Close(); c.Disconnect(); wg.Wait() })
 	c.conn = &connection{info: ConnectionInfo{Platform: "linux", Host: "127.0.0.1"}, done: make(chan struct{})}
 	input := ConnectInput{Username: "user", Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, AuthMethod: "privateKey", PrivateKeyPath: keyPath}
-	if err := c.connectTransport(t.Context(), c.conn, input); err != nil {
+	if err := c.connectTransport(t.Context(), c.conn, input, func(ConnectionProgress) {}); err != nil {
 		t.Fatal(err)
 	}
 	return c, count, meters

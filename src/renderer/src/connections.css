@@ -56,7 +56,7 @@
   .host-tools .search-field:focus-within .host-guide { display: flex; }
 }
 .filter-pins { display: flex; align-items: center; justify-content: center; padding: 0 14px; gap: 7px; color: #becde1; font-size: 13px; }
-.host-view { display: flex; gap: 2px; padding: 3px; }
+.host-view { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px; padding: 3px; }
 .host-view button { display: grid; place-items: center; width: 34px; color: var(--muted); border-radius: 6px; }
 .host-view button:hover, .filter-pins:hover { color: var(--text); background: var(--raised); }
 .host-view button[aria-pressed=true], .filter-pins[aria-pressed=true] { color: var(--accent); background: var(--selected); }
@@ -65,7 +65,7 @@
 .host-library > .message { color: #bfdefd; background: #73bfff0b; border-color: #73bfff2b; }
 .host-grid, .host-list { margin: 0; padding: 0; list-style: none; }
 .host-grid { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.host-card, .pin-host { scroll-margin-top: 60px; }
+.host-card, .pin-host, .cancel-host { scroll-margin-top: 60px; }
 .host-item { position: relative; border: 1px solid var(--line); background: var(--surface); min-width: 0; }
 .host-grid .host-item { border-radius: 12px; }
 .host-item:hover, .host-item:focus-within { background: #192637; border-color: #446589; z-index: 1; }
@@ -135,11 +135,6 @@
 .secret-field { position: relative; }
 .secret-field input { padding-right: 42px; }
 .secret-field .icon { position: absolute; right: 2px; bottom: 2px; width: 38px; height: 38px; }
-@media (prefers-reduced-motion: no-preference) {
-  .host-item, .entry-points button { transition: border-color .14s, background-color .14s; }
-  .host-action svg { transition: transform .14s; }
-  .host-card:not(:disabled):hover .host-action svg { transform: translateX(3px); }
-}
 @media (max-width: 1020px) {
   .host-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .login-shell { --gutter: 4vw; }
@@ -219,7 +214,28 @@
 .config-editor footer small { color: var(--muted); margin-right: auto; }
 @media (max-width: 620px) { .config-editor footer small { width: 100%; } }
 
-.host-card[aria-busy=true] { opacity: .8; cursor: progress; }
+.host-item.connecting { border-color: var(--accent); }
+.host-card[aria-busy=true] { opacity: 1; cursor: progress; }
+.connecting .host-action { padding-right: 54px; white-space: nowrap; }
+.host-grid .list-stage, .host-list .connecting .host-route { display: none; }
+.list-stage { color: var(--accent); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host-list .list-stage { grid-column: 4; grid-row: 1; }
+.cancel-host {
+  position: absolute; right: 7px; bottom: 3px; min-width: 52px; min-height: 38px;
+  color: var(--accent); border-radius: 7px; font-size: 13px; font-weight: 600;
+}
+.cancel-host::before {
+  content: ''; position: absolute; inset: 5px 2px; border: 1px solid currentColor; border-radius: inherit; opacity: .4;
+}
+.cancel-host:is(:hover, :focus-visible) { background: var(--selected); }
+.host-list .cancel-host { bottom: calc(50% - 19px); right: 54px; }
+.host-list .connecting .host-action span { display: none; }
+@media (max-width: 760px) {
+  .host-list .connecting code { display: none; }
+  .host-list .list-stage { grid-column: 1; grid-row: 2; }
+  .cancel-host { min-height: 42px; bottom: 0; }
+  .host-list .cancel-host { right: 45px; bottom: calc(50% - 21px); }
+}
 .pending-connections { display: grid; gap: 6px; margin-bottom: 12px; }
 .pending-connections > div {
   display: flex; gap: 8px; align-items: center; padding: 3px 6px 3px 12px;
@@ -229,3 +245,53 @@
 .pending-connections span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pending-connections button { flex: none; margin-left: auto; padding: 9px; border-radius: 6px; font-weight: 600; }
 .pending-connections button:hover { background: var(--surface); }
+
+/* Leave room to scroll the last row clear of the floating status card. */
+.connection-progress-space { height: 112px; }
+.login-shell:has(.connection-progress:not(.at-top)) { scroll-padding-bottom: 150px; }
+.connection-progress.at-top { top: calc(var(--frame) + 56px); bottom: auto; }
+.connection-progress {
+  position: fixed; z-index: 3; right: 20px; bottom: 20px; width: min(364px, 100vw - 24px);
+  padding: 16px 18px 14px; border: 1px solid var(--edge); border-radius: 16px;
+  background: var(--surface); box-shadow: 0 10px 40px #06193133, 0 2px 8px #06193112;
+  background-image: radial-gradient(ellipse at top left, var(--selected), transparent 80%);
+}
+.connection-progress header { display: flex; align-items: center; gap: 13px; }
+.connection-progress [role=status] { min-width: 0; margin-right: auto; }
+.connection-progress strong, .connection-progress [role=status] span {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.connection-progress [role=status] span { color: var(--accent); font-size: 13px; margin-top: 2px; }
+.connection-progress .icon { margin-right: -6px; width: 40px; height: 40px; }
+.connection-beacon {
+  width: 40px; height: 40px; border-radius: 50%; flex: none; position: relative;
+  display: grid; place-items: center; background: var(--surface); color: var(--accent);
+}
+.connection-beacon::before, .connection-beacon::after {
+  content: ''; position: absolute; inset: -2px; border: 2px solid currentColor; border-radius: 50%; opacity: .18;
+}
+.connection-beacon::after { border-color: var(--accent) transparent transparent; opacity: 1; }
+.connection-progress ol { display: flex; list-style: none; gap: 5px; margin: 17px 0 0; padding: 0; }
+.connection-progress li { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); text-align: center; }
+.connection-progress li i {
+  display: block; position: relative; height: 4px; margin-bottom: 6px; border-radius: 4px;
+  background: var(--edge); overflow: hidden;
+}
+.connection-progress .complete i { background: var(--accent); }
+.connection-progress .complete svg { vertical-align: -1px; color: var(--accent); margin-right: 2px; }
+.connection-progress [aria-current] { color: var(--accent); font-weight: 600; }
+.connection-progress [aria-current] i { background: var(--selected); }
+.connection-progress [aria-current] i::after {
+  content: ''; position: absolute; inset: 0 25%; border-radius: inherit; background: var(--accent);
+}
+@media (max-width: 620px) {
+  .connection-progress { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); padding-inline: 14px; }
+  .connection-progress.at-top { top: calc(var(--frame) + 50px); padding-block: 10px 8px; }
+  .connection-progress.at-top ol { margin-top: 12px; }
+}
+@media (max-height: 450px) {
+  .connection-progress ol { display: none; }
+  .connection-progress-space { height: 68px; }
+  .connection-progress { padding-block: 10px; bottom: 10px; }
+  .connection-progress.at-top { top: calc(var(--frame) + 8px); }
+}

@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import type { ConnectInput } from '../../shared/contracts';
+import type { ConnectInput, ConnectionProgress } from '../../shared/contracts';
+import { connectionStage, isNextStage } from './connection-progress';
 import { desktop } from './desktop-api';
 import { errorMessage } from './error-message';
 import { serverKey } from './workspace';
 
-interface Attempt {
+export interface PendingConnection {
   key: string;
   id: string;
   label: string;
+  progress?: ConnectionProgress;
+  cancel: () => void;
 }
 
 export function usePendingConnections(report: (message: string) => void) {
-  const running = useRef(new Map<string, Attempt>());
-  const [pending, setPending] = useState<Attempt[]>([]);
+  const running = useRef(new Map<string, PendingConnection>());
+  const [pending, setPending] = useState<PendingConnection[]>([]);
   const foreground = useRef<string | undefined>(undefined);
   const stayHere = () => { foreground.current = undefined; };
   function disconnect(id: string) {
@@ -21,18 +24,26 @@ export function usePendingConnections(report: (message: string) => void) {
   }
   useEffect(() => {
     const attempts = running.current;
+    const unsubscribe = desktop.onConnectionProgress(progress => {
+      setPending(items => {
+        const target = items.find(item => item.id === progress.connectionId);
+        if (!target || !isNextStage(target.progress, progress)) return items;
+        return items.map(item => item === target ? { ...item, progress } : item);
+      });
+    });
     return () => {
+      unsubscribe();
       for (const attempt of attempts.values()) disconnect(attempt.id);
       attempts.clear();
     };
   }, []);
 
-  function remove(attempt: Attempt) {
+  function remove(attempt: PendingConnection) {
     running.current.delete(attempt.key);
     if (foreground.current === attempt.id) stayHere();
-    setPending([...running.current.values()]);
+    setPending(items => items.filter(item => item.id !== attempt.id));
   }
-  function cancel(attempt: Attempt) {
+  function cancel(attempt: PendingConnection) {
     if (running.current.get(attempt.key) !== attempt) return;
     remove(attempt);
     disconnect(attempt.id);
@@ -41,10 +52,12 @@ export function usePendingConnections(report: (message: string) => void) {
   async function start(input: ConnectInput) {
     const key = serverKey(input);
     if (running.current.has(key)) return;
-    const attempt = { key, id: input.connectionId, label: input.alias || input.host };
+    const attempt: PendingConnection = {
+      key, id: input.connectionId, label: input.alias || input.host, cancel: () => cancel(attempt),
+    };
     running.current.set(key, attempt);
     foreground.current = attempt.id;
-    setPending([...running.current.values()]);
+    setPending(items => [...items, attempt]);
     report('');
     const current = () => running.current.get(key) === attempt;
     try {
@@ -59,12 +72,16 @@ export function usePendingConnections(report: (message: string) => void) {
     }
   }
 
-  const progress = pending.length > 0 && <div className="pending-connections" aria-live="polite">
-    {pending.map(attempt => <div key={attempt.id}>
+  return { start, stayHere, pending };
+}
+
+export function PendingConnections({ items }: { items: PendingConnection[] }) {
+  if (!items.length) return null;
+  return <div className="pending-connections" aria-live="polite">
+    {items.map(attempt => <div key={attempt.id}>
       <LoaderCircle className="spin" size={16}/>
-      <span title={attempt.label}>正在连接 {attempt.label}</span>
-      <button aria-label={'取消连接 ' + attempt.label} onClick={() => cancel(attempt)}>取消</button>
+      <span title={attempt.label}>{attempt.progress ? connectionStage(attempt.progress) : '正在连接'} {attempt.label}</span>
+      <button id={'cancel-' + attempt.id} aria-label={'取消连接 ' + attempt.label} onClick={attempt.cancel}>取消</button>
     </div>)}
   </div>;
-  return { start, stayHere, progress, pendingKeys: new Set(pending.map(item => item.key)) };
 }

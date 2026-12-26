@@ -34,6 +34,12 @@ type ConnectionInfo struct {
 	Backend      string `json:"backend"`
 	Host         string `json:"host"`
 }
+type ConnectionProgress struct {
+	ConnectionID string `json:"connectionId"`
+	Phase        string `json:"phase"`
+	Hop          int    `json:"hop"` // One-based jump index, or zero for the destination.
+	Jumps        int    `json:"jumps"`
+}
 type PersistentSession struct {
 	Name      string `json:"name"`
 	Attached  bool   `json:"attached"`

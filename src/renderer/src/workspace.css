@@ -15,7 +15,12 @@
 .server-row + .server-row, .session-card + .session-card { margin-top: 3px; }
 .server-row:hover, .session-card:hover { background: var(--raised); }
 .server-row.selected { background: #1b304a; box-shadow: inset 0 0 0 1px #2e4d70; color: var(--text); }
-.session-card.selected { color: var(--accent); background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+.session-card.selected { color: var(--accent); background: var(--selected); }
+.session-card, .terminal-tab { position: relative; }
+.session-card.selected::before, .terminal-tab.active::before {
+  content: ''; position: absolute; left: 0; top: 24%; height: 52%; width: 3px;
+  background: var(--accent); border-radius: 3px; pointer-events: none;
+}
 .row-main { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; padding: 10px 6px 10px 12px; text-align: left; border-radius: 8px; }
 .row-main span { min-width: 0; }
 .row-main strong, .row-main small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

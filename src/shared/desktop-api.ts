@@ -1,5 +1,5 @@
 import type { DownloadProgress, RemoteDirectory, PortForward, PortForwardInput, ConnectInput, ConnectionInfo, CreateSessionInput, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalOpened, TerminalScrollState } from './contracts';
-import type { FilePreview, AIIntegration, AITool, UpdateInfo, TemporaryFile, UploadChoice, RemoteFile, ResourceSample } from './contracts';
+import type { FilePreview, AIIntegration, AITool, UpdateInfo, TemporaryFile, UploadChoice, RemoteFile, ResourceSample, ConnectionProgress } from './contracts';
 
 export interface DesktopApi {
   appVersion(): Promise<string>;
@@ -8,6 +8,7 @@ export interface DesktopApi {
   configureAI(id: string, action: 'probe' | 'install' | 'remove' | 'test', tool: AITool | '', session: string): Promise<AIIntegration[]>;
   notifyTerminal(id: string, title: string, body: string, sound: string): Promise<void>;
   connect(input: ConnectInput): Promise<ConnectionInfo>;
+  onConnectionProgress(callback: (event: ConnectionProgress) => void): () => void;
   disconnect(connectionId: string): Promise<void>;
   listSessions(connectionId: string): Promise<PersistentSession[]>;
   openSession(input: CreateSessionInput): Promise<TerminalOpened>;

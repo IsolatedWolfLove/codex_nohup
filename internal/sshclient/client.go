@@ -183,9 +183,16 @@ func NewWithAuth(emit func(TerminalEvent), binary []byte, hostKey HostKeyVerifie
 	return &Client{emit: emit, agentBinary: binary, hostKey: hostKey, credential: credential, openURL: openURL, terminals: map[string]*terminal{}, seenURLs: map[string]struct{}{}}
 }
 func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
+	return c.ConnectWithProgress(input, nil)
+}
+
+func (c *Client) ConnectWithProgress(input ConnectInput, report func(ConnectionProgress)) (ConnectionInfo, error) {
 	c.op.Lock()
 	defer c.op.Unlock()
 	c.disconnect()
+	if report == nil {
+		report = func(ConnectionProgress) {}
+	}
 	if input.Local {
 		return c.connectLocal()
 	}
@@ -218,9 +225,10 @@ func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
 			conn.closeTransport()
 		}
 	}()
-	if err := c.connectTransport(ctx, conn, input); err != nil {
+	if err := c.connectTransport(ctx, conn, input, report); err != nil {
 		return ConnectionInfo{}, err
 	}
+	report(ConnectionProgress{ConnectionID: input.ConnectionID, Phase: "probe", Jumps: len(conn.proxies)})
 	client := conn.client
 	// A server may accept SSH but never acknowledge a probe's NewSession.
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)

@@ -19,6 +19,8 @@ describe('Wails terminal bridge', () => {
       const callback = vi.fn();
       expect(desktop.onTerminalEvent(callback)).toBe(unsubscribe);
       expect(on).toHaveBeenCalledWith('terminal:event', callback);
+      expect(desktop.onConnectionProgress(callback)).toBe(unsubscribe);
+      expect(on).toHaveBeenCalledWith('connection:progress', callback);
       await desktop.readyTerminal('test');
       expect(ready).toHaveBeenCalledWith('test');
     } finally { vi.unstubAllGlobals(); }

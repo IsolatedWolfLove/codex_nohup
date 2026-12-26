@@ -38,6 +38,13 @@ export interface ConnectionInfo {
   host: string;
 }
 
+export interface ConnectionProgress {
+  connectionId: string;
+  phase: 'prepare' | 'dial' | 'handshake' | 'verify' | 'auth' | 'probe';
+  hop: number;
+  jumps: number;
+}
+
 export interface PersistentSession {
   name: string;
   attached: boolean;

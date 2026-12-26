@@ -28,12 +28,12 @@ type transferPool struct {
 	retryAfter time.Time
 }
 
-func (c *Client) connectTransport(ctx context.Context, conn *connection, input ConnectInput) error {
+func (c *Client) connectTransport(ctx context.Context, conn *connection, input ConnectInput, report func(ConnectionProgress)) error {
 	// Never keep passwords or passphrases for background transfers, or start
 	// additional interactive logins / jump chains.
 	if c.hostKey == nil || input.AuthMethod == "password" || input.Password != "" || input.Passphrase != "" ||
 		len(input.ProxyJumps) != 0 || input.ProxyJumpHost != "" {
-		return c.dialChain(ctx, conn, input)
+		return c.dialChain(ctx, conn, input, report)
 	}
 	var fingerprint string
 	var once sync.Once
@@ -51,7 +51,7 @@ func (c *Client) connectTransport(ctx context.Context, conn *connection, input C
 		prompted = true
 		c.openURL(url)
 	})
-	if err := primary.dialChain(ctx, conn, input); err != nil {
+	if err := primary.dialChain(ctx, conn, input, report); err != nil {
 		return err
 	}
 	if prompted || fingerprint == "" {
@@ -69,7 +69,7 @@ func (c *Client) connectTransport(ctx context.Context, conn *connection, input C
 			}
 			return nil
 		}, nil, nil)
-		return worker.dialSSH(ctx, &connection{}, input)
+		return worker.dialSSH(ctx, &connection{}, input, nil)
 	}
 	conn.pool = pool
 	return nil

@@ -6,7 +6,7 @@
 .theme-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .theme-picker select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
 .theme-picker option { color: var(--text); background: var(--surface); }
-.theme-setting > span { display: flex; background: var(--canvas); border: 1px solid var(--line); padding: 3px; border-radius: 9px; }
+.theme-setting > span { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--canvas); border: 1px solid var(--line); padding: 3px; border-radius: 9px; }
 .theme-setting button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 8px; font-size: 13px; border-radius: 6px; color: var(--muted); }
 .theme-setting button[aria-pressed=true] { color: var(--accent); background: var(--selected); font-weight: 600; }
 @media (max-width: 760px) {
@@ -17,7 +17,7 @@
   .connection-overlay .connection-hero h1 small, .connection-overlay .theme-picker span { display: none; }
   .settings > .theme-setting { flex-wrap: wrap; }
   .theme-setting > span { flex: 1; }
-  .theme-setting button { flex: 1; padding-inline: 5px; }
+  .theme-setting button { padding-inline: 5px; }
 }
 @media (max-width: 370px) {
   .theme-setting button svg, .theme-picker span { display: none; }

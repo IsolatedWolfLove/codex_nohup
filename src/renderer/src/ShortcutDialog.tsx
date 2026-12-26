@@ -11,7 +11,7 @@ function KeyPicker({ item, update }: { item: MobileShortcut; update: (changes: P
   const [group, setGroup] = useState(() => groupFor(item.key));
   const name = shortcutLabel(item);
   return <>
-    <div className="key-preview">当前组合<kbd>{name}</kbd></div>
+    <div className="key-preview">当前组合<kbd key={name}>{name}</kbd></div>
     <div className="key-presets" role="group" aria-label="常用组合">
       {presets.map(preset => {
         const label = shortcutLabel({ ...item, ...preset });

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { desktop } from './desktop-api';
+import { connectionStage, isNextStage } from './connection-progress';
 import { errorMessage } from './error-message';
 import { setLatency } from './latency';
 import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import { invalidateDirectories } from './directory-requests';
-import type { ConnectInput, ConnectionInfo, PersistentSession } from '../../shared/contracts';
+import type { ConnectInput, ConnectionInfo, ConnectionProgress, PersistentSession } from '../../shared/contracts';
 import { changeLayout, focusedPane, leaves, paneBoxes, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
 import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
 import { portForwardStore } from './port-forward-store';
@@ -144,7 +145,15 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setServers(current => current.map(s => s.input.connectionId === id ? { ...s, info: null } : s));
     const run = async () => {
       if (job.cancelled) return;
-      setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status: attempt ? `重连中（第 ${attempt + 1} 次）` : '正在恢复…' } : s));
+      const updateStatus = (status: string) => setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status } : s));
+      const prefix = attempt ? `第 ${attempt + 1} 次重连` : '正在恢复';
+      updateStatus(prefix + '…');
+      let progress: ConnectionProgress | undefined;
+      const unsubscribe = desktop.onConnectionProgress(next => {
+        if (job.cancelled || next.connectionId !== id || !isNextStage(progress, next)) return;
+        progress = next;
+        updateStatus(prefix + ' · ' + connectionStage(next));
+      });
       let info: ConnectionInfo;
       try {
         // A bridge may reuse its metadata object when reconnecting to the
@@ -154,16 +163,17 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         if (job.cancelled) return;
         report(`${input.alias || input.host}：${errorMessage(error)}`);
         if (requiresManualRetry(errorMessage(error))) {
-          setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status: '恢复已暂停，请手动重试' } : s));
+          updateStatus('恢复已暂停，请手动重试');
           jobs.current.delete(id);
           return;
         }
         const delay = reconnectDelay(attempt++);
-        setServers(current => current.map(s => s.input.connectionId === id ? { ...s, status: `${delay / 1000} 秒后重连` } : s));
+        updateStatus(`${delay / 1000} 秒后重连`);
         job.schedule(delay, run);
         return;
-      }
+      } finally { unsubscribe(); }
       if (job.cancelled) return;
+      updateStatus('正在读取会话…');
       connections.current.set(id, info);
       if (!input.local) {
         void portForwardStore.restore(id, () => connections.current.get(id) !== info)

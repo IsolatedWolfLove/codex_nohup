@@ -6,6 +6,7 @@
 @import './shortcuts.css';
 @import './files.css';
 @import './resources.css';
+@import './motion.css';
 
 :root {
   color-scheme: dark;

@@ -20,6 +20,26 @@ func waitForGatewayClose(t *testing.T, done <-chan struct{}) {
 	}
 }
 
+func TestConnectionProgressStopsAtRejectedHostKey(t *testing.T) {
+	input := inputFor(startSSH(t, nil))
+	input.ConnectionID = "direct"
+	rejected := errors.New("host key rejected")
+	c := New(func(TerminalEvent) {}, nil, func(string, net.Addr, ssh.PublicKey) error {
+		return rejected
+	}, nil, nil)
+	defer c.Disconnect()
+	var phases []string
+	_, err := c.ConnectWithProgress(input, func(event ConnectionProgress) {
+		if event.ConnectionID != input.ConnectionID || event.Hop != 0 || event.Jumps != 0 {
+			t.Errorf("wrong direct connection progress: %+v", event)
+		}
+		phases = append(phases, event.Phase)
+	})
+	if !errors.Is(err, rejected) || !reflect.DeepEqual(phases, []string{"prepare", "dial", "handshake", "verify"}) {
+		t.Fatalf("unexpected progression on trust failure: %v, %v", phases, err)
+	}
+}
+
 func TestProxyJumpChain(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "")
 	home := t.TempDir()
@@ -52,7 +72,25 @@ func TestProxyJumpChain(t *testing.T) {
 			if mode == "auth failure" {
 				input.Password = "wrong"
 			}
-			info, err := c.Connect(input)
+			input.ConnectionID = "via-jump"
+			var progress, want []ConnectionProgress
+			info, err := c.ConnectWithProgress(input, func(p ConnectionProgress) { progress = append(progress, p) })
+			jumps := len(expected) - 1
+			for i := range expected {
+				hop := i + 1
+				if i == jumps {
+					hop = 0
+				}
+				for _, phase := range []string{"prepare", "dial", "handshake", "verify", "auth"} {
+					want = append(want, ConnectionProgress{"via-jump", phase, hop, jumps})
+				}
+			}
+			if mode != "auth failure" {
+				want = append(want, ConnectionProgress{"via-jump", "probe", 0, jumps})
+			}
+			if !reflect.DeepEqual(progress, want) {
+				t.Fatalf("SSH progress: %v, want %v", progress, want)
+			}
 			if !reflect.DeepEqual(checked, expected) {
 				t.Fatalf("host key checks out of order: %v, want %v, error %v", checked, expected, err)
 			}

@@ -166,7 +166,9 @@ func (a *App) Connect(input sshclient.ConnectInput) (sshclient.ConnectionInfo, e
 		a.clients[id] = c
 	}
 	a.clientsMu.Unlock()
-	info, err := c.Connect(input)
+	info, err := c.ConnectWithProgress(input, func(progress sshclient.ConnectionProgress) {
+		a.emit("connection:progress", progress)
+	})
 	info.ConnectionID = id
 	return info, err
 }

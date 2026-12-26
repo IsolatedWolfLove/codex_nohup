@@ -55,6 +55,7 @@ export const desktop: DesktopApi = {
   configureAI: (id, action, tool, session) => window.go.main.App.ConfigureAI(id, action, tool, session),
   notifyTerminal: (id, title, body, sound) => window.go.main.App.NotifyTerminal(id, title, body, sound),
   connect: (input) => window.go.main.App.Connect(input),
+  onConnectionProgress: (callback) => window.runtime.EventsOn('connection:progress', callback),
   disconnect: (id) => window.go.main.App.Disconnect(id),
   listSessions: (id) => window.go.main.App.ListSessions(id),
   openSession: (input) => window.go.main.App.OpenSession(input),

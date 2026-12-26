@@ -60,6 +60,15 @@ describe('connection center', () => {
     expect(html).toContain('仅看置顶');
     expect(html.match(/已连接/g)).toHaveLength(1);
   });
+  it('keeps the progress list for connections without a visible card', () => {
+    const pending = ['ssh:dev', 'manual:1', 'local'].map(key => ({ id: key, key, label: key, cancel: vi.fn() }));
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={hosts} message="" pending={pending}/>);
+    expect(html).toMatch(/class="cancel-host"[^>]*aria-label="取消连接 dev"/);
+    expect(html).not.toContain('正在连接 ssh:dev');
+    expect(html).toContain('正在连接 manual:1');
+    expect(html).toContain('正在连接 local');
+    expect(html.match(/aria-label="取消连接 /g)).toHaveLength(3);
+  });
 
   it('keeps local terminals out of the Android entry screen', () => {
     const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={[]} message="" onKeys={vi.fn()}/>);
