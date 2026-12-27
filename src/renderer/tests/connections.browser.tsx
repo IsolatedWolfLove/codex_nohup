@@ -1,3 +1,6 @@
+import { runConversationGroupTests } from './conversation-groups.browser';
+import { runTerminalResyncTest } from './terminal-resync.browser';
+import { runFileConnectionTests } from './file-connections.browser';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { ConnectionProgress, SSHHost } from '../../shared/contracts';
@@ -18,7 +21,7 @@ export async function runConnectionTests() {
   const mount = document.body.appendChild(document.createElement('div'));
   const root = createRoot(mount);
   const { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
-  const { listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession } = desktop;
+  const { listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal } = desktop;
   const savedWorkspace = localStorage.getItem(workspaceKey);
   const savedMode = localStorage.getItem('nohop.theme');
   const savedEffects = localStorage.getItem('nohop.buttonEffects');
@@ -276,7 +279,8 @@ export async function runConnectionTests() {
     };
     desktop.listSessions = async () => [];
     desktop.listPortForwards = async () => [];
-    desktop.onTerminalEvent = () => () => {};
+    let event!: Parameters<typeof desktop.onTerminalEvent>[0];
+    desktop.onTerminalEvent = listener => { event = listener; return () => {}; };
     let workspace!: ReturnType<typeof useWorkspace>;
     const idle = new TransferQueue(desktop);
     function Recovery() {
@@ -315,7 +319,37 @@ export async function runConnectionTests() {
     await workspace.undoClose(); await frame();
     check(workspace.panes[0].key === 'tab' && workspace.terminals[0]?.id === 'restored', 'Undo restores the terminal in its former slot');
 
-    return ['Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
+    const closed: string[] = [];
+    desktop.closeTerminal = async id => { closed.push(id); };
+    flushSync(() => event({ type: 'exit', terminalId: 'restored' }));
+    check(workspace.terminals[0].ended && workspace.terminals[0].id === 'restored', 'Keep an exited terminal visible for copying');
+    await workspace.retryTab(workspace.terminals[0]); await frame();
+    check(workspace.terminals[0].restoreError?.includes('不存在') && !closed.length, 'An exit must not create a missing session');
+    desktop.listSessions = async () => [{ name: 'work', backend: 'tmux', windows: 1, attached: false }];
+    desktop.openSession = async input => {
+      check(input.existingOnly && input.name === 'work', 'Retry only reattaches a listed session');
+      return { terminalId: 'fresh', sessionName: 'work', backend: 'tmux' };
+    };
+    await workspace.retryTab(workspace.terminals[0]); await frame();
+    flushSync(() => event({ type: 'exit', terminalId: 'restored' }));
+    check(workspace.terminals[0].id === 'fresh' && !workspace.terminals[0].ended && closed.join() === 'restored',
+      'Replay of the previous exit must not break the new PTY');
+    const one = { ...recovered.info!, connectionId: 'alpha', instanceId: 'first', serverIdentity: 'route' };
+    const two = { ...one, connectionId: 'beta', instanceId: 'second' };
+    desktop.disconnect = async () => {};
+    flushSync(() => {
+      workspace.addServer({ ...inputData, connectionId: 'alpha' }, one, false);
+      workspace.addServer({ ...inputData, connectionId: 'beta' }, two, false);
+    });
+    check(workspace.forwardingConnection(two) === one, 'Share a single listener across duplicate routes');
+    await workspace.removeServer('alpha'); await frame();
+    check(workspace.forwardingConnection(two) === two, 'Transfer listener ownership on disconnect');
+    // A second workspace must not write its saved tabs into the grouping fixture.
+    flushSync(() => root.render(null));
+    await runFileConnectionTests();
+    await runTerminalResyncTest();
+    await runConversationGroupTests();
+    return ['Batch grouping across the launcher, sidebar and tab bar, collapsed by default', 'Rebuild a stalled terminal view without replaying input', 'SFTP reconnect invalidates old confirmations and preserves drafts', 'Retry an exited PTY and ignore stale exit events', 'Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
       'First-host save, retry, save-only, host keyboard navigation and session selection',
       'Shared theme preference and system appearance', 'Independent surface and button preferences, accessible connection effects',
       'Retry and session button feedback across instant navigation',
@@ -328,7 +362,7 @@ export async function runConnectionTests() {
   } finally {
     root.unmount();
     mount.remove();
-    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession });
+    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal });
     if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
     else localStorage.setItem(workspaceKey, savedWorkspace);
     if (savedMode === null) localStorage.removeItem('nohop.theme');

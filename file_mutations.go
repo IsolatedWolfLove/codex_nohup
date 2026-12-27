@@ -17,7 +17,7 @@ func (a *App) ListTemporaryFiles(id string) ([]sshclient.TemporaryFile, error) {
 }
 
 func (a *App) CleanTemporaryFiles(id string, files []sshclient.TemporaryFile) error {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return err
 	}
@@ -25,7 +25,7 @@ func (a *App) CleanTemporaryFiles(id string, files []sshclient.TemporaryFile) er
 }
 
 func (a *App) UploadFile(id, dir, requestID string) (string, error) {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return "", err
 	}
@@ -63,7 +63,7 @@ func (a *App) UploadFile(id, dir, requestID string) (string, error) {
 }
 
 func (a *App) DeleteFile(id, remote string) error {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return err
 	}

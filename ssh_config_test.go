@@ -112,7 +112,7 @@ func TestSSHIncludesAndProxyChain(t *testing.T) {
 	writeConfigFixture(t, dir, "more files/gateways", "Host mid\n HostName gateway.local\n Port 2222\n IdentityFile gw1\n IdentityFile gw2\n ProxyJump first\nHost first\n User first-user\n HostName first.local\nHost inner\n User inner-user\n ProxyJump mid\n")
 	raw := "Include=hosts/*.conf \"~/.ssh/more files/gateways\" missing/*.conf # comment\nHost *\n User default\n"
 	app := newApp()
-	if err := app.SaveSSHConfig(raw); err != nil {
+	if err := app.SaveSSHConfig(raw, ""); err != nil {
 		t.Fatal(err)
 	}
 	hosts, err := app.ListSSHHosts()
@@ -165,7 +165,7 @@ func TestInvalidSSHConfigDoesNotOverwrite(t *testing.T) {
 		"Host *\n Port 65536", "Host *.example.org\n ProxyJump gateway,",
 		"Host", "Host dev\n ProxyJump \"one,two",
 	} {
-		if err := app.SaveSSHConfig(bad); err == nil {
+		if err := app.SaveSSHConfig(bad, raw); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 		if saved, err := app.GetSSHConfig(); err != nil || saved != raw {
@@ -191,14 +191,14 @@ func TestSSHFirstSaveRejectsRecursiveGlob(t *testing.T) {
 		if content == "Include nested" {
 			writeConfigFixture(t, dir, "nested", "Include ~/.ssh/c?nfi[g]\n")
 		}
-		if err := app.SaveSSHConfig(content); err == nil || !strings.Contains(err.Error(), "循环") {
+		if err := app.SaveSSHConfig(content, ""); err == nil || !strings.Contains(err.Error(), "循环") {
 			t.Fatalf("expected a first-save loop for %q: %v", content, err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "config")); !os.IsNotExist(err) {
 			t.Fatalf("config unexpectedly created: %v", err)
 		}
 	}
-	if err := app.SaveSSHConfig("Include config.d/*.conf"); err != nil {
+	if err := app.SaveSSHConfig("Include config.d/*.conf", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -211,7 +211,7 @@ func TestSSHOptionalIncludeAndMatchScopes(t *testing.T) {
 	writeConfigFixture(t, dir, "conditional", "Host leaked\n User unintended\n")
 	writeConfigFixture(t, dir, "common", "Match user nobody\n User ignored\nMatch all\n Port 2022\n")
 	app := newApp()
-	if err := app.SaveSSHConfig("Include config"); err == nil || !strings.Contains(err.Error(), "循环") {
+	if err := app.SaveSSHConfig("Include config", ""); err == nil || !strings.Contains(err.Error(), "循环") {
 		t.Fatalf("accepted recursive Include on first save: %v", err)
 	}
 	const content = `Include missing.conf
@@ -228,7 +228,7 @@ Match ALL
 Host second
   Port 2222
 `
-	if err := app.SaveSSHConfig(content); err != nil {
+	if err := app.SaveSSHConfig(content, ""); err != nil {
 		t.Fatal(err)
 	}
 	hosts, err := app.ListSSHHosts()
@@ -279,5 +279,77 @@ func TestProxyJumpAddresses(t *testing.T) {
 	}
 	if jumps, err := cfg.proxyJumps("dest", "NONE"); err != nil || len(jumps) != 0 {
 		t.Fatalf("ProxyJump none: %#v %v", jumps, err)
+	}
+}
+
+func TestConfigSaveRejectsStaleEditsAndPreservesSymlink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".ssh")
+	app := newApp()
+	const original = "Host test\n User one\n"
+	const latest = "Host test\n User two\n"
+	path := writeConfigFixture(t, dir, "config", original)
+	if err := app.SaveSSHConfig(latest, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SaveSSHConfig("Host stale", original); err == nil || !strings.Contains(err.Error(), "未覆盖") {
+		t.Fatal(err)
+	}
+	if content, err := app.GetSSHConfig(); err != nil || content != latest {
+		t.Fatal(content, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatal(entries, err)
+	}
+	if err := os.Rename(path, path+".real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("config.real", path); err != nil {
+		t.Skip(err)
+	}
+	if err := app.SaveSSHConfig(original, latest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Readlink(path); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(path + ".real"); err != nil || string(content) != original {
+		t.Fatal(string(content), err)
+	}
+}
+
+func TestOnlyOneConcurrentConfigSaveWins(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	app := newApp()
+	results := make(chan error, 2)
+	for _, text := range []string{"Host one", "Host two"} {
+		go func() { results <- app.SaveSSHConfig(text, "") }()
+	}
+	if first, second := <-results, <-results; (first == nil) == (second == nil) {
+		t.Fatal(first, second)
+	}
+}
+
+func TestConfigEditDetectsExternalReplacement(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".ssh")
+	app := newApp()
+	writeConfigFixture(t, dir, "config", "Host old\n")
+	original, err := app.GetSSHConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeConfigFixture(t, dir, "config", "Host new\n")
+	if err := app.SaveSSHConfig("Host mine\n", original); err == nil {
+		t.Fatal("lost another editor's changes")
+	}
+	if got, err := app.GetSSHConfig(); err != nil || got != "Host new\n" {
+		t.Fatal(got, err)
 	}
 }

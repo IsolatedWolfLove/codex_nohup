@@ -16,7 +16,7 @@ func (directFileConn) RemoteAddr() net.Addr {
 }
 
 func TestFileIdentityDirectCompatibility(t *testing.T) {
-	conn := &connection{info: ConnectionInfo{Host: "db.internal"}, client: &ssh.Client{Conn: directFileConn{}}}
+	conn := &connection{fileRoute: []filePeer{{"db.internal:2222", "alice", "verified"}}, info: ConnectionInfo{Host: "db.internal"}, client: &ssh.Client{Conn: directFileConn{}}}
 	if got := conn.sourceIdentity(); got != "db.internal|alice|192.0.2.1:2222" {
 		t.Fatalf("legacy direct manifest would no longer match: %q", got)
 	}
@@ -84,5 +84,24 @@ func TestFileIdentityOnlyRecordsVerifiedPeersOnce(t *testing.T) {
 	}
 	if calls != 3 || len(conn.fileRoute) != 1 || conn.fileRoute[0] != (filePeer{"db:2222", "alice", ssh.FingerprintSHA256(key)}) {
 		t.Fatalf("rekey changed transfer identity or skipped verification: %v", conn.fileRoute)
+	}
+}
+
+func TestVerifiedRouteIncludesDirectUserPortAndHostKey(t *testing.T) {
+	peer := filePeer{"db.internal:2222", "alice", "db-key"}
+	identity := func(peer filePeer) string { return (&connection{fileRoute: []filePeer{peer}}).routeIdentity() }
+	first := identity(peer)
+	if first == "" || first != identity(peer) {
+		t.Fatal("unstable direct route")
+	}
+	for _, other := range []filePeer{
+		{"db.internal:22", "alice", "db-key"},
+		{"db.internal:2222", "bob", "db-key"},
+		{"db.internal:2222", "alice", "new-key"},
+		{"elsewhere:2222", "alice", "db-key"},
+	} {
+		if first == identity(other) {
+			t.Fatalf("route unchanged for %#v", other)
+		}
 	}
 }

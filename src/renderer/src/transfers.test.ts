@@ -260,3 +260,23 @@ describe('multi-server transfer scheduling', () => {
     expect(queue.snapshot()[2].state).toBe('ready');
   });
 });
+
+it('pins transfers to one login and requires the original destination for retries', async () => {
+  const { queue, api, pending } = fixture();
+  const first = { ...host, instanceId: 'first', identity: 'verified-a' };
+  const second = { ...host, instanceId: 'second', identity: 'verified-b' };
+  queue.setServers([first]);
+  queue.download(first, [files[0]]);
+  const [task] = queue.snapshot();
+  expect(api.stageDownload).toHaveBeenCalledWith('ssh:first', files[0].path, task.id, false);
+  queue.setServers([second]);
+  pending[0].reject(Error('disconnected'));
+  await Promise.resolve();
+  expect(queue.canRetry(task)).toBe(false);
+  expect(() => queue.download(first, files)).toThrow('断开');
+  await expect(queue.upload(first, '/tmp')).rejects.toThrow('断开');
+  expect(api.selectUploads).not.toHaveBeenCalled();
+  queue.setServers([{ ...first, instanceId: 'third' }]);
+  queue.retry(task.id);
+  expect(api.stageDownload).toHaveBeenLastCalledWith('ssh:third', files[0].path, task.id, false);
+});

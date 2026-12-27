@@ -1,5 +1,5 @@
 import { focusedPane, paneLayout, restorePanes } from './panes';
-import { readWorkspace, safeConnection, savedTab, serverKey, type SavedWorkspace } from './workspace';
+import { groupNames, sessionKey, type SessionGroup, readWorkspace, safeConnection, savedTab, serverKey, type SavedWorkspace } from './workspace';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
 
 const storage = 'nohop.layouts.v1';
@@ -10,7 +10,7 @@ export function readPresets(): Preset[] {
     if (!Array.isArray(entries)) return [];
     return entries.flatMap(entry => {
       if (!entry || typeof entry.name !== 'string' || !Number.isFinite(entry.at)) return [];
-      const saved = readWorkspace(JSON.stringify(entry.saved));
+      const saved = readWorkspace(JSON.stringify(entry.saved), true);
       if (!saved?.servers.length) return [];
       const { mergedIds, ...data } = saved;
       return [{ name: entry.name, saved: data, at: entry.at }];
@@ -60,15 +60,20 @@ export function mergePreset(saved: SavedWorkspace, servers: ServerConnection[], 
     return tab;
   });
   const visible = new Set(keys.values());
-  const all = [...targets, ...tabs.filter(t => !visible.has(t.key))];
+  const unopened = (saved.unopened ?? []).map(item => ({ ...item, connectionId: idMap.get(item.connectionId)! }));
+  const groups = new Map(unopened.map(item => [sessionKey(item.connectionId, item.name), item.group]));
+  const all = [...targets, ...tabs.filter(t => !visible.has(t.key)).map(tab => {
+    const group = groups.get(sessionKey(tab.connectionId, tab.name));
+    return group ? { ...tab, group } : tab;
+  })];
   const view = restorePanes(saved.view, saved.active && keys.get(saved.active) || null, keys);
   const selected = targets.find(t => t.key === focusedPane(view).key)?.connectionId
     ?? idMap.get(saved.selected ?? '') ?? servers[0]?.input.connectionId ?? fresh[0]?.connectionId;
-  return { all, fresh, view, selected, missing, reconnect: new Set(idMap.values()), collapsedGroups: saved.collapsedGroups };
+  return { all, fresh, view, selected, missing, unopened, restoredGroups: groupNames([...targets, ...unopened]), reconnect: new Set(idMap.values()), collapsedGroups: saved.collapsedGroups };
 }
 
 export function snapshot(servers: ServerConnection[], terminals: OpenTerminal[], view: SavedWorkspace['view'],
-  selected: string | null, collapsedGroups: string[]): SavedWorkspace {
+  selected: string | null, collapsedGroups: string[], unopened: SessionGroup[] = []): SavedWorkspace {
   return { servers: servers.map(s => safeConnection(s.input)), tabs: terminals.map(savedTab),
-    view, selected, active: focusedPane(view).key, layout: paneLayout(view), collapsedGroups };
+    view, selected, active: focusedPane(view).key, layout: paneLayout(view), collapsedGroups, unopened };
 }

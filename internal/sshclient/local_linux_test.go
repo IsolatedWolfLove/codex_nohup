@@ -49,9 +49,15 @@ func TestNativeLocalTmux(t *testing.T) {
 	if err := os.Mkdir(cwd, 0700); err != nil {
 		t.Fatal(err)
 	}
-	opened, err := c.OpenSession(CreateSessionInput{Name: "native-work", Cwd: cwd, Cols: 100, Rows: 30})
+	opened, err := c.OpenSession(CreateSessionInput{Name: "本机训练", Cwd: cwd, Cols: 100, Rows: 30})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if opened.SessionName != "本机训练" {
+		t.Fatal("session name changed", opened)
+	}
+	if _, err := c.OpenSession(CreateSessionInput{Name: "train.v1"}); err == nil {
+		t.Fatal("tmux would silently rewrite the name")
 	}
 	c.ReadyTerminal(opened.TerminalID)
 	wait := func(text string) {
@@ -74,7 +80,7 @@ func TestNativeLocalTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("NATIVE_OK")
-	status, err := exec.Command(tmux, "-L", socket, "show-options", "-v", "-t", "native-work", "status").Output()
+	status, err := exec.Command(tmux, "-L", socket, "show-options", "-v", "-t", "本机训练", "status").Output()
 	if err != nil || strings.TrimSpace(string(status)) != "off" {
 		t.Fatalf("status bar should be hidden: %s %v", status, err)
 	}
@@ -95,7 +101,7 @@ func TestNativeLocalTmux(t *testing.T) {
 	// Resizing a tmux client is asynchronous; query its actual pane size.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		result, err := exec.Command(tmux, "-L", socket, "display-message", "-p", "-t", "native-work", "#{pane_width} #{pane_height}").Output()
+		result, err := exec.Command(tmux, "-L", socket, "display-message", "-p", "-t", "本机训练", "#{pane_width} #{pane_height}").Output()
 		if err == nil && strings.TrimSpace(string(result)) == "101 37" {
 			break
 		}
@@ -109,14 +115,14 @@ func TestNativeLocalTmux(t *testing.T) {
 	}
 	c.CloseTerminal(opened.TerminalID)
 	sessions, err := c.ListSessions()
-	if err != nil || len(sessions) != 1 || sessions[0].Name != "native-work" {
+	if err != nil || len(sessions) != 1 || sessions[0].Name != "本机训练" {
 		t.Fatal("closing tab lost session", sessions, err)
 	}
 	c.Disconnect()
 	if _, err := c.Connect(ConnectInput{Local: true}); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := c.OpenSession(CreateSessionInput{Name: "native-work"})
+	reopened, err := c.OpenSession(CreateSessionInput{Name: "本机训练", ExistingOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +131,7 @@ func TestNativeLocalTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("REATTACH_OK")
-	if err := c.KillSession("native-work"); err != nil {
+	if err := c.KillSession("本机训练"); err != nil {
 		t.Fatal(err)
 	}
 	sessions, err = c.ListSessions()

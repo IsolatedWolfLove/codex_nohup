@@ -61,7 +61,7 @@ export interface DesktopApi {
   clipboardSetText(value: string): Promise<void>;
   addSSHHost(alias: string, command: string): Promise<void>;
   getSSHConfig(): Promise<string>;
-  saveSSHConfig(content: string): Promise<void>;
+  saveSSHConfig(content: string, original: string): Promise<void>;
   listSSHHosts(): Promise<SSHHost[]>;
   listSSHKeys(): Promise<SSHKeyInfo[]>;
   generateSSHKey(name: string, passphrase: string, comment: string): Promise<SSHKeyInfo>;

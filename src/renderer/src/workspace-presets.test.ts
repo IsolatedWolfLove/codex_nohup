@@ -60,3 +60,14 @@ describe('named workspaces', () => {
     expect(routeNames({ ...target, proxyJump: 'none' }, config)).toEqual([]);
   });
 });
+
+it('restores unopened group assignments to a remapped host without starting a session', () => {
+  const unopened = [{ connectionId: 'old', name: 'logs', group: '项目' }];
+  const saved = snapshot([host], [], singlePane(null), 'old', ['项目'], unopened);
+  const current = { ...host, input: { ...host.input, connectionId: 'new' } };
+  const plan = mergePreset(saved, [current], []);
+  expect(plan.unopened).toEqual([{ connectionId: 'new', name: 'logs', group: '项目' }]);
+  expect(plan.missing).toEqual([]);
+  const open = { ...tab, name: 'logs', connectionId: 'new' };
+  expect(mergePreset(saved, [current], [open]).all).toEqual([{ ...open, group: '项目' }]);
+});

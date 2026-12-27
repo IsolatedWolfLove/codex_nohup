@@ -4,7 +4,7 @@ import { ContextMenu, type MenuPosition } from './ContextMenu';
 import { desktop } from './desktop-api';
 import { homePath, requestDirectory } from './directory-requests';
 import { bytes } from './DownloadStatus';
-import type { RemoteDirectory, RemoteFile } from '../../shared/contracts';
+import type { ConnectionInfo, RemoteDirectory, RemoteFile } from '../../shared/contracts';
 import { FilePreview } from './FilePreview';
 import { RemotePathInput } from './RemotePathInput';
 import { canPreview } from './file-preview';
@@ -12,13 +12,14 @@ import { joinRemote, readShortcuts, updateShortcuts, workingDirectory } from './
 import { DownloadAction, FileTransferSummary, TransferButton } from './TransferCenter';
 import { TemporaryFiles } from './TemporaryFiles';
 import { Dialog } from './TerminalTools';
-import type { TransferQueue, TransferServer } from './transfers';
+import { transferHandle, type TransferQueue, type TransferServer } from './transfers';
 import { createPortal } from 'react-dom';
 import { tabDescription } from './workspace';
 import type { OpenTerminal } from './use-workspace';
 
 export interface FileLocation {
   server: TransferServer;
+  info: ConnectionInfo;
   tab?: OpenTerminal;
   home?: string;
   path?: string;
@@ -26,6 +27,7 @@ export interface FileLocation {
 }
 interface Props {
   location: FileLocation;
+  stale: boolean;
   queue: TransferQueue;
   showTransfers: () => void;
   createHere?: (dir: string) => void;
@@ -39,9 +41,10 @@ function message(error: unknown) { return error instanceof Error ? error.message
 const pageSize = 50;
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' });
 
-export function FileBrowser({ location, queue, showTransfers, createHere, targets, onAttach, onBack }: Props) {
+export function FileBrowser({ location, stale, queue, showTransfers, createHere, targets, onAttach, onBack }: Props) {
   const { server, tab, home } = location;
-  const { id, scope } = server;
+  const id = transferHandle(server);
+  const scope = server.scope;
   const [directory, setDirectory] = useState<RemoteDirectory | null>(null);
   const [path, setPath] = useState('');
   const [filePath, setFilePath] = useState('');
@@ -68,7 +71,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
   const mounted = useRef(true);
   const current = directory?.path || '';
   const starred = shortcuts.favorites.includes(current);
-  const busy = loading || mutating;
+  const busy = stale || loading || mutating;
   function attach(files: RemoteFile[]) {
     if (files.some(file => file.isDir)) {
       setError('请只勾选要发给 AI 的文件，取消勾选文件夹。');
@@ -141,6 +144,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
     finally { if (valid()) setLoading(false); }
   }
   useEffect(() => {
+    if (stale) return;
     mounted.current = true;
     const request = ++generation.current;
     void (async () => {
@@ -148,14 +152,15 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
       if (mounted.current && generation.current === request) await load(initial, true);
     })();
     return () => { mounted.current = false; generation.current++; reading.current?.release(); };
-  }, [location]);
+  }, [location, stale]);
 
   useEffect(() => {
+    if (stale) return;
     // Only prompt when the user is still viewing this server's file page.
     // In the terminal leave completed files ready for export in the queue.
     let prompt: number | undefined;
     queue.onReady = task => {
-      if (task.server.id !== id || temporary || preview || mutating || picking) return;
+      if (transferHandle(task.server) !== id || temporary || preview || mutating || picking) return;
       // Leave time to click the next row, even when the first file is tiny.
       window.clearTimeout(prompt);
       prompt = window.setTimeout(() => {
@@ -164,12 +169,12 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
       }, 750);
     };
     queue.onUploaded = task => {
-      if (task.server.id === id && task.path === current.replace(/\/$/, '') + '/' + task.path.split('/').pop()) {
+      if (transferHandle(task.server) === id && task.path === current.replace(/\/$/, '') + '/' + task.path.split('/').pop()) {
         setUploadRefresh({ path: current });
       }
     };
     return () => { window.clearTimeout(prompt); queue.onReady = undefined; queue.onUploaded = undefined; };
-  }, [queue, id, current, busy, temporary, preview, mutating, picking]);
+  }, [queue, id, current, stale, busy, temporary, preview, mutating, picking]);
 
   useEffect(() => {
     if (!uploadRefresh || busy || temporary) return;
@@ -222,14 +227,15 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
 
   return <main ref={browser} className={`files-page file-browser${expanded ? ' tools-expanded' : ''}`}>
     <header className="files-header">
-      <button onClick={() => { if (!temporary) onBack(); else { setTemporary(false); void load(current, false, true); } }} disabled={mutating}>
-        <ArrowLeft size={16}/>{temporary ? '返回文件' : '返回终端'}</button>
+      <button onClick={() => { if (stale || !temporary) onBack(); else { setTemporary(false); void load(current, false, true); } }} disabled={!!preview || (!stale && mutating)}>
+        <ArrowLeft size={16}/>{!stale && temporary ? '返回文件' : '返回终端'}</button>
       <div><h1>{temporary ? '临时文件清理' : 'SFTP 文件'}</h1><small>{server.name}</small></div>
-      {!temporary && <button className="compact-toggle" aria-label="更多文件操作" aria-expanded={expanded} type="button"
+      {!stale && !temporary && <button className="compact-toggle" aria-label="更多文件操作" aria-expanded={expanded} type="button"
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '更多'}</button>}
       <TransferButton queue={queue} open={showTransfers}/>
     </header>
-    {temporary ? <TemporaryFiles id={id} server={server.name} onBusy={setMutating}/> :
+    {stale ? <section className="files-content"><p role="alert">原 SSH 连接已失效，文件操作已停用。请返回终端，确认服务器后重新打开文件管理。</p></section> :
+      temporary ? <TemporaryFiles id={id} server={server.name} onBusy={setMutating}/> :
       <section className="files-content" aria-label="远端文件浏览器">
         <form className="files-path" onSubmit={event => {
           event.preventDefault();
@@ -262,7 +268,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
           <RemotePathInput connectionId={id} directory={directory} value={filePath} onChange={setFilePath} home={home} name="file" label="远端文件完整路径" placeholder="输入文件路径直接下载" required disabled={mutating}/>
           <button disabled={mutating || !filePath.trim()}><Download size={15}/>下载</button>
         </form>
-        <FileTransferSummary queue={queue} open={showTransfers} id={id}/>
+        <FileTransferSummary queue={queue} open={showTransfers} server={server}/>
         {error && <p className="message" role="alert">{error}</p>}
         {status && <p className="files-status" role="status">{status}</p>}
         {((directory?.entries.length ?? 0) > pageSize || filter) && <div className="file-navigation">
@@ -306,7 +312,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
             <div className="files-actions">
               {entry.isDir && createHere && <button disabled={busy} title="在此处打开终端" aria-label={'在此处打开终端 ' + entry.name}
                 onClick={() => createHere(entry.path)}><SquareTerminal size={15}/></button>}
-              <DownloadAction queue={queue} id={id} file={entry} busy={busy} start={() => download([entry])} open={showTransfers}/>
+              <DownloadAction queue={queue} server={server} file={entry} busy={busy} start={() => download([entry])} open={showTransfers}/>
               <button className="danger" title="删除" disabled={busy} aria-label={'删除 ' + entry.name} onClick={() => setDeleting(entry)}><Trash2 size={15}/></button>
             </div>
           </div>)}
@@ -348,7 +354,7 @@ export function FileBrowser({ location, queue, showTransfers, createHere, target
             <button className="secondary danger" disabled={mutating} onClick={() => void remove()}>{mutating ? '正在删除…' : '确认删除'}</button></footer>
         </Dialog>}
       </section>}
-    {preview && <FilePreview connectionId={id} path={preview} onClose={() => setPreview(undefined)}
+    {preview && <FilePreview stale={stale} connectionId={id} path={preview} onClose={() => setPreview(undefined)}
       onSaved={() => void load(current, false, true)} onDownload={() => { download([{ path: preview, isDir: false }]); setPreview(undefined); }}/>}
   </main>;
 }

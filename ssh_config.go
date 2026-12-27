@@ -36,7 +36,9 @@ func (a *App) GetSSHConfig() (string, error) {
 	return string(data), err
 }
 
-func (a *App) SaveSSHConfig(content string) error {
+func (a *App) SaveSSHConfig(content, original string) error {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	path, err := sshConfigPath()
 	if err != nil {
 		return err
@@ -75,10 +77,38 @@ func (a *App) SaveSSHConfig(content string) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if err = os.WriteFile(path, []byte(content), 0600); err != nil {
+	// Replace the target, preserving a user's symlink into their dotfiles.
+	if _, err := os.Lstat(path); err == nil {
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.Chmod(path, 0600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".nohop-config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.WriteString(content); err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	// Check immediately before replacement, including changes from AddSSHHost.
+	current, err := a.GetSSHConfig()
+	if err != nil {
+		return err
+	}
+	if current != original {
+		return errors.New("SSH 配置已被其他操作修改，未覆盖磁盘文件。请复制草稿后重新打开配置并合并修改")
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 type configBlock struct {

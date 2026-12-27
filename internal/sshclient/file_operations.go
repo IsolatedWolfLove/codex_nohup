@@ -29,15 +29,19 @@ func (c *Client) FileSourceIdentity() (string, error) {
 	return conn.sourceIdentity(), nil
 }
 
+// The verified route survives a workspace ID change and does not depend on
+// an alias, ephemeral source port or DNS address used for this login.
+func (conn *connection) routeIdentity() string {
+	hash := sha256.New()
+	for _, peer := range conn.fileRoute {
+		fmt.Fprintf(hash, "%q %q %q\n", peer.address, peer.user, peer.fingerprint)
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
 func (conn *connection) sourceIdentity() string {
-	// Forwarded SSH channels report 0.0.0.0:0 for every destination. Bind
-	// transfers to all verified jumps and the target in connection order.
-	if conn.fileRoute != nil {
-		hash := sha256.New()
-		for _, peer := range conn.fileRoute {
-			fmt.Fprintf(hash, "%q %q %q\n", peer.address, peer.user, peer.fingerprint)
-		}
-		return fmt.Sprintf("proxy-v1:%x", hash.Sum(nil))
+	if len(conn.fileRoute) > 1 {
+		return "proxy-v1:" + conn.routeIdentity()
 	}
 	// Preserve existing direct-connection manifests across upgrades.
 	return conn.info.Host + "|" + conn.client.User() + "|" + conn.client.RemoteAddr().String()

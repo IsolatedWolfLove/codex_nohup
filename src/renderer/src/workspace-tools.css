@@ -7,7 +7,7 @@
   .tab-select .tab-group-mobile { display: block; font-size: 10px; line-height: 14px; color: var(--muted); text-align: left; }
 }
 .tab-editor p, .tab-editor label { overflow-wrap: anywhere; }
-.tab-editor .group-choices { display: flex; flex-wrap: wrap; gap: 5px; margin: -6px 0 16px; }
+.group-picker .group-choices { display: flex; flex-wrap: wrap; gap: 5px; margin: -6px 0 16px; }
 .group-choices button { padding: 5px 10px; border-radius: 6px; color: var(--muted); background: var(--raised); font-size: 12px; overflow-wrap: anywhere; }
 .group-choices button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
 .tab-editor .reset-label { display: flex; align-items: center; gap: 4px; margin-right: auto; font-size: 13px; color: var(--muted); }
@@ -93,4 +93,37 @@
   .workspace-start { padding-block: 10px; }
   .session-launcher header { margin-bottom: 10px; }
   .session-launcher .switch-results { max-height: none; }
+}
+
+/* Both lists share a single expanded state. Keep the current conversation
+   and pending input discoverable even when the group hides all its rows. */
+.group-toggle[aria-current=true] { box-shadow: inset 0 0 0 1px currentColor; }
+.group-toggle[aria-current=true] span { font-weight: 700; }
+.group-toggle i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning, #ffbd67); }
+.session-group-edit { display: flex; align-items: center; gap: 5px; color: var(--accent); font-size: 12px; padding: 7px 5px; white-space: nowrap; }
+.session-group-edit:hover { background: var(--raised); }
+.session-list > div + div { margin-top: 3px; }
+.session-group .group-toggle { width: 100%; margin: 0; padding: 9px 11px; border: 1px solid transparent; border-radius: 9px; gap: 8px; font-size: 13px; }
+.session-group .group-toggle span { min-width: 0; max-width: none; text-align: left; margin-right: auto; }
+.session-group .group-toggle b { font-variant-numeric: tabular-nums; }
+.session-group .session-card { margin: 3px 0 0 12px; }
+.session-group .session-card .row-main { gap: 7px; }
+.switch-results button[aria-level="2"] { padding-left: 34px; }
+.conversation-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.conversation-summary button { color: var(--accent); padding: 5px 0 5px 12px; flex: none; }
+.conversation-list { border: 1px solid var(--line); border-radius: 10px; max-height: min(34vh, 280px); overflow-y: auto; margin-bottom: 16px; }
+.conversation-list label { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px; cursor: pointer; min-height: 42px; }
+.conversation-list label + label { border-top: 1px solid var(--line); }
+.conversation-list label:hover { background: var(--raised); }
+.conversation-list label:has(:checked) { background: var(--selected); }
+.conversation-list input { flex: none; margin: 0; width: 17px; height: 17px; }
+.conversation-list span { margin-right: auto; }
+.conversation-list small, .conversation-list span, .conversation-summary span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-list small { font-size: 12px; color: var(--muted); }
+.conversation-list label > small { max-width: 42%; flex: none; }
+.conversation-list small svg { vertical-align: -2px; margin-right: 4px; }
+.group-picker .group-choices { max-height: 116px; overflow-y: auto; padding: 1px; }
+@media (max-width: 720px), (pointer: coarse) {
+  .session-group-edit, .session-group .group-toggle { min-height: 40px; }
+  .group-picker .group-choices button { min-height: 36px; }
 }

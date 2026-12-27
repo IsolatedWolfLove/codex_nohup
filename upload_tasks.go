@@ -77,7 +77,7 @@ func queueUploads(root, server, dir string, paths []string) (choices []UploadCho
 }
 
 func (a *App) SelectUploads(id, dir string) ([]UploadChoice, error) {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (a *App) ResumeUpload(id, requestID string) (string, error) {
 	if err != nil {
 		return "", errors.New("未找到有效的上传记录，请重新选择文件")
 	}
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return "", err
 	}
@@ -235,7 +235,7 @@ func (a *App) ForgetUpload(id, requestID string, removePartial bool) error {
 		return err
 	}
 	if removePartial {
-		c, err := a.client(id)
+		c, err := a.boundClient(id)
 		if err != nil {
 			return err
 		}

@@ -75,8 +75,8 @@ export const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: s
   }}>{text}</Markdown></article>;
 });
 
-export function FilePreview({ connectionId, path, onClose, onSaved, onDownload }: {
-  connectionId: string; path: string; onClose: () => void; onSaved?: () => void; onDownload?: () => void;
+export function FilePreview({ connectionId, stale, path, onClose, onSaved, onDownload }: {
+  connectionId: string; stale?: boolean; path: string; onClose: () => void; onSaved?: () => void; onDownload?: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -106,13 +106,14 @@ export function FilePreview({ connectionId, path, onClose, onSaved, onDownload }
   const dirty = draft !== undefined && draft !== original;
   function leave(action: 'close' | 'cancel' | 'reload', discard = false) {
     if (saving) return;
+    if (stale && action === 'reload') { setConfirm(undefined); return; }
     if (dirty && !discard) { setConfirm(action); return; }
     setDraft(undefined); setConfirm(undefined); setStatus('');
     if (action === 'reload') setReload(n => n + 1);
     if (action === 'close') onClose();
   }
   async function save() {
-    if (!preview?.version || draft === undefined || !dirty || saving) return;
+    if (stale || !preview?.version || draft === undefined || !dirty || saving) return;
     const data = preview.data.includes('\r\n') ? draft.replace(/\n/g, '\r\n') : draft;
     if (new TextEncoder().encode(data).length > 1024 * 1024) {
       setStatus('保存失败，文本不能超过 1 MiB');
@@ -142,20 +143,21 @@ export function FilePreview({ connectionId, path, onClose, onSaved, onDownload }
       <small title={path}>{draft !== undefined ? '编辑 · UTF-8' : '文件预览'}</small></div>
       <div className="preview-actions">
         {draft === undefined ? <>
-          {onSaved && preview?.version && !preview.truncated && <button onClick={() => { setStatus(''); setDraft(original); }}><Pencil size={14}/>编辑</button>}
-          {onDownload && <button onClick={onDownload}><Download size={14}/>下载</button>}
+          {!stale && onSaved && preview?.version && !preview.truncated && <button onClick={() => { setStatus(''); setDraft(original); }}><Pencil size={14}/>编辑</button>}
+          {!stale && onDownload && <button onClick={onDownload}><Download size={14}/>下载</button>}
         </> : <>
           <button disabled={saving} onClick={() => leave('cancel')}>取消编辑</button>
-          <button className="primary" disabled={saving || !dirty} onClick={() => void save()}><Save size={14}/>{saving ? '保存中' : '保存'}</button>
+          <button className="primary" disabled={stale || saving || !dirty} onClick={() => void save()}><Save size={14}/>{saving ? '保存中' : '保存'}</button>
         </>}
         <button autoFocus aria-label="关闭预览" disabled={saving} onClick={() => leave('close')}><X size={18}/></button>
       </div>
     </header>
-    {status && <div className="preview-feedback" role="status">{status}
+    {stale && <div className="preview-feedback" role="alert">原 SSH 连接已失效，预览已切换为只读。请先复制未保存的内容，再关闭预览。</div>}
+    {!stale && status && <div className="preview-feedback" role="status">{status}
       {draft !== undefined && <button disabled={saving} onClick={() => leave('reload')}>重新加载</button>}
     </div>}
     {draft !== undefined ? <textarea className="text-editor" aria-label="远程文本编辑器" autoFocus spellCheck={false} autoCorrect="off" autoCapitalize="off"
-      value={draft} readOnly={saving} onChange={event => setDraft(event.target.value)}/> :
+      value={draft} readOnly={stale || saving} onChange={event => setDraft(event.target.value)}/> :
     <div className="file-preview-body">
       {!preview && !error && <p role="status">正在读取文件…</p>}{error && <p className="message" role="alert">{error}</p>}
       {preview?.truncated && <p className="preview-notice">文件较大，仅显示前 1 MiB。下载可查看完整内容。</p>}

@@ -48,3 +48,36 @@ describe('terminal output credit', () => {
     expect(ack).toHaveBeenCalledTimes(1);
   });
 });
+
+it('fails once on a missing byte range even with only a few queued bytes', () => {
+  vi.useFakeTimers();
+  const fail = vi.fn(), write = vi.fn();
+  const output = bindTerminalOutput('a', write, async () => {}, fail);
+  output.receive(packet('b', 2));
+  vi.advanceTimersByTime(3500);
+  expect(fail).not.toHaveBeenCalled();
+  output.receive(packet('c', 3));
+  vi.advanceTimersByTime(501);
+  output.receive(packet('a', 1));
+  vi.advanceTimersByTime(5000);
+  expect(fail).toHaveBeenCalledTimes(1);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('clears the gap timer on recovery and disposal, allowing a separate gap its own deadline', () => {
+  vi.useFakeTimers();
+  const fail = vi.fn();
+  const output = bindTerminalOutput('a', (_data, _packet, done) => done(), async () => {}, fail);
+  output.receive(packet('b', 2));
+  output.receive(packet('d', 4));
+  vi.advanceTimersByTime(3500);
+  output.receive(packet('a', 1));
+  vi.advanceTimersByTime(3500);
+  output.receive(packet('c', 3));
+  vi.advanceTimersByTime(5000);
+  expect(output.stats.pending).toBe(0);
+  output.receive(packet('z', 26));
+  output.dispose();
+  vi.advanceTimersByTime(5000);
+  expect(fail).not.toHaveBeenCalled();
+});

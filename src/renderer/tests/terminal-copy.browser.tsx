@@ -125,8 +125,13 @@ export async function runCopyTests(surface: HTMLElement) {
     scenarios.push('Forced selection with TUI mouse reporting and a stable selection through redraws');
 
     key(' ', 'Space', 32, true);
-    await frame();
-    const modal = mount.querySelector('.copy-mode[open]')!;
+    const deadline = performance.now() + 2000;
+    let modal: Element | null;
+    do {
+      await frame();
+      modal = mount.querySelector('.copy-mode[open]');
+    } while (!modal && performance.now() < deadline);
+    if (!modal) throw Error('The lazy-loaded copy dialog never opened');
     await output('\x1b[Hnew output');
     check(modal.querySelector('pre')?.textContent?.startsWith('other line'), 'Copy mode must hold a snapshot while SSH output continues');
     const find = modal.querySelector('input')!;

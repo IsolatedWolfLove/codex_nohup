@@ -8,21 +8,33 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+var sessionName = regexp.MustCompile(`^[\p{L}\p{M}\p{N}_.-]+$`)
 var screenSession = regexp.MustCompile(`^\s*(\d+\.\S+)`)
 
-func normalizeName(value string) string {
-	value = strings.Trim(unsafeName.ReplaceAllString(strings.TrimSpace(value), "-"), "-")
-	if len(value) > 60 {
-		value = value[:60]
+// Never silently alias two user names or rewrite the name advertised by
+// list-sessions. In particular, tmux rewrites dots and colons on creation.
+func validateSessionName(backend, name string, existing bool) error {
+	if name == "" || strings.ContainsAny(name, "\x00\r\n") || !utf8.ValidString(name) {
+		return errors.New("会话名称无效")
 	}
-	if value == "" {
-		return "nohop"
+	if existing && (backend == "tmux" || (backend == "screen" && !strings.HasPrefix(name, "-"))) {
+		return nil // Quoted exact targets can include spaces and be longer than new names.
 	}
-	return value
+	if !sessionName.MatchString(name) || strings.HasPrefix(name, "-") {
+		return errors.New("会话名称仅支持中英文等文字、数字、下划线、短横线和点，不能以短横线开头")
+	}
+	if !existing && utf8.RuneCountInString(name) > 60 {
+		return errors.New("会话名称不能超过 60 个字符")
+	}
+	if backend == "tmux" && strings.Contains(name, ".") {
+		return errors.New("tmux 会将名称中的点改成下划线，请使用下划线")
+	}
+	return nil
 }
+
 func quoteSh(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 func psCommand(s string) string {
@@ -100,7 +112,9 @@ func attachCommand(backend, name, cwd string) (string, error) {
 // Recovery must never create a replacement if a server session disappears
 // between list-sessions and attach.
 func sessionCommand(backend, name, cwd string, existingOnly bool) (string, error) {
-	name = normalizeName(name)
+	if err := validateSessionName(backend, name, existingOnly); err != nil {
+		return "", err
+	}
 	if existingOnly {
 		switch backend {
 		case "tmux":

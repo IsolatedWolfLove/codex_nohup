@@ -18,6 +18,7 @@ import (
 
 	"nohop-codex/internal/history"
 
+	"github.com/google/uuid"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -135,6 +136,7 @@ type connection struct {
 	done          chan struct{}
 }
 type Client struct {
+	instanceID    string
 	op            sync.Mutex // Serializes connect/disconnect and remote control operations.
 	mu            sync.Mutex
 	urlMu         sync.Mutex
@@ -180,8 +182,10 @@ func NewWithAuth(emit func(TerminalEvent), binary []byte, hostKey HostKeyVerifie
 	if openURL == nil {
 		openURL = func(string) {}
 	}
-	return &Client{emit: emit, agentBinary: binary, hostKey: hostKey, credential: credential, openURL: openURL, terminals: map[string]*terminal{}, seenURLs: map[string]struct{}{}}
+	return &Client{instanceID: uuid.NewString(), emit: emit, agentBinary: binary, hostKey: hostKey, credential: credential, openURL: openURL, terminals: map[string]*terminal{}, seenURLs: map[string]struct{}{}}
 }
+func (c *Client) InstanceID() string { return c.instanceID }
+
 func (c *Client) Connect(input ConnectInput) (ConnectionInfo, error) {
 	return c.ConnectWithProgress(input, nil)
 }
@@ -254,7 +258,7 @@ func (c *Client) ConnectWithProgress(input ConnectInput, report func(ConnectionP
 	if err := probeCtx.Err(); err != nil {
 		return ConnectionInfo{}, fmt.Errorf("检测远端环境失败：%w", err)
 	}
-	info := ConnectionInfo{Platform: "linux", Host: input.Host, Backend: "none"}
+	info := ConnectionInfo{InstanceID: c.instanceID, ServerIdentity: conn.routeIdentity(), Platform: "linux", Host: input.Host, Backend: "none"}
 	if linuxOut.err == nil && linuxOut.res.code == 0 {
 		info.Backend = parseBackend(linuxOut.res.stdout)
 	} else if winOut.err == nil && winOut.res.code == 0 && strings.Contains(winOut.res.stdout, "nohop-windows") {
@@ -512,10 +516,13 @@ func (c *Client) OpenSession(input CreateSessionInput) (TerminalOpened, error) {
 	if err != nil {
 		return TerminalOpened{}, err
 	}
+	name := input.Name
+	if err := validateSessionName(conn.info.Backend, name, input.ExistingOnly); err != nil {
+		return TerminalOpened{}, err
+	}
 	if conn.local {
 		return c.openLocalSession(conn, input)
 	}
-	name := normalizeName(input.Name)
 	cols, rows := dimension(input.Cols, 120), dimension(input.Rows, 32)
 	var cmd string
 	if conn.info.Platform == "windows" {
@@ -701,6 +708,9 @@ func (c *Client) KillSession(name string) error {
 		return nil
 	}
 	if conn.info.Platform == "windows" {
+		if err := validateSessionName(conn.info.Backend, name, true); err != nil {
+			return err
+		}
 		_, err = c.agentCommand(conn, "kill", "--name", name)
 		return err
 	}

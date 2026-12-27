@@ -17,7 +17,7 @@ export function savedTab(tab: SavedTab): SavedTab {
 }
 
 // Keep terminal and pane identities stable. Only reorder the headers in the tab bar.
-export function groupTabs<T extends SavedTab>(tabs: T[]) {
+export function groupTabs<T extends { group?: string }>(tabs: T[]) {
   const groups = new Map<string, T[]>();
   const sections: { name?: string; items: T[] }[] = [];
   for (const tab of tabs) {
@@ -42,6 +42,29 @@ export function updateTab<T extends SavedTab>(tabs: T[], key: string, label: str
     return tab;
   });
 }
+// A persistent session can belong to a group before it has an open PTY.
+// Only keep these extra records for sessions without a tab.
+export interface SessionGroup { connectionId: string; name: string; group: string }
+export const groupName = (value: unknown) => field(value, 24);
+export const sessionKey = (id: string, name: string) => JSON.stringify([id, name]);
+export function groupNames(items: { group?: string }[]) {
+  return [...new Set(items.flatMap(item => item.group ? [item.group] : []))];
+}
+
+export function assignSessions<T extends SavedTab>(tabs: T[], unopened: SessionGroup[], connectionId: string,
+  names: string[], value: string) {
+  const remaining = new Set(names);
+  const group = groupName(value);
+  const next = tabs.map(tab => {
+    if (tab.connectionId !== connectionId || !remaining.delete(tab.name) || tab.group === group) return tab;
+    return { ...tab, group };
+  });
+  const selected = new Set(names);
+  const others = unopened.filter(item => item.connectionId !== connectionId || !selected.has(item.name));
+  if (group) for (const name of remaining) others.push({ connectionId, name, group });
+  return { tabs: next, unopened: others };
+}
+
 export interface SavedWorkspace {
   view: PaneView;
   active: string | null;
@@ -50,6 +73,7 @@ export interface SavedWorkspace {
   tabs: SavedTab[];
   selected: string | null;
   collapsedGroups: string[];
+  unopened?: SessionGroup[];
 }
 export const workspaceKey = 'nohop.workspace.v1';
 
@@ -67,7 +91,7 @@ export function safeConnection(input: ConnectInput): ConnectInput {
     privateKeyPath: input.privateKeyPath, proxyJumpHost: input.proxyJumpHost,
     proxyJumpPort: input.proxyJumpPort, proxyJumpUser: input.proxyJumpUser, proxyJumpKey: input.proxyJumpKey };
 }
-export function readWorkspace(raw: string | null): (SavedWorkspace & { mergedIds: Map<string, string> }) | null {
+export function readWorkspace(raw: string | null, snapshot = false): (SavedWorkspace & { mergedIds: Map<string, string> }) | null {
   try {
     const value = JSON.parse(raw ?? 'null');
     if (!value || !Array.isArray(value.servers) || !Array.isArray(value.tabs)) return null;
@@ -91,22 +115,44 @@ export function readWorkspace(raw: string | null): (SavedWorkspace & { mergedIds
     for (const t of value.tabs) {
       if (!t || typeof t.key !== 'string' || !t.key || keys.has(t.key) || !ids.has(t.connectionId) || typeof t.name !== 'string' || typeof t.cwd !== 'string') continue;
       const connectionId = mergedIds.get(t.connectionId) ?? t.connectionId;
-      const identity = JSON.stringify([connectionId, t.name]);
+      const identity = sessionKey(connectionId, t.name);
       const existing = bySession.get(identity);
       if (!existing) bySession.set(identity, savedTab({ ...t, connectionId }));
       keys.set(t.key, existing?.key ?? t.key);
     }
     const tabs = [...bySession.values()];
-    const collapsedGroups = Array.isArray(value.collapsedGroups)
-      ? value.collapsedGroups.filter((group: unknown) => typeof group === 'string' && tabs.some((t: SavedTab) => t.group === group)) : [];
+    const records = new Map<string, SessionGroup>();
+    if (Array.isArray(value.unopened)) for (const item of value.unopened) {
+      if (!item || !ids.has(item.connectionId) || typeof item.name !== 'string' || !item.name) continue;
+      const connectionId = mergedIds.get(item.connectionId) ?? item.connectionId;
+      const key = sessionKey(connectionId, item.name);
+      const group = groupName(item.group);
+      if (group && !bySession.has(key)) records.set(key, { connectionId, name: item.name, group });
+    }
+    const unopened = [...records.values()];
+    const names = groupNames([...tabs, ...unopened]);
+    // Previous workspaces expanded groups on every edit, so only a saved
+    // layout or a deliberate expansion should opt out of the new default.
+    const collapsedGroups = Array.isArray(value.expandedGroups)
+      ? names.filter(name => !value.expandedGroups.includes(name))
+      : names.filter(name => !snapshot || !Array.isArray(value.collapsedGroups) || value.collapsedGroups.includes(name));
     const selected = ids.has(value.selected) ? mergedIds.get(value.selected) ?? value.selected : servers[0]?.connectionId ?? null;
     const layout: Layout = ['single', 'columns', 'rows', 'grid'].includes(value.layout) ? value.layout : 'single';
     const active = keys.get(value.active) ?? tabs.find(t => t.connectionId === selected)?.key ?? tabs[0]?.key ?? null;
     const view = restorePanes(value.view, active, keys);
-    return { servers, tabs, collapsedGroups, mergedIds, selected, layout, view, active: focusedPane(view).key };
+    return { servers, tabs, unopened, collapsedGroups, mergedIds, selected, layout, view, active: focusedPane(view).key };
   } catch { return null; }
 }
 export const reconnectDelay = (attempt: number) => Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
+
+export function newSessionName(raw: string, backend?: string) {
+  const trimmed = raw.trim();
+  const name = backend === 'tmux' ? trimmed.replaceAll('.', '_') : trimmed;
+  const error = [...name].length > 60 ? '会话名称不能超过 60 个字符'
+    : name && (name.startsWith('-') || !/^[\p{L}\p{M}\p{N}_.-]+$/u.test(name))
+      ? '请使用文字、数字、下划线、短横线或点，不能以短横线开头' : '';
+  return { name, error, changed: name !== trimmed };
+}
 
 export function suggestSessionName(names: string[]) {
   const taken = new Set(names);

@@ -15,7 +15,19 @@ export function bindTerminalOutput(view: string, write: Write, acknowledge: (thr
   let parsed = 0;
   let sent = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let gapTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  function dispose() {
+    disposed = true;
+    waiting.clear();
+    clearTimeout(timer);
+    clearTimeout(gapTimer);
+  }
+  function lostPacket() {
+    if (disposed) return;
+    dispose();
+    fail(new Error('终端输出缺失，无法继续按顺序显示'));
+  }
   const ack = () => {
     clearTimeout(timer);
     timer = undefined;
@@ -55,11 +67,10 @@ export function bindTerminalOutput(view: string, write: Write, acknowledge: (thr
       if (!packet.through) { ingest(data, packet); return; }
       if (start !== next) {
         // A permanently missing event must not create an unbounded queue.
-        if (stats.pending > 512 * 1024) {
-          waiting.clear();
-          disposed = true;
-          fail(new Error('终端输出中断，请重新打开此标签'));
-        } else waiting.set(start, { packet, data });
+        if (stats.pending > 512 * 1024) { lostPacket(); return; }
+        waiting.set(start, { packet, data });
+        // More out-of-order traffic must not extend this gap's deadline.
+        gapTimer ??= setTimeout(lostPacket, 4000);
         return;
       }
       next = packet.through;
@@ -71,11 +82,11 @@ export function bindTerminalOutput(view: string, write: Write, acknowledge: (thr
         ingest(item.data, item.packet);
         item = waiting.get(next);
       }
+      if (gapTimer !== undefined) {
+        clearTimeout(gapTimer);
+        gapTimer = waiting.size ? setTimeout(lostPacket, 4000) : undefined;
+      }
     },
-    dispose() {
-      disposed = true;
-      waiting.clear();
-      clearTimeout(timer);
-    },
+    dispose,
   };
 }

@@ -79,7 +79,7 @@ func TestAddSSHHostPersistsConfig(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	app := &App{}
-	if err := app.SaveSSHConfig("Host old\n HostName old.example\n"); err != nil {
+	if err := app.SaveSSHConfig("Host old\n HostName old.example\n", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.AddSSHHost("work", "ssh alice@example.com -i /tmp/key"); err != nil {

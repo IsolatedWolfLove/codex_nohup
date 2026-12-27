@@ -32,6 +32,8 @@ export type RemotePlatform = 'linux' | 'windows';
 export type SessionBackend = 'tmux' | 'screen' | 'conpty' | 'local' | 'none';
 
 export interface ConnectionInfo {
+  instanceId?: string;
+  serverIdentity?: string;
   connectionId: string;
   platform: RemotePlatform;
   backend: SessionBackend;

@@ -8,11 +8,11 @@ import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import { invalidateDirectories } from './directory-requests';
 import type { ConnectInput, ConnectionInfo, ConnectionProgress, PersistentSession } from '../../shared/contracts';
 import { changeLayout, focusedPane, leaves, paneGeometry, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
-import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
+import { assignSessions, groupName, groupNames, groupTabs, sessionKey, updateTab, type SessionGroup, readWorkspace, reconnectDelay, safeConnection, savedTab, workspaceKey, type Layout, type SavedTab } from './workspace';
 import { portForwardStore } from './port-forward-store';
 import type { mergePreset } from './workspace-presets';
 
-export interface OpenTerminal extends SavedTab { restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
+export interface OpenTerminal extends SavedTab { ended?: boolean; restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
 export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string; error?: string; recoveredAt?: number }
 
 export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined) {
@@ -111,7 +111,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
           await desktop.closeTerminal(result.terminalId).catch(() => undefined);
           return;
         }
-        setTerminals(list => [...list, { ...tab, ...grid, id: result.terminalId, backend: result.backend, restoreError: undefined }]);
+        setTerminals(list => [...list, { ...tab, ...grid, group: groupFor(id, tab.name), ended: false, id: result.terminalId, backend: result.backend, restoreError: undefined }]);
       } catch (e) { report(errorMessage(e)); return; }
     }
     // If a later action modified the layout, leave it intact.
@@ -122,10 +122,46 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     const tab = tabs.current.find(t => t.key === key);
     if (!tab) return;
     const before = currentView.current;
+    if (tab.group) {
+      const { connectionId, name, group } = tab;
+      setUnopened(old => [...old, { connectionId, name, group }]);
+    }
     removeTabs(new Set([key]));
     if (tab.backend !== 'local' && tab.id) setUndo({ label: '已关闭 ' + (tab.label || tab.name), before, after: currentView.current, tab });
   }
-  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const [unopened, setUnopened] = useState<SessionGroup[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+  const members = useMemo(() => [...unopened, ...terminals], [terminals, unopened]);
+  const groups = useMemo(() => groupNames(members), [members]);
+  const collapsedGroups = useMemo(() => groups.filter(name => !expandedGroups.includes(name)), [groups, expandedGroups]);
+  const membership = useMemo(() => new Map(members.map(item => [sessionKey(item.connectionId, item.name), item.group])), [members]);
+  const groupFor = (id: string, name: string) => membership.get(sessionKey(id, name));
+  function toggleGroup(name: string) {
+    setExpandedGroups(old => old.includes(name) ? old.filter(group => group !== name) : [...old, name]);
+  }
+  function assignGroup(id: string, names: string[], group: string) {
+    const next = assignSessions(tabs.current, unopened, id, names, group);
+    setTerminals(next.tabs);
+    setUnopened(next.unopened);
+  }
+  function editTab(tab: OpenTerminal, label: string, group: string, whole: boolean) {
+    setTerminals(items => updateTab(items, tab.key, label, group, whole));
+    if (whole && tab.group) {
+      const next = groupName(group);
+      setUnopened(old => old.flatMap(item => item.group !== tab.group ? [item] : next ? [{ ...item, group: next }] : []));
+    }
+  }
+  // Opening or restoring a session transfers its membership to the live tab.
+  useEffect(() => {
+    if (!unopened.length) return;
+    const live = new Set(terminals.map(t => sessionKey(t.connectionId, t.name)));
+    const rest = unopened.filter(item => !live.has(sessionKey(item.connectionId, item.name)));
+    if (rest.length !== unopened.length) setUnopened(rest);
+  }, [terminals, unopened]);
+  useEffect(() => {
+    const remaining = expandedGroups.filter(name => groups.includes(name));
+    if (remaining.length !== expandedGroups.length) setExpandedGroups(remaining);
+  }, [groups, expandedGroups]);
   const connections = useRef(new Map<string, ConnectionInfo>());
   const recoveredLists = useRef(new WeakMap<ConnectionInfo, PersistentSession[]>());
   const takeRecoveredList = useCallback((info: ConnectionInfo) => {
@@ -161,11 +197,16 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   async function attach(input: ConnectInput, info: ConnectionInfo, targets: OpenTerminal[], sessions: PersistentSession[]) {
     const grid = estimateGrid?.();
     const current = (tab: SavedTab) => isCurrentConnection(input.connectionId, info) &&
-      tabs.current.some(t => t.key === tab.key && !t.id);
+      tabs.current.some(t => t.key === tab.key && (!t.id ||
+        (t.ended && targets.some(target => target.key === t.key && target.id === t.id))));
     await restoreTabs(desktop, targets, {
       sessions, grid, active: () => state.current.activeId, current,
-      opened: (tab, result) => setTerminals(items => items.map(t => t.key === tab.key
-        ? { ...t, ...grid, id: result.terminalId, name: result.sessionName, backend: result.backend, local: input.local, restoreError: undefined } : t)),
+      opened: (tab, result) => {
+        const previous = tabs.current.find(t => t.key === tab.key);
+        setTerminals(items => items.map(t => t.key === tab.key
+          ? { ...t, ...grid, id: result.terminalId, ended: false, name: result.sessionName, backend: result.backend, local: input.local, restoreError: undefined } : t));
+        if (previous?.ended && previous.id !== result.terminalId) void desktop.closeTerminal(previous.id).catch(() => {});
+      },
       failed: (tab, error) => {
         connectionLog.record(input, '恢复标签', error);
         setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: error } : t));
@@ -175,7 +216,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
 
   async function retryTab(tab: OpenTerminal) {
     const server = state.current.servers.find(s => s.input.connectionId === tab.connectionId);
-    if (!server?.info || !tabs.current.some(t => t.key === tab.key && t.restoreError)) return;
+    if (!server?.info || !tabs.current.some(t => t.key === tab.key && t.id === tab.id && t.restoreError)) return;
     const { input, info } = server;
     setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: undefined } : t));
     try {
@@ -188,6 +229,25 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: errorMessage(error) } : t));
       }
     }
+  }
+
+  // Two aliases or manual logins can lead to the same verified route.
+  // Only the first live login owns its listeners. Otherwise a second
+  // restore would repeatedly try to bind the same port and revive stops.
+  function forwardingConnection(info: ConnectionInfo) {
+    if (info.serverIdentity) {
+      for (const current of connections.current.values()) {
+        if (current.serverIdentity === info.serverIdentity) return current;
+      }
+    }
+    return info;
+  }
+
+  function restoreForwards(input: ConnectInput, info: ConnectionInfo) {
+    if (input.local || !info.serverIdentity || forwardingConnection(info) !== info) return;
+    const current = () => isCurrentConnection(input.connectionId, info);
+    void portForwardStore.restore(info, () => !current())
+      .catch(error => { if (current()) report('端口转发恢复失败：' + errorMessage(error)); });
   }
 
   function reconnect(input: ConnectInput) {
@@ -205,7 +265,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     const job = new RecoveryJob();
     jobs.current.set(id, job);
     let attempt = 0;
-    setTerminals(items => items.map(t => t.connectionId === id ? { ...t, id: '', restoreError: undefined } : t));
+    setTerminals(items => items.map(t => t.connectionId === id ? { ...t, id: '', ended: false, restoreError: undefined } : t));
     setServers(current => current.map(s => s.input.connectionId === id ? { ...s, info: null } : s));
     const run = async () => {
       if (job.cancelled) return;
@@ -241,10 +301,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       if (job.cancelled) return;
       updateStatus('正在读取会话…');
       connections.current.set(id, info);
-      if (!input.local) {
-        void portForwardStore.restore(id, () => connections.current.get(id) !== info)
-          .catch(error => { if (connections.current.get(id) === info) report(`端口转发恢复失败：${errorMessage(error)}`); });
-      }
+      restoreForwards(input, info);
       let sessions: PersistentSession[] = [];
       let listError = '';
       try { sessions = await desktop.listSessions(id); }
@@ -282,13 +339,23 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       setServers(restoredServers); setTerminals(restoredTabs);
       setSelected(saved.selected);
       updateView(saved.view);
-      setCollapsedGroups(saved.collapsedGroups);
+      setUnopened(saved.unopened ?? []);
+      setExpandedGroups(groupNames([...saved.tabs, ...(saved.unopened ?? [])]).filter(name => !saved.collapsedGroups.includes(name)));
       // Defer until credential listeners are installed, including StrictMode's second mount.
       const snapshot = saved;
       queueMicrotask(() => { if (mounted.current) snapshot.servers.forEach(input => recover(input)); });
     }
     setInitialized(true);
     const off = desktop.onTerminalEvent(event => {
+      if (event.type === 'exit') {
+        // Keep the old xterm readable until a new PTY actually opens. A late
+        // exit from a previous attachment must never close the new one.
+        if (event.terminalId && tabs.current.some(t => t.id === event.terminalId && !t.ended)) {
+          setTerminals(items => items.map(t => t.id === event.terminalId
+            ? { ...t, ended: true, restoreError: '终端已退出，可尝试重新进入原会话。' } : t));
+        }
+        return;
+      }
       if (event.type === 'latency') { setLatency(event.connectionId, event.latencyMs); return; }
       if (event.type !== 'disconnected') return;
       if (!connections.current.has(event.connectionId) && !jobs.current.has(event.connectionId)) return;
@@ -318,9 +385,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         for (const server of state.current.servers) {
           if (cancelled) return;
           const id = server.input.connectionId;
-          if (!server.info || server.input.local || jobs.current.has(id)) continue;
+          if (!server.info?.serverIdentity || server.input.local || jobs.current.has(id)) continue;
           const info = server.info;
-          try { await portForwardStore.restore(id, () => cancelled || !isCurrentConnection(id, info)); }
+          if (forwardingConnection(info) !== info) continue;
+          try { await portForwardStore.restore(info, () => cancelled || !isCurrentConnection(id, info)); }
           catch (error) { if (!cancelled) report(`端口转发恢复失败：${errorMessage(error)}`); }
         }
       } finally { pending = false; }
@@ -334,12 +402,13 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     if (!initialized) return;
     try { localStorage.setItem(workspaceKey, JSON.stringify({ servers: servers.map(s => safeConnection(s.input)),
       tabs: terminals.map(savedTab), selected, active: activeId, layout, view,
-      collapsedGroups: collapsedGroups.filter(group => terminals.some(t => t.group === group)) })); }
+      unopened, expandedGroups, collapsedGroups })); }
     catch { report('工作区保存失败：本地存储不可用。'); }
-  }, [servers, terminals, selected, view, collapsedGroups, initialized]);
+  }, [servers, terminals, selected, view, unopened, expandedGroups, collapsedGroups, initialized]);
 
   function addServer(input: ConnectInput, info: ConnectionInfo, select: boolean) {
     connections.current.set(input.connectionId, info);
+    restoreForwards(input, info);
     setServers(current => [...current, { input: safeConnection(input), info, status: '已连接' }]);
     setSelected(previous => select ? input.connectionId : previous ?? input.connectionId);
   }
@@ -369,13 +438,20 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   }
   async function removeServer(id: string) {
     cancelRecovery(id);
+    setUnopened(old => old.filter(item => item.connectionId !== id));
     setServers(current => current.filter(s => s.input.connectionId !== id));
     removeTabs(new Set(tabs.current.filter(t => t.connectionId === id).map(t => t.key)), id);
     await desktop.disconnect(id);
   }
   function applyPreset(plan: ReturnType<typeof mergePreset>) {
     setTerminals(plan.all);
-    setCollapsedGroups(plan.collapsedGroups);
+    setUnopened(old => {
+      const merged = new Map([...old, ...plan.unopened].map(item => [sessionKey(item.connectionId, item.name), item]));
+      for (const tab of plan.all) merged.delete(sessionKey(tab.connectionId, tab.name));
+      return [...merged.values()];
+    });
+    setExpandedGroups(old => [...old.filter(name => !plan.restoredGroups.includes(name)),
+      ...plan.restoredGroups.filter(name => !plan.collapsedGroups.includes(name))]);
     setSelected(plan.selected);
     updateView(plan.view);
     if (plan.fresh.length) {
@@ -395,6 +471,6 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       });
     }
   }
-  return { undo, undoClose, closeTab, reconnect, view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, geometry, panes: geometry.boxes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
-    collapsedGroups, setCollapsedGroups, takeRecoveredList, isCurrentConnection, setSessionError, addServer, removeServer, recover, retryTab };
+  return { undo, undoClose, closeTab, reconnect, forwardingConnection, view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, geometry, panes: geometry.boxes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
+    members, groups, unopened, collapsedGroups, groupFor, toggleGroup, assignGroup, editTab, takeRecoveredList, isCurrentConnection, setSessionError, addServer, removeServer, recover, retryTab };
 }

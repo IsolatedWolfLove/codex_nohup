@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupTabs, readWorkspace, reconnectDelay, safeConnection, savedTab, suggestSessionName, tabDescription, tabLabel, updateTab, type SavedTab } from './workspace';
+import { assignSessions, groupTabs, newSessionName, readWorkspace, reconnectDelay, safeConnection, savedTab, suggestSessionName, tabDescription, tabLabel, updateTab, type SavedTab } from './workspace';
 import type { ConnectInput } from '../../shared/contracts';
 
 const input: ConnectInput = { connectionId: 'server-a', host: 'example.com', port: 22, username: 'user', authMethod: 'privateKey', privateKeyPath: '/keys/work', password: 'secret-password', passphrase: 'secret-passphrase' };
@@ -120,4 +120,44 @@ it('collapses duplicate restored session tabs but keeps different servers separa
 it('picks an unused session name even with gaps and duplicate entries', () => {
   expect(suggestSessionName([])).toBe('nohop-work');
   expect(suggestSessionName(['nohop-work', 'nohop-work-2', 'nohop-work-2', 'nohop-work-4'])).toBe('nohop-work-3');
+});
+
+it('checks duplicates using the actual tmux name and never silently trims long Unicode names', () => {
+  expect(newSessionName('训练', 'tmux').name).toBe('训练');
+  expect(newSessionName('评估', 'tmux').name).toBe('评估');
+  expect(newSessionName('训练.v1', 'tmux')).toEqual({ name: '训练_v1', changed: true, error: '' });
+  expect(newSessionName('训练.v1', 'screen').name).toBe('训练.v1');
+  expect(newSessionName('名'.repeat(60), 'tmux').error).toBe('');
+  expect(newSessionName('名'.repeat(61), 'tmux').error).toBeTruthy();
+});
+
+describe('conversation groups', () => {
+  const live: SavedTab & { id: string } = { key: 'one', connectionId: input.connectionId, name: 'work', cwd: '/', id: 'pty', label: '训练' };
+  const other = { ...live, key: 'two', connectionId: 'other' };
+  it('groups open and unopened sessions without changing PTYs or identically named sessions on another server', () => {
+    const result = assignSessions([live, other], [], input.connectionId, ['work', 'logs', 'logs'], ' 项目 A ');
+    expect(result.tabs[0]).toEqual({ ...live, group: '项目 A' });
+    expect(result.tabs[1]).toBe(other);
+    expect(result.unopened).toEqual([{ connectionId: input.connectionId, name: 'logs', group: '项目 A' }]);
+    const moved = assignSessions(result.tabs, result.unopened, input.connectionId, ['logs'], '新项目');
+    expect(moved.unopened).toHaveLength(1);
+    expect(moved.unopened[0].group).toBe('新项目');
+    const removed = assignSessions(moved.tabs, moved.unopened, input.connectionId, ['work', 'logs'], ' ');
+    expect(removed.unopened).toEqual([]);
+    expect(removed.tabs[0].group).toBeUndefined();
+  });
+  it('defaults to folded and persists explicit expansion, ignoring unrelated metadata and stale memberships', () => {
+    const saved = { servers: [input], tabs: [{ ...live, group: '训练' }], unopened: [
+      { connectionId: input.connectionId, name: 'logs', group: '实验', password: 'ignored' },
+      { connectionId: 'foreign', name: 'logs', group: '旧主机' },
+      { connectionId: input.connectionId, name: live.name, group: '重复' },
+    ] };
+    const state = readWorkspace(JSON.stringify(saved))!;
+    expect(state.collapsedGroups).toEqual(['训练', '实验']);
+    const legacy = JSON.stringify({ ...saved, collapsedGroups: [] });
+    expect(readWorkspace(legacy)?.collapsedGroups).toEqual(['训练', '实验']);
+    expect(readWorkspace(legacy, true)?.collapsedGroups).toEqual([]);
+    expect(state.unopened).toEqual([{ connectionId: input.connectionId, name: 'logs', group: '实验' }]);
+    expect(readWorkspace(JSON.stringify({ ...saved, expandedGroups: ['实验', '已删除'] }))?.collapsedGroups).toEqual(['训练']);
+  });
 });

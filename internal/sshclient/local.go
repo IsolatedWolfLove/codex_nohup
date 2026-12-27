@@ -78,7 +78,7 @@ func (c *Client) connectLocal() (ConnectionInfo, error) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return ConnectionInfo{}, errors.New("当前平台暂不支持本机终端")
 	}
-	conn := &connection{local: true, done: make(chan struct{}), info: ConnectionInfo{Platform: runtime.GOOS, Host: "本机", Backend: "local"}}
+	conn := &connection{local: true, done: make(chan struct{}), info: ConnectionInfo{InstanceID: c.instanceID, Platform: runtime.GOOS, Host: "本机", Backend: "local"}}
 	if runtime.GOOS == "linux" {
 		result, err := execConnectionCommand(conn, supportProbe)
 		if err != nil {
@@ -93,7 +93,7 @@ func (c *Client) connectLocal() (ConnectionInfo, error) {
 }
 
 func (c *Client) openLocalSession(conn *connection, input CreateSessionInput) (TerminalOpened, error) {
-	name := normalizeName(input.Name)
+	name := input.Name
 	if conn.info.Backend == "local" {
 		// Native Windows consoles survive closing a tab while this app stays open.
 		c.mu.Lock()

@@ -153,7 +153,7 @@ export function ConfigEditor({ original, close, saved }: { original: string; clo
     if (busy || !changed || discard) return;
     setBusy(true);
     try {
-      await desktop.saveSSHConfig(draft);
+      await desktop.saveSSHConfig(draft, original);
       saved();
     } catch (err) { setError(errorMessage(err)); setBusy(false); }
   }

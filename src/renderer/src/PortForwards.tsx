@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Network, Plus, RefreshCw, Square } from 'lucide-react';
-import type { PortForwardInput } from '../../shared/contracts';
+import type { ConnectionInfo, PortForwardInput } from '../../shared/contracts';
 import type { SavedForward } from './persistent-forwards';
 import { portForwardStore } from './port-forward-store';
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 function address(host: string, port: number) { return `${host.includes(':') ? `[${host}]` : host}:${port}`; }
 
-export function PortForwards({ connectionId, serverName, onBack }: { connectionId: string; serverName: string; onBack: () => void }) {
+export function PortForwards({ info, serverName, onBack }: { info: ConnectionInfo; serverName: string; onBack: () => void }) {
   const [input, setInput] = useState<PortForwardInput>({ direction: 'local', listenHost: '127.0.0.1', listenPort: 8080, targetHost: '127.0.0.1', targetPort: 80 });
   const [forwards, setForwards] = useState<SavedForward[]>([]);
   const [loading, setLoading] = useState(true);
@@ -22,7 +22,7 @@ export function PortForwards({ connectionId, serverName, onBack }: { connectionI
   async function load() {
     const request = ++generation.current;
     try {
-      const result = await portForwardStore.list(connectionId);
+      const result = await portForwardStore.list(info);
       if (mounted.current && request === generation.current) { setForwards(result); setLoadError(''); }
     } catch (error) {
       if (mounted.current && request === generation.current) setLoadError(message(error));
@@ -33,7 +33,7 @@ export function PortForwards({ connectionId, serverName, onBack }: { connectionI
     void load();
     const timer = window.setInterval(() => { if (!operation.current) void load(); }, 3000);
     return () => { mounted.current = false; generation.current++; window.clearInterval(timer); };
-  }, [connectionId]);
+  }, [info]);
 
   async function change(action: () => Promise<unknown>, success: string) {
     if (operation.current) return;
@@ -51,10 +51,10 @@ export function PortForwards({ connectionId, serverName, onBack }: { connectionI
   return <main className="files-page">
     <header className="files-header">
       <button onClick={onBack}><ArrowLeft size={17} />返回终端</button>
-      <div><h1>端口转发</h1><small>{serverName}</small></div>
+      <div><h1>端口转发</h1><small>{serverName} · {info.host}</small></div>
     </header>
     <section className="files-content forwards-content" aria-label="SSH 端口转发">
-      <form className="forward-form" onSubmit={event => { event.preventDefault(); void change(() => portForwardStore.start(connectionId, input), '转发规则已保存，转发已启动'); }}>
+      <form className="forward-form" onSubmit={event => { event.preventDefault(); void change(() => portForwardStore.start(info, input), '转发规则已保存，转发已启动'); }}>
         <h2><Network size={19} />新建 TCP 转发</h2>
         <label>转发方式<select value={input.direction} disabled={busy} onChange={event => setInput({ ...input, direction: event.target.value as PortForwardInput['direction'] })}>
           <option value="local">本地转发（本机 → 服务器网络）</option>
@@ -80,14 +80,14 @@ export function PortForwards({ connectionId, serverName, onBack }: { connectionI
       <p className="files-status" role="status">{loading ? '正在读取转发列表…' : status || '监听成功后，访问监听地址即可使用转发。'}</p>
       <div className="files-list" aria-busy={loading}>
         {forwards.map(forward => <div className="forward-row" key={forward.id}>
-          <div><span className="forward-kind">{forward.direction === 'local' ? '本地转发' : '远程转发'}</span><small>{forward.running ? '监听中 · 已保存' : forward.lastError ? '恢复失败 · 将自动重试' : '等待连接恢复'}</small></div>
+          <div><span className="forward-kind">{forward.direction === 'local' ? '本地转发' : '远程转发'}</span><small>{forward.legacy ? '旧规则 · 请核对服务器' : forward.running ? '监听中 · 已保存' : forward.lastError ? '恢复失败 · 将自动重试' : '等待连接恢复'}</small></div>
           <div className="forward-route"><code>{address(forward.listenHost, forward.listenPort)}</code><ArrowRight size={16} /><code>{address(forward.targetHost, forward.targetPort)}</code>
             <small>{forward.direction === 'local' ? '本机 → 服务器网络' : '服务器 → 本机网络'}</small>
             {forward.lastError && <p className="message" role="alert">最近一次失败：{forward.lastError}</p>}
           </div>
           <div className="forward-actions">
-            {!forward.running && <button disabled={busy} onClick={() => void change(() => portForwardStore.start(connectionId, forward), '转发已恢复')}><RefreshCw size={14} />重试</button>}
-            <button disabled={busy} aria-label={`停止 ${address(forward.listenHost, forward.listenPort)} 转发`} onClick={() => void change(() => portForwardStore.stop(connectionId, forward.id), '转发已停止，保存的规则已移除')}><Square size={14} />停止</button>
+            {!forward.running && <button disabled={busy} onClick={() => void change(() => portForwardStore.start(info, forward), '转发已恢复')}><RefreshCw size={14} />{forward.legacy ? '确认并启用' : '重试'}</button>}
+            <button disabled={busy} aria-label={`停止 ${address(forward.listenHost, forward.listenPort)} 转发`} onClick={() => void change(() => portForwardStore.stop(info, forward.id), '转发已停止，保存的规则已移除')}><Square size={14} />{forward.legacy ? '移除' : '停止'}</button>
           </div>
         </div>)}
         {!loading && forwards.length === 0 && <p className="empty">还没有保存的转发，请在上方创建。</p>}

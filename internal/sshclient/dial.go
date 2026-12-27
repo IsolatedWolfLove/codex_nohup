@@ -38,9 +38,7 @@ func (c *Client) dialChain(ctx context.Context, conn *connection, input ConnectI
 			Identity: input.ProxyJumpKey, Identities: input.ProxyJumpKeys,
 		}}
 	}
-	if len(jumps) > 0 {
-		conn.fileRoute = make([]filePeer, 0, len(jumps)+1)
-	}
+	conn.fileRoute = make([]filePeer, 0, len(jumps)+1)
 	id, total := input.ConnectionID, len(jumps)
 	forHop := func(hop int) func(string) {
 		return func(phase string) {
@@ -171,9 +169,7 @@ func (c *Client) dialSSH(ctx context.Context, conn *connection, input ConnectInp
 	}
 	stop := context.AfterFunc(ctx, func() { _ = transport.Close() })
 	config := c.sshClientConfig(ctx, input, auths)
-	if conn.fileRoute != nil {
-		conn.recordFilePeer(config)
-	}
+	conn.recordFilePeer(config)
 	// Only the initial exchange advances the UI. Later rekeys must still
 	// invoke the original verifier, including any file-route checks.
 	verify := config.HostKeyCallback

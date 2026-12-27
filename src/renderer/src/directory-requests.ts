@@ -32,8 +32,9 @@ function cancel(key: string, item: Pending) {
 }
 
 export function invalidateDirectories(connectionId: string) {
-  homes.delete(connectionId);
-  for (const [key, item] of pending) if (item.connectionId === connectionId) cancel(key, item);
+  const matches = (id: string) => id === connectionId || id.startsWith(connectionId + ':');
+  for (const id of homes.keys()) if (matches(id)) homes.delete(id);
+  for (const [key, item] of pending) if (matches(item.connectionId)) cancel(key, item);
 }
 
 // Only share in-flight reads. Explicit refreshes must see subsequent changes.

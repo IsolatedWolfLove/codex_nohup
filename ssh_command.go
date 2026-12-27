@@ -226,5 +226,5 @@ func (a *App) AddSSHHost(alias, command string) error {
 	if err != nil {
 		return err
 	}
-	return a.SaveSSHConfig(updated)
+	return a.SaveSSHConfig(updated, content)
 }

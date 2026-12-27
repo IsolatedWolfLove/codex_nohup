@@ -22,10 +22,12 @@ import (
 )
 
 func TestShellCommands(t *testing.T) {
-	if normalizeName(" train/run'; reboot ") != "train-run-reboot" {
-		t.Fatal("unsafe name")
+	for _, invalid := range []string{" train/run'; reboot ", "bad'; touch /tmp/x", "train.v1", ":", "-name", "", strings.Repeat("名", 61)} {
+		if cmd, err := attachCommand("tmux", invalid, ""); err == nil || cmd != "" {
+			t.Fatalf("accepted invalid new name: %q", invalid)
+		}
 	}
-	cmd, err := attachCommand("tmux", "bad'; touch /tmp/x", "/data/a'b")
+	cmd, err := attachCommand("tmux", "训练_1", "/data/a'b")
 	if err != nil || strings.Contains(cmd, "'; touch /tmp/x") || !strings.Contains(cmd, `-c '/data/a'\''b'`) {
 		t.Fatal(cmd, err)
 	}
@@ -586,5 +588,23 @@ func TestWindowHandoffReplaysHistoryAndBufferedOutput(t *testing.T) {
 	}
 	if !events[0].Replay || events[1].Replay {
 		t.Fatal("window replay must be distinguishable from live clipboard requests")
+	}
+}
+
+func TestSessionNamesDoNotCollide(t *testing.T) {
+	for _, name := range []string{"训练", "评估", "训练_2", strings.Repeat("模", 60)} {
+		command, err := sessionCommand("tmux", name, "", false)
+		if err != nil || !strings.Contains(command, "-s "+quoteSh(name)) || !strings.Contains(command, "-t "+quoteSh("="+name)) {
+			t.Fatal(name, command, err)
+		}
+	}
+	for _, name := range []string{"训练 评估", "all's well", strings.Repeat("x", 80)} {
+		command, err := sessionCommand("tmux", name, "", true)
+		if err != nil || !strings.HasSuffix(command, quoteSh("="+name)) {
+			t.Fatal(command, err)
+		}
+	}
+	if _, err := sessionCommand("screen", "train.v1", "", false); err != nil {
+		t.Fatal(err)
 	}
 }

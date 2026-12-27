@@ -103,7 +103,7 @@ func (c *Client) installAgent(conn *connection, remote string, winCmd, createDir
 
 func buildAgentCmd(path string, winCmd bool, args ...string) string {
 	if winCmd {
-		// All agent arguments under winCmd are safe ASCII flags/names or base64 (--cwd-b64).
+		// All agent arguments under winCmd are validated names, ASCII flags or base64 (--cwd-b64).
 		return `"` + path + `" ` + strings.Join(args, " ")
 	}
 	quoted := make([]string, len(args))

@@ -21,6 +21,7 @@ type App struct {
 	ctx          context.Context
 	clientsMu    sync.Mutex
 	clients      map[string]*sshclient.Client
+	configMu     sync.Mutex
 	credentialMu sync.Mutex
 	credentials  map[string]chan credentialResponse
 	downloadsMu  sync.Mutex
@@ -45,7 +46,8 @@ func (a *App) startup(ctx context.Context) {
 	a.clients = map[string]*sshclient.Client{}
 }
 func (a *App) newClient(id string) *sshclient.Client {
-	return sshclient.NewWithAuth(func(event sshclient.TerminalEvent) {
+	var c *sshclient.Client
+	c = sshclient.NewWithAuth(func(event sshclient.TerminalEvent) {
 		event.ConnectionID = id
 		if event.TerminalID != "" {
 			event.TerminalID = id + ":" + event.TerminalID
@@ -53,7 +55,17 @@ func (a *App) newClient(id string) *sshclient.Client {
 		if event.Type == "exit" && event.TerminalID != "" {
 			a.clearAttachments(event.TerminalID)
 		}
-		a.emit("terminal:event", event)
+		a.clientsMu.Lock()
+		current := a.clients[id] == c
+		if current && event.Type == "disconnected" {
+			delete(a.clients, id)
+			// The SSH monitor still holds the client lock while emitting.
+			go c.Disconnect()
+		}
+		a.clientsMu.Unlock()
+		if current {
+			a.emit("terminal:event", event)
+		}
 	}, windowsAgent,
 		func(ctx context.Context, host string, remoteAddr net.Addr, key ssh.PublicKey) error {
 			base, err := os.UserConfigDir()
@@ -65,6 +77,7 @@ func (a *App) newClient(id string) *sshclient.Client {
 				return err == nil
 			})(host, remoteAddr, key)
 		}, a.requestCredential, func(url string) { a.openURL(url); a.emit("auth:url", url) })
+	return c
 }
 func (a *App) requestCredential(ctx context.Context, kind, prompt string, secret bool) (string, error) {
 	req := credentialRequest{ID: uuid.NewString(), Kind: kind, Prompt: prompt, Secret: secret}
@@ -159,28 +172,60 @@ func (a *App) Connect(input sshclient.ConnectInput) (sshclient.ConnectionInfo, e
 	if id == "" || strings.Contains(id, ":") {
 		return sshclient.ConnectionInfo{}, errors.New("无效连接 ID")
 	}
+	// One client per login. An operation which captured the previous client
+	// can finish on that transport or fail, never run on its replacement.
+	c := a.newClient(id)
 	a.clientsMu.Lock()
-	c := a.clients[id]
-	if c == nil {
-		c = a.newClient(id)
-		a.clients[id] = c
+	previous := a.clients[id]
+	a.clients[id] = c
+	a.clientsMu.Unlock()
+	if previous != nil {
+		previous.Disconnect()
+	}
+	if current, _ := a.client(id); current != c {
+		return sshclient.ConnectionInfo{}, context.Canceled
+	}
+	info, err := c.ConnectWithProgress(input, func(progress sshclient.ConnectionProgress) {
+		if current, _ := a.client(id); current == c {
+			a.emit("connection:progress", progress)
+		}
+	})
+	a.clientsMu.Lock()
+	current := a.clients[id] == c
+	if current && err != nil {
+		delete(a.clients, id)
 	}
 	a.clientsMu.Unlock()
-	info, err := c.ConnectWithProgress(input, func(progress sshclient.ConnectionProgress) {
-		a.emit("connection:progress", progress)
-	})
+	if !current {
+		c.Disconnect()
+		return sshclient.ConnectionInfo{}, context.Canceled
+	}
 	info.ConnectionID = id
 	return info, err
 }
 func (a *App) client(id string) (*sshclient.Client, error) {
 	a.clientsMu.Lock()
 	defer a.clientsMu.Unlock()
+	id, instance, scoped := strings.Cut(id, ":")
 	c := a.clients[id]
+	if scoped && (c == nil || instance == "" || c.InstanceID() != instance) {
+		return nil, errors.New("连接已更换，请重新打开页面")
+	}
 	if c == nil {
 		return nil, errors.New("连接不存在")
 	}
 	return c, nil
 }
+
+// A stale or older page must never mutate files or listeners using a
+// workspace ID alone. Only the handle issued at login is valid for writes.
+func (a *App) boundClient(id string) (*sshclient.Client, error) {
+	if !strings.Contains(id, ":") {
+		return nil, errors.New("缺少登录标识，请重新打开页面")
+	}
+	return a.client(id)
+}
+
 func (a *App) terminalClient(id string) (*sshclient.Client, string, error) {
 	connectionID, terminalID, ok := strings.Cut(id, ":")
 	if !ok {
@@ -190,7 +235,11 @@ func (a *App) terminalClient(id string) (*sshclient.Client, string, error) {
 	return c, terminalID, err
 }
 func (a *App) Disconnect(id string) {
-	if c, err := a.client(id); err == nil {
+	a.clientsMu.Lock()
+	c := a.clients[id]
+	delete(a.clients, id)
+	a.clientsMu.Unlock()
+	if c != nil {
 		c.Disconnect()
 	}
 }
@@ -213,7 +262,7 @@ func (a *App) OpenSession(input sshclient.CreateSessionInput) (sshclient.Termina
 	return opened, err
 }
 func (a *App) KillSession(connectionID, name string) error {
-	c, err := a.client(connectionID)
+	c, err := a.boundClient(connectionID)
 	if err != nil {
 		return err
 	}
@@ -368,7 +417,7 @@ func (a *App) FileMetadata(id, remote string) (sshclient.RemoteFile, error) {
 }
 
 func (a *App) SaveTextFile(id, remote, version, text string) (string, error) {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return "", err
 	}
@@ -401,14 +450,14 @@ func (a *App) StopResources(id, key string) {
 	}
 }
 func (a *App) StartPortForward(id string, input sshclient.PortForwardInput) (sshclient.PortForward, error) {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return sshclient.PortForward{}, err
 	}
 	return c.StartPortForward(input)
 }
 func (a *App) StopPortForward(connectionID, id string) error {
-	c, err := a.client(connectionID)
+	c, err := a.boundClient(connectionID)
 	if err != nil {
 		return err
 	}

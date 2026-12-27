@@ -3,12 +3,12 @@ import { ArrowDownToLine, ArrowUpFromLine, ArrowUpDown, Check, CircleAlert, Cloc
 import { desktop } from './desktop-api';
 import { Dialog } from './TerminalTools';
 import { bytes, DownloadStatus } from './DownloadStatus';
-import { TransferQueue, transferName, inProgress, maxTransfers, type TransferMode, type Transfer, type TransferServer } from './transfers';
+import { sameServer, transferHandle, TransferQueue, transferName, inProgress, maxTransfers, type TransferMode, type Transfer, type TransferServer } from './transfers';
 import type { ServerConnection } from './use-workspace';
 
 export function transferServer(server: ServerConnection): TransferServer {
   const { connectionId, alias, host, port, username } = server.input;
-  return { id: connectionId, name: alias || host, scope: JSON.stringify([alias || '', server.info?.host || host, port, username]) };
+  return { id: connectionId, instanceId: server.info?.instanceId, identity: server.info?.serverIdentity, name: alias || host, scope: JSON.stringify([alias || '', server.info?.host || host, port, username]) };
 }
 
 const modeKey = (server: TransferServer) => 'nohop.transferMode.' + server.scope;
@@ -28,7 +28,7 @@ function TransferPolicy({ server, queue }: { server: TransferServer; queue: Tran
   async function change(next: TransferMode) {
     setChanging(true); setError('');
     try {
-      await desktop.setTransferMode(server.id, next);
+      await desktop.setTransferMode(transferHandle(server), next);
       queue.setMode(server, next);
       setMode(next);
       try { localStorage.setItem(modeKey(server), next); }
@@ -55,11 +55,11 @@ export function useTransfers(servers: ServerConnection[]) {
     const online = servers.filter(s => s.info && !s.input.local).map(transferServer);
     const previous = queue.onlineServers();
     for (const server of online) {
-      if (previous.some(s => s.id === server.id && s.scope === server.scope)) continue;
+      if (previous.some(s => transferHandle(s) === transferHandle(server) && s.scope === server.scope)) continue;
       const mode = readMode(server);
       queue.setMode(server, mode);
-      if (mode !== 'auto') void desktop.setTransferMode(server.id, mode).catch(() => {
-        if (queue.onlineServers().some(s => s.id === server.id && s.scope === server.scope)) {
+      if (mode !== 'auto') void desktop.setTransferMode(transferHandle(server), mode).catch(() => {
+        if (queue.onlineServers().some(s => transferHandle(s) === transferHandle(server) && s.scope === server.scope)) {
           queue.setMode(server, 'auto');
           queue.warn('传输策略恢复失败，当前连接使用自动调节');
         }
@@ -88,9 +88,9 @@ export function TransferButton({ queue, open, pendingOnly }: ButtonProps & { pen
   </button>;
 }
 
-export function FileTransferSummary({ queue, open, id }: ButtonProps & { id: string }) {
+export function FileTransferSummary({ queue, open, server }: ButtonProps & { server: TransferServer }) {
   const tasks = useSyncExternalStore(queue.subscribe, queue.snapshot);
-  const pending = tasks.filter(task => task.server.id === id && task.state !== 'done');
+  const pending = tasks.filter(task => task.server.id === server.id && sameServer(server, task.server) && task.state !== 'done');
   if (!pending.length) return <button className="transfer-summary empty-summary" onClick={open}>
     <ArrowUpDown size={16}/><span>可连续下载多个文件，也可勾选后批量下载</span><strong>传输中心</strong>
   </button>;
@@ -112,11 +112,11 @@ const states = { queued: '排队中', running: '传输中', cancelling: '正在�
   ready: '待保存', saving: '正在保存', discarding: '正在移除', done: '已完成' };
 
 // Subscribe only to this row, so progress on other files does not redraw the directory.
-export function DownloadAction({ queue, open, id, file, busy, start }: ButtonProps & {
-  id: string; file: { path: string; name: string; isDir: boolean }; busy: boolean; start: () => void;
+export function DownloadAction({ queue, open, server, file, busy, start }: ButtonProps & {
+  server: TransferServer; file: { path: string; name: string; isDir: boolean }; busy: boolean; start: () => void;
 }) {
   const task = useSyncExternalStore(queue.subscribe, () => queue.snapshot().find(t =>
-    t.server.id === id && t.kind !== 'upload' && t.state !== 'done' && t.path === file.path));
+    t.server.id === server.id && sameServer(server, t.server) && t.kind !== 'upload' && t.state !== 'done' && t.path === file.path));
   const ready = task?.state === 'ready';
   const progress = task?.state === 'running' && task.progress;
   const percent = progress && progress.total ? Math.floor(100 * (progress.transferred ?? 0) / progress.total) + '%' : '';

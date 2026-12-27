@@ -53,11 +53,12 @@ interface TerminalViewProps {
   onFocus: () => void;
   onToggleFocus?: () => void;
   onFile?: FileAction;
+  onRetry?: () => void;
 }
 
 export function TerminalView({
   item, server, scope, active, focused, fontSize = 14, lowLatency = true,
-  renderer = 'auto', predictionEnabled, onFocus, onFile, onToggleFocus,
+  renderer = 'auto', predictionEnabled, onFocus, onFile, onToggleFocus, onRetry,
 }: TerminalViewProps) {
   const { light, glassActive, oled } = useTerminalAppearance();
   // Let xterm draw the glyphs over a static backing in both DOM and WebGL.
@@ -75,11 +76,14 @@ export function TerminalView({
   const activeRef = useRef(active);
   activeRef.current = active;
   const [scrollState, setScrollState] = useState<TerminalScrollState>({ lines: 0, position: 0, rows: 24 });
+  const [viewRevision, setViewRevision] = useState(0);
+  const [outputError, setOutputError] = useState('');
+  const automaticReplay = useRef(true);
   const [scrollError, setScrollError] = useState('');
   const [inputReady, setInputReady] = useState(false);
   const resetPrediction = useCallback(() => prediction.current?.reset(true), []);
   const { imageProgress, imageNotice, cancelImage, uploadImage, insert } =
-    useTerminalAttachments(item, active, terminal, resetPrediction);
+    useTerminalAttachments(item, active && !item.ended, terminal, resetPrediction);
   const clipboard = useTerminalClipboard(item, server, scope, focused, terminal, resetPrediction, uploadImage, onFile);
 
   useEffect(() => {
@@ -158,7 +162,18 @@ export function TerminalView({
           complete();
         });
       } else predictor.write(data, complete);
-    }, through => desktop.ackTerminal(item.id, view, through), error => setScrollError(errorMessage(error)));
+    }, through => desktop.ackTerminal(item.id, view, through), error => {
+      if (disposed || closed.current) return;
+      closed.current = true;
+      predictor.stop();
+      setInputReady(false);
+      // A fresh view replays retained history from the same PTY. Never
+      // reconnect SSH, start another process or resend keyboard input.
+      if (automaticReplay.current) {
+        automaticReplay.current = false;
+        setViewRevision(n => n + 1);
+      } else setOutputError(errorMessage(error));
+    });
     const unsubscribe = desktop.onTerminalEvent((event: TerminalEvent) => {
       if (event.type === 'disconnected' && event.connectionId === item.connectionId) { closed.current = true; alerts.stop(); copyEvents.stop(); predictor.stop(); return; }
       if (event.terminalId !== item.id) return;
@@ -190,11 +205,11 @@ export function TerminalView({
       rendererControl.dispose(); graphics.current = null;
       unsubscribe(); output.dispose(); predictor.dispose(); prediction.current = null; instance.dispose(); terminal.current = null; fit.current = null;
     };
-  }, [item.id, item.backend, clipboard.bind]);
+  }, [item.id, item.backend, clipboard.bind, viewRevision]);
 
   useEffect(() => {
     prediction.current?.setEnabled(predictionEnabled && active);
-  }, [predictionEnabled, active, item.id, item.backend]);
+  }, [predictionEnabled, active, item.id, item.backend, viewRevision]);
 
   useEffect(() => {
     const instance = terminal.current;
@@ -216,9 +231,9 @@ export function TerminalView({
     scrolling.current?.visibilityChanged();
     if (active) fit.current?.();
     if (focused) terminal.current?.focus();
-  }, [active, focused, renderer, item.id]);
+  }, [active, focused, renderer, item.id, viewRevision]);
   return <div className={`terminal-host ${active ? 'active' : ''}${scrollState.lines ? ' has-history' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
-    <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target
+    <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target={item.ended ? undefined : true}
       onDoubleClick={e => {
         const t = terminal.current;
         if (!onToggleFocus || !t || e.button !== 0 || t.modes.mouseTrackingMode !== 'none' || t.buffer.active.type === 'alternate') return;
@@ -228,8 +243,8 @@ export function TerminalView({
         }
       }}
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
-    {import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
-    {active && <MobileKeys draft={draft} target={server + ' · ' + tabDescription(item)}
+    {!item.ended && import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
+    {active && !item.ended && <MobileKeys draft={draft} target={server + ' · ' + tabDescription(item)}
       submit={(value, enter) => {
         const instance = terminal.current;
         if (!instance || !activeRef.current || !focused || closed.current) return false;
@@ -259,7 +274,15 @@ export function TerminalView({
       <span>{imageProgress || imageNotice}</span>
       {imageProgress && <button type="button" className="secondary" onClick={cancelImage}>取消</button>}
     </div></div>}
-    {scrollError && <div className="terminal-scroll-error" role="status">{scrollError}</div>}
+    {item.ended && onRetry && <div className="terminal-scroll-error" role="status">
+      {item.restoreError || '正在检查原会话…'} <button type="button" className="secondary" disabled={!item.restoreError} onClick={onRetry}>重新进入</button>
+    </div>}
+    {!item.ended && outputError && <div className="terminal-scroll-error" role="alert">
+      {outputError} <button type="button" className="secondary" onClick={() => {
+        setOutputError(''); setViewRevision(n => n + 1);
+      }}>重新同步输出</button>
+    </div>}
+    {!item.ended && !outputError && scrollError && <div className="terminal-scroll-error" role="status">{scrollError}</div>}
     {clipboard.ui}
   </div>;
 }

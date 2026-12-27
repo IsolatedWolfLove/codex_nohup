@@ -1,14 +1,16 @@
 import type { ReactNode } from 'react';
-import { LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
+import { FolderPlus, LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession, SessionBackend } from '../../shared/contracts';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
 import { Latency } from './LatencyIndicator';
-import { tabLabel } from './workspace';
+import { groupTabs, tabLabel } from './workspace';
+import { GroupButton, type Conversation } from './TabEditor';
 
 interface SidebarProps {
   progress?: ReactNode;
   servers: ServerConnection[];
-  sessions: PersistentSession[];
+  sessions: (PersistentSession & Conversation)[];
+  grouping?: { collapsed: string[]; toggle: (name: string) => void; edit: () => void };
   terminals: OpenTerminal[];
   selected: string | null;
   activeName?: string;
@@ -30,7 +32,7 @@ interface SidebarProps {
 
 export function WorkspaceSidebar({ progress, servers, sessions, terminals, selected, activeName, backend,
   local, refreshing, canCreate, inert, selectServer, close, onConnect, disconnect, retry, refresh,
-  create, open, kill }: SidebarProps) {
+  create, open, kill, grouping }: SidebarProps) {
   const tabsByName = new Map(terminals.filter(t => t.connectionId === selected).map(t => [t.name, t]));
   return <aside inert={inert || undefined}>
     <header className="side-heading">
@@ -52,17 +54,28 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, selec
     })}</div>
     <div className="session-heading">
       <h2>{local ? '本机会话' : '远端会话'} <span className="count">{sessions.length}</span></h2>
+      {grouping && <button className="session-group-edit" title="对话分组" aria-label="对话分组"
+        disabled={!sessions.length || !backend || refreshing} onClick={grouping.edit}><FolderPlus size={15}/>分组</button>}
       <button className="icon" title="刷新会话" aria-label="刷新会话" disabled={!backend || refreshing} onClick={refresh}><RefreshCw className={refreshing ? 'spin' : ''} size={15}/></button>
     </div>
     {backend === 'none' && <p className="backend-warning">未安装 tmux 或 screen，请安装后重新连接。</p>}
-    <div className="session-list">{sessions.map(session => {
-      const current = activeName === session.name;
-      const tab = tabsByName.get(session.name);
-      return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>
-        <button className="row-main" aria-current={current} onClick={() => open(session.name)}>
-          <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong><small>{tab?.group && tab.group + ' · '}{tab?.label && session.name + ' · '}{session.attached ? '已连接' : '可恢复'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small></span>
-        </button>
-        <button className="icon danger" title="终止会话和其中的进程" aria-label={`终止会话 ${session.name}`} onClick={() => void kill(session.name)}><Trash2 size={15}/></button>
+    <div className="session-list">{groupTabs(sessions).map(({ name, items }) => {
+      const folded = !!name && !!grouping?.collapsed.includes(name);
+      const current = items.find(s => s.name === activeName);
+      return <div key={name ? 'group:' + name : 'single:' + items[0].name} className={name ? 'session-group' : undefined}>
+        {name && grouping && <GroupButton name={name} count={items.length} collapsed={folded}
+          current={folded && current ? current.label || current.name : undefined} waiting={folded && items.some(s => s.waiting)}
+          toggle={() => grouping.toggle(name)}/>}
+        {!folded && items.map(session => {
+          const current = activeName === session.name;
+          const tab = tabsByName.get(session.name);
+          return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>
+            <button className="row-main" aria-current={current} onClick={() => open(session.name)}>
+              <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong><small>{tab?.label && session.name + ' · '}{session.attached ? '已连接' : '可恢复'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small></span>
+            </button>
+            <button className="icon danger" title="终止会话和其中的进程" aria-label={`终止会话 ${session.name}`} onClick={() => void kill(session.name)}><Trash2 size={15}/></button>
+          </div>;
+        })}
       </div>;
     })}{!sessions.length && <p className="empty">{refreshing ? '正在读取会话…' : '还没有持久会话'}</p>}</div>
     <footer>

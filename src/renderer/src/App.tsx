@@ -10,8 +10,8 @@ import { CredentialPrompt } from './CredentialPrompt';
 import { dropPane, type PaneBox } from './panes';
 import { SessionList, SessionSwitcher, WorkspaceStart } from './SessionSwitcher';
 import { Dialog, TerminalTools } from './TerminalTools';
-import { groupTabs, serverKey, suggestSessionName, tabDescription, tabLabel, updateTab } from './workspace';
-import { TabEditor, GroupButton } from './TabEditor';
+import { groupName, groupTabs, serverKey, newSessionName, suggestSessionName, tabDescription, tabLabel } from './workspace';
+import { ConversationGroups, GroupPicker, TabEditor, GroupButton } from './TabEditor';
 import { useUpdates } from './Updates';
 import { TerminalTab } from './TerminalTab';
 import { ActivityIcon, ActivityPanel } from './ActivityPanel';
@@ -23,6 +23,8 @@ import { sessionDirectory } from './path-completion';
 import { homePath } from './directory-requests';
 import { deferred } from './Deferred';
 import type { StudioPage } from './WorkspaceStudio';
+import { connectionHandle } from './connection-handle';
+import { transferHandle } from './transfers';
 import type { FileLocation } from './FileBrowser';
 import { FilePage } from './FilePage';
 import { TransferButton, TransferCenter, transferServer, useTransfers } from './TransferCenter';
@@ -35,7 +37,7 @@ import { useTerminalSettings } from './use-terminal-settings';
 import { estimateTerminalGrid } from './terminal-layout';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpRight, Ellipsis, LayoutGrid, Maximize, Minimize, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
-import type { ConnectInput, PersistentSession } from '../../shared/contracts';
+import type { ConnectInput, ConnectionInfo, PersistentSession } from '../../shared/contracts';
 import { errorMessage } from './error-message';
 import { Latency } from './LatencyIndicator';
 import { openTerminalFiles, quotePaths } from './terminal-attachments';
@@ -71,7 +73,7 @@ export function App() {
   }
   const opening = useRef(new Set<string>());
 
-  const [forwardServer, setForwardServer] = useState<{ id: string; name: string } | null>(null);
+  const [forwardServer, setForwardServer] = useState<{ info: ConnectionInfo; name: string } | null>(null);
   const [fileServer, setFileServer] = useState<FileLocation | null>(null);
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [monitorId, setMonitorId] = useState<string>();
@@ -81,6 +83,8 @@ export function App() {
   const [studio, showStudio] = useState<StudioPage>();
   const [zen, setZen] = useState(false);
   const pinch = useRef(0);
+  const [organizing, setOrganizing] = useState<ConnectionInfo>();
+  const [newGroup, setNewGroup] = useState('');
   const [creating, setCreating] = useState<{ slot: number }>();
   const [switching, setSwitching] = useState<{ slot?: number }>();
   const { fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
@@ -88,9 +92,9 @@ export function App() {
   const stackRef = useRef<HTMLDivElement>(null);
   const estimateGrid = useCallback(() => estimateTerminalGrid(stackRef.current), []);
   const [notice, setMessage] = useState('');
-  const { undo, undoClose, closeTab, reconnect, servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
+  const { undo, undoClose, closeTab, reconnect, forwardingConnection, servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
     view, showView, applyPreset, layout, setLayout, geometry, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
-    takeRecoveredList, isCurrentConnection, setSessionError, retryTab, collapsedGroups, setCollapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
+    takeRecoveredList, isCurrentConnection, setSessionError, retryTab, members, groups, unopened, groupFor, toggleGroup, editTab, assignGroup, collapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
   const editing = terminals.find(tab => tab.key === editingTab);
@@ -98,6 +102,7 @@ export function App() {
   const closeEditor = () => { setEditingTab(undefined); focusTerminal(); };
   function copyScope(id: string) {
     const server = servers.find(s => s.input.connectionId === id);
+    if (server?.info?.serverIdentity) return JSON.stringify([id, server.info.serverIdentity]);
     return server ? JSON.stringify([id, server.info?.host ?? server.input.host, server.input.port, server.input.username]) : '';
   }
   function predictionAllowed(item: OpenTerminal) {
@@ -127,6 +132,13 @@ export function App() {
       if (target === undefined || detached.has(item.key)) activate(item);
       else { showView(dropPane(view, item.key, target, splitAxis())); focusTerminal(); }
     }, setMessage);
+  const grouping = { collapsed: collapsedGroups, toggle: toggleGroup };
+  const openByName = new Map(terminals.filter(t => t.connectionId === selected).map(t => [t.name, t]));
+  const conversations = sessions.map(session => {
+    const tab = openByName.get(session.name);
+    return { ...session, group: selected ? groupFor(selected, session.name) : undefined,
+      label: tab?.label, waiting: !!tab && activity.signals[tab.id]?.phase === 'waiting' };
+  });
   const [busy, setBusy] = useState(false);
   const directoryRequest = useRef(0);
   const [readingDirectory, setReadingDirectory] = useState(false);
@@ -165,6 +177,9 @@ export function App() {
       setSessions([]); void refresh();
     }
   }, [refresh, connected, takeRecoveredList]);
+
+  const endedIds = terminals.filter(t => t.ended && t.connectionId === selected).map(t => t.id).join(',');
+  useEffect(() => { if (endedIds) void refresh(); }, [endedIds, refresh]);
 
   const connections = usePendingConnections(setMessage);
   async function connect(input: ConnectInput) {
@@ -214,8 +229,9 @@ export function App() {
     return connect({ connectionId: crypto.randomUUID(), local: true, alias: '本机', host: '本机', port: 22, username: '', authMethod: 'auto' });
   }
 
-  const sessionExists = creating && (sessions.some(s => s.name === newName.trim())
-    || terminals.some(t => t.connectionId === selected && t.name === newName.trim()));
+  const proposed = newSessionName(newName, connected?.backend);
+  const sessionExists = creating && (sessions.some(s => s.name === proposed.name)
+    || terminals.some(t => t.connectionId === selected && t.name === proposed.name && !t.restoreError));
   const canCreate = !!connected && connected.backend !== 'none' && !busy;
   function focusTerminal() {
     requestAnimationFrame(() => {
@@ -259,13 +275,14 @@ export function App() {
     const initial = typeof directory === 'string' ? directory : '';
     setFileServer(null);
     editDirectory(initial || active?.cwd || '~');
-    if (!initial && active?.id && active.backend === 'tmux') {
+    if (!initial && active?.id && !active.ended && active.backend === 'tmux') {
       const request = directoryRequest.current;
       setReadingDirectory(true);
       void workingDirectory(active).then(value => {
         if (directoryRequest.current === request && selectedRef.current === selected) editDirectory(value || '~');
       });
     }
+    setNewGroup('');
     setNewName(suggestSessionName([...sessions, ...terminals.filter(t => t.connectionId === selected)].map(t => t.name)));
     setMessage('');
     setSidebarOpen(false); setCreating({ slot });
@@ -295,13 +312,13 @@ export function App() {
     return () => window.removeEventListener('keydown', shortcuts, true);
   });
   useEffect(() => {
-    const tab = stackRef.current?.closest('.terminal-area')?.querySelector('.terminal-tab.active');
+    const tab = stackRef.current?.closest('.terminal-area')?.querySelector('.terminal-tab.active, .group-toggle[aria-current=true]');
     if (!tab?.parentElement) return;
     const reveal = () => tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const observer = new ResizeObserver(reveal);
     observer.observe(tab.parentElement);
     return () => observer.disconnect();
-  }, [active?.key, active?.group, active?.label]);
+  }, [active?.key, active?.group, active?.label, collapsedGroups]);
 
   useEffect(() => {
     if (layout !== 'single') {
@@ -312,7 +329,7 @@ export function App() {
   async function open(name: string, create = false, slot = focusedId) {
     if (!connected || !selected) return;
     const existing = terminals.find(t => t.name === name && t.connectionId === selected);
-    if (existing) {
+    if (existing && !(create && existing.restoreError)) {
       setCreating(undefined); activate(existing, slot);
       if (existing.restoreError) void retryTab(existing);
       return;
@@ -338,8 +355,17 @@ export function App() {
         return;
       }
       setSessionError(connected, undefined, '进入会话');
-      const item = { key: crypto.randomUUID(), connectionId: selected, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
-      setTerminals(current => [...current, item]);
+      const group = create ? groupName(newGroup) : groupFor(selected, name);
+      const item = { key: existing?.key ?? crypto.randomUUID(), group, connectionId: selected, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
+      if (existing) {
+        // Only an explicit creation may replace a vanished session.
+        if (!tabsRef.current.some(t => t.key === existing.key && t.id === existing.id && t.restoreError)) {
+          await desktop.closeTerminal(item.id).catch(() => undefined);
+          return;
+        }
+        setTerminals(current => current.map(t => t.key === item.key ? { ...t, ...item, ended: false, restoreError: undefined } : t));
+        if (existing.id && existing.id !== item.id) void desktop.closeTerminal(existing.id).catch(() => {});
+      } else setTerminals(current => [...current, item]);
       setCreating(undefined);
       if (placeOpenedTab(item.key, slot, selectedRef.current === selected)) focusTerminal();
       window.setTimeout(() => void refresh(), 500);
@@ -354,10 +380,14 @@ export function App() {
 
   async function kill(name: string, connectionId = selected!) {
     try {
-      if (!await desktop.confirmKill(name)) return;
-      await desktop.killSession(connectionId, name);
+      const info = servers.find(s => s.input.connectionId === connectionId)?.info;
+      if (!info || !await desktop.confirmKill(name)) return;
+      if (!isCurrentConnection(connectionId, info)) throw Error('连接已更换，请重新确认会话');
+      await desktop.killSession(connectionHandle(connectionId, info.instanceId), name);
+      if (!isCurrentConnection(connectionId, info)) return;
       const closed = terminals.filter((item) => item.name === name && item.connectionId === connectionId);
       await Promise.all(closed.map((item) => desktop.closeTerminal(item.id).catch(() => undefined)));
+      assignGroup(connectionId, [name], '');
       removeTabs(new Set(closed.map(t => t.key)));
       await refresh();
     }
@@ -389,6 +419,12 @@ export function App() {
     actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>}/>;
 
   const remote = !!server && !!connected && !server.input.local;
+  useEffect(() => {
+    if (forwardServer && !isCurrentConnection(forwardServer.info.connectionId, forwardServer.info)) {
+      setForwardServer(null);
+      setMessage('原 SSH 连接已失效，请确认服务器后重新打开端口转发');
+    }
+  }, [servers, forwardServer, isCurrentConnection]);
   const monitoring = remote && monitorId === selected && !showConnections && !fileServer && !forwardServer;
   useEffect(() => { if (!monitoring) setMonitorId(undefined); }, [monitoring]);
   const serverName = server?.input.alias || server?.input.host || '';
@@ -405,12 +441,12 @@ export function App() {
       let base = fromHome || absoluteRemote(path) ? '' : await workingDirectory(tab);
       let home: string | undefined;
       if (fromHome || (!absoluteRemote(base) && !absoluteRemote(path))) {
-        home = await homePath(target.id);
+        home = await homePath(transferHandle(target));
         base = joinRemote(base, home, home);
       }
       const resolved = joinRemote(path, base, home || '');
-      const file = await desktop.fileMetadata(target.id, resolved);
-      if (!tabsRef.current.some(t => t.id === tab.id)) return;
+      const file = await desktop.fileMetadata(transferHandle(target), resolved);
+      if (!isCurrentConnection(tab.connectionId, source.info) || !tabsRef.current.some(t => t.id === tab.id)) return;
       if (download) {
         queue.download(target, [file]);
         setMessage('已添加到传输中心 · ' + file.name);
@@ -419,16 +455,16 @@ export function App() {
       if (activeKeyRef.current !== tab.key) return;
       // Preserve the selected path for preview. A symlink can be read but
       // must not become editable merely because metadata resolved its target.
-      setFileServer({ server: target, tab, home, path: file.isDir ? file.path : parentRemote(resolved),
+      setFileServer({ info: source.info, server: target, tab, home, path: file.isDir ? file.path : parentRemote(resolved),
         preview: !file.isDir && canPreview(resolved) ? resolved : undefined });
     } catch (error) { setMessage('SFTP · ' + errorMessage(error)); }
   }
   function sessionChoices(slot?: number) {
     return [
       ...terminals.filter(item => slot === undefined || (!panes.some(p => p.key === item.key) && !detached.has(item.key)))
-        .map(item => ({ server: serverLabel(item.connectionId), name: tabDescription(item), opened: true, select: () => activate(item, slot) })),
-      ...sessions.filter(session => !terminals.some(t => t.connectionId === selected && t.name === session.name))
-        .map(session => ({ server: serverName, name: session.name, opened: false, select: () => void open(session.name, false, slot) })),
+        .map(item => ({ server: serverLabel(item.connectionId), name: tabDescription(item), group: item.group, opened: true, select: () => activate(item, slot) })),
+      ...conversations.filter(session => !openByName.has(session.name))
+        .map(session => ({ server: serverName, name: [session.group, session.name].filter(Boolean).join(' · '), group: session.group, opened: false, select: () => void open(session.name, false, slot) })),
     ];
   }
   function removePane(id: number) {
@@ -442,7 +478,7 @@ export function App() {
     setSidebarOpen(false); setMessage(''); setShowConnections(true);
   }
   const fileTargets = fileServer ? terminals.filter(t =>
-    t.id && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
+    t.id && !t.ended && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
   function attachRemoteFiles(id: string, paths: string[]) {
     const target = fileTargets.find(t => t.id === id);
     if (!target || !paths.length) throw Error('目标会话已关闭，请重新选择');
@@ -456,7 +492,7 @@ export function App() {
     {zen && !covered && <button className="exit-zen" aria-label="退出专注模式" title="退出专注模式" onClick={toggleZen}><Minimize size={17}/></button>}
     {!covered && !sidebarOpen && !zen && <WorkspaceIsland pending={connections.pending} outcome={connections.outcome}
       logs={() => showLogs(true)} recoveredAt={server?.recoveredAt} failed={!!server?.error}
-      files={remote ? () => setFileServer({ server: transferServer(server!), tab: active }) : undefined}
+      files={remote ? () => setFileServer({ info: server!.info!, server: transferServer(server!), tab: active }) : undefined}
       monitor={remote ? () => setMonitorId(selected!) : undefined}
       focus={active ? toggleZen : undefined} overview={() => openStudio('tabs')}
       server={serverName} serverId={remote ? selected! : undefined} session={active && tabLabel(active)}
@@ -464,7 +500,8 @@ export function App() {
       switchSession={() => setSwitching({})} connect={showConnectionCenter}/>}
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
     <WorkspaceSidebar progress={!showConnections && <PendingConnections items={connections.pending}/>}
-      servers={servers} terminals={terminals} sessions={sessions} selected={selected}
+      grouping={{ ...grouping, edit: () => { if (connected) setOrganizing(connected); } }}
+      servers={servers} terminals={terminals} sessions={conversations} selected={selected}
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
       refreshing={refreshing} canCreate={canCreate} inert={showConnections} selectServer={selectServer} close={() => setSidebarOpen(false)}
       onConnect={showConnectionCenter}
@@ -490,12 +527,13 @@ export function App() {
           const folded = !!name && collapsedGroups.includes(name);
           return <Fragment key={name ? 'group:' + name : 'tab:' + items[0].key}>
             {name && <GroupButton name={name} count={items.length} collapsed={folded}
-              toggle={() => setCollapsedGroups(old => folded ? old.filter(g => g !== name) : [...old, name])}/>}
-            {items.filter(item => !folded || item.key === active?.key).map(item => {
+              current={folded && active?.group === name ? tabLabel(active) : undefined}
+              waiting={folded && items.some(t => activity.signals[t.id]?.phase === 'waiting')} toggle={() => toggleGroup(name)}/>}
+            {!folded && items.map(item => {
               const state = activity.signals[item.id];
               const title = `${serverLabel(item.connectionId)} · ${tabDescription(item)}` + (state ? ' · ' + activityLabel(state) : '');
               const edit = () => setEditingTab(item.key);
-              return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id} onDetach={() => void detach(item)}
+              return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id && !item.ended} onDetach={() => void detach(item)}
                 onClose={() => void closeTerminal(item.key)} onKill={() => void kill(item.name, item.connectionId)}>
                 <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)} onDoubleClick={edit}>
                   <ActivityIcon value={state} unread={activity.records.some(n => n.id === item.id && n.unread)}/>
@@ -503,7 +541,7 @@ export function App() {
                     {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}{item.restoreError && ' · 恢复失败'}</span>
                 </button>
                 {active?.key === item.key && <button className="tab-action" title="标签命名与分组" aria-label="标签命名与分组" onClick={edit}><Pencil size={14}/></button>}
-                {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
+                {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id || item.ended} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
                 <button className="tab-action" title="关闭标签，会话继续运行" aria-label={`关闭标签 ${tabLabel(item)}`} onClick={() => void closeTerminal(item.key)}><X size={15}/></button>
               </TerminalTab>;
             })}
@@ -518,11 +556,11 @@ export function App() {
         </button>
         <TransferButton queue={queue} open={showTransfers} pendingOnly/>
       </div>
-      <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !detached.has(active.key) ? active.id : undefined}
+      <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !active.ended && !detached.has(active.key) ? active.id : undefined}
         activity={<ActivityPanel feed={activity} server={server} active={active} onReturn={focusTerminal}/>}
         monitor={() => setMonitorId(selected!)}
         remote={remote} layout={layout} setLayout={setLayout} removePane={() => hidePane(focusedId)} onReturn={focusTerminal}
-        files={() => setFileServer({ server: transferServer(server!), tab: active })} forwards={() => setForwardServer({ id: selected!, name: serverName })}
+        files={() => setFileServer({ info: server!.info!, server: transferServer(server!), tab: active })} forwards={() => setForwardServer({ info: forwardingConnection(connected!), name: serverName })}
         fontSize={fontSize} setFontSize={setFontSize} shade={wallpaperShade} setShade={setWallpaperShade}
         renderer={renderer} setRenderer={setRenderer} lowLatency={lowLatency} setLowLatency={setLowLatency} mode={predictionMode} setMode={changePredictionMode}/>
       <div ref={stackRef} className={`terminal-stack layout-${layout}`}
@@ -555,7 +593,7 @@ export function App() {
               {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
                 : item.id ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
                   predictionEnabled={predictionAllowed(item)} onToggleFocus={toggleZen}
-                  onFile={item.local ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => selectTab(item.key)}/>
+                  onRetry={() => void retryTab(item)} onFile={item.local || item.ended ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => selectTab(item.key)}/>
                   : <div className="terminal-empty">{item.restoreError ? <>
                     <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
                     <button type="button" className="secondary" onClick={() => void retryTab(item)}>重试此标签</button>
@@ -572,13 +610,13 @@ export function App() {
                 <button title="移除此分屏" aria-label={`移除空分屏 ${index + 1}`} onClick={() => removePane(pane.id)}><X size={15}/></button>
               </div>
               <div className="pane-chooser" onFocusCapture={() => focusPane(pane.id)} onPointerDown={() => focusPane(pane.id)}>
-                <SessionList pane choices={sessionChoices(pane.id)} busy={busy}/>
+                <SessionList pane grouping={grouping} choices={sessionChoices(pane.id)} busy={busy}/>
               </div>
             </section>)}
           {layout !== 'single' && <PaneDividers handles={geometry.handles} view={view} commit={showView}/>}
         </div>
         {server && !active && layout === 'single' && <WorkspaceStart
-          key={server.input.connectionId} server={server} sessions={sessions} refreshing={refreshing} busy={busy}
+          key={server.input.connectionId} server={server} sessions={conversations} grouping={grouping} refreshing={refreshing} busy={busy}
           create={() => startSession()} open={name => void open(name)} retry={() => recover(server.input)}/>}
       </div>
       <div className="status" role="status"><i className={connected ? 'online' : ''}/><span>{message || `${serverName} · ${sessionStatus}`}</span>
@@ -591,30 +629,37 @@ export function App() {
     </section>
     {!covered && undo && <div className="undo-close" role="status"><span>{undo.label}</span>
       <button title="撤销关闭 (Ctrl+Shift+Z)" onClick={() => void undoClose()}>撤销</button></div>}
-    {editing && <TabEditor key={editing.key} tab={editing} tabs={terminals} server={serverLabel(editing.connectionId)} close={closeEditor}
+    {organizing && organizing === connected && selected && <ConversationGroups server={serverName} conversations={conversations}
+      groups={groups} close={() => setOrganizing(undefined)} save={(names, group) => {
+        assignGroup(selected, names, group);
+        setOrganizing(undefined);
+      }}/>}
+    {editing && <TabEditor key={editing.key} tab={editing} tabs={members} server={serverLabel(editing.connectionId)} close={closeEditor}
       save={(label, group, whole) => {
-        setTerminals(tabs => updateTab(tabs, editing.key, label, group, whole));
-        setCollapsedGroups(old => old.filter(g => g !== group.trim() && (!whole || g !== editing.group)));
+        editTab(editing, label, group, whole);
         closeEditor();
       }}/>}
     {creating && <Dialog title="新建会话" busy={busy} close={cancelSession}>
-      <form onSubmit={event => { event.preventDefault(); if (canCreate && (sessionExists || !readingDirectory) && newName.trim()) void open(newName.trim(), !sessionExists, creating.slot); }}>
+      <form onSubmit={event => { event.preventDefault(); if (canCreate && !proposed.error && (sessionExists || !readingDirectory) && proposed.name) void open(proposed.name, !sessionExists, creating.slot); }}>
         <p>{serverName} · {connected?.backend}</p>
         <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
+        {proposed.error ? <p className="message" role="alert">{proposed.error}</p> :
+          proposed.changed && <p role="status">tmux 会将点替换为下划线，实际名称为 <code>{proposed.name}</code></p>}
         {sessionExists ? <p role="status">此会话已存在，可以直接进入。</p> : <label>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
           ? <input value={cwd} onChange={e => editDirectory(e.target.value)} placeholder="~" />
           : <RemotePathInput key={selected} connectionId={selected ?? ''} directory={null} value={cwd} onChange={editDirectory} directoriesOnly label="工作目录" placeholder="~" disabled={!connected} />}</label>}
+        {!sessionExists && <GroupPicker groups={groups} group={newGroup} setGroup={setNewGroup}/>}
         {message && <p className="message" role="status">{message}</p>}
         <footer><button className="secondary" type="button" disabled={busy} onClick={cancelSession}>取消</button>
-          <button className="primary" disabled={!canCreate || (!sessionExists && readingDirectory) || !newName.trim()}>{busy ? '正在进入…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
+          <button className="primary" disabled={!canCreate || !!proposed.error || (!sessionExists && readingDirectory) || !proposed.name}>{busy ? '正在进入…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
       </form>
     </Dialog>}
-    {switching && <SessionSwitcher commands={switching.slot !== undefined ? undefined : [
+    {switching && <SessionSwitcher grouping={grouping} commands={switching.slot !== undefined ? undefined : [
       { name: '左右分屏', run: () => setLayout('columns') },
       { name: '上下分屏', run: () => setLayout('rows') },
       ...(layout === 'single' ? [] : [{ name: '减少分屏', run: () => removePane(focusedId) }]),
       ...(remote ? [
-        { name: '打开文件管理 SFTP', run: () => setFileServer({ server: transferServer(server!), tab: active }) },
+        { name: '打开文件管理 SFTP', run: () => setFileServer({ info: server!.info!, server: transferServer(server!), tab: active }) },
         { name: '查看 GPU 与资源监控', run: () => setMonitorId(selected!) },
       ] : []),
       ...(server && !server.input.local ? [{ name: '重连当前服务器', run: () => reconnect(server.input) }] : []),
@@ -632,7 +677,7 @@ export function App() {
   return <>
     {logs && <Log dismiss={() => showLogs(false)}/>}
     {studio && <Studio initial={studio} servers={servers} terminals={terminals} selected={selected} view={view}
-      collapsedGroups={collapsedGroups} detached={detached} signals={activity.signals} pending={!!connections.pending.length}
+      unopened={unopened} collapsedGroups={collapsedGroups} detached={detached} signals={activity.signals} pending={!!connections.pending.length}
       close={dismissStudio} dismiss={dismissStudio}
       visit={tab => { dismissStudio(); setShowConnections(false); activate(tab); }}
       arrange={next => { dismissStudio(); setShowConnections(false); showView(next); }}
@@ -642,9 +687,9 @@ export function App() {
       }}
       connectHost={alias => { dismissStudio(); void connect({ connectionId: crypto.randomUUID(), alias, host: alias, port: 22, username: '', authMethod: 'auto' }); }}
       applyPreset={plan => { dismissStudio(); setShowConnections(false); setZen(false); setMessage(''); applyPreset(plan); }}/>}
-    {forwardServer && <Forwards key={forwardServer.id} connectionId={forwardServer.id} serverName={forwardServer.name} dismiss={() => setForwardServer(null)}
+    {forwardServer && <Forwards key={forwardServer.info.instanceId} info={forwardServer.info} serverName={forwardServer.name} dismiss={() => setForwardServer(null)}
       onBack={() => { setForwardServer(null); focusTerminal(); }}/>}
-    {fileServer && <FilePage key={fileServer.server.id} location={fileServer} queue={queue} showTransfers={showTransfers}
+    {fileServer && <FilePage key={transferHandle(fileServer.server)} location={fileServer} stale={!isCurrentConnection(fileServer.server.id, fileServer.info)} queue={queue} showTransfers={showTransfers}
       targets={fileTargets} onAttach={attachRemoteFiles}
       createHere={canCreate && selected === fileServer.server.id ? startSession : undefined}
       onBack={() => { setFileServer(null); focusTerminal(); }}/>}

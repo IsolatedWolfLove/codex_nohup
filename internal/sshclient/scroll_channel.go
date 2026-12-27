@@ -17,7 +17,7 @@ import (
 // receives validated decimal arguments.
 func scrollScript() string {
 	return `while IFS=' ' read -r op name arg; do
-  case "$name" in ''|*[!a-zA-Z0-9_.%-]*) echo error; continue;; esac
+  case "$name" in '') echo error; continue;; esac
   case "${arg#-}" in ''|*[!0-9]*) echo error; continue;; esac
   case "$op" in
     ping) echo pong; continue;;
@@ -100,6 +100,11 @@ func (s *scrollChannel) open(client *ssh.Client) error {
 // The bool distinguishes rejected setup from a request with a lost reply.
 // Never reissue a relative movement that might already have run.
 func (s *scrollChannel) request(client *ssh.Client, op, name string, value int) (response string, sent bool, err error) {
+	// Unusual existing names (e.g. spaces) use the shell-quoted one-off
+	// command instead of the line-based protocol.
+	if !sessionName.MatchString(name) && !(op == "cancel" && strings.HasPrefix(name, "%") && sessionName.MatchString(name[1:])) {
+		return "", false, errors.New("会话名称需要单独的滚动命令")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if time.Now().Before(s.retry) || (s.session == nil && (op == "cancel" || (op == "get" && s.initialized))) {

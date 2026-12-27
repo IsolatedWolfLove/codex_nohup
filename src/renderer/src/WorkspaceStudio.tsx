@@ -13,7 +13,7 @@ import { HostMap } from './HostMap';
 import './studio.css';
 
 export type StudioPage = 'tabs' | 'map' | 'layouts';
-type Props = Pick<ReturnType<typeof useWorkspace>, 'servers' | 'terminals' | 'selected' | 'view' | 'collapsedGroups' | 'applyPreset'> & {
+type Props = Pick<ReturnType<typeof useWorkspace>, 'servers' | 'terminals' | 'selected' | 'view' | 'unopened' | 'collapsedGroups' | 'applyPreset'> & {
   initial: StudioPage;
   detached: Set<string>;
   signals: Record<string, Activity>;
@@ -138,7 +138,7 @@ function Layouts(props: Props) {
       const label = name.trim();
       if (!label) return;
       if (entries.some(item => item.name === label)) { report('快照已存在，请换一个名称'); return; }
-      const saved = snapshot(props.servers, props.terminals, props.view, props.selected, props.collapsedGroups);
+      const saved = snapshot(props.servers, props.terminals, props.view, props.selected, props.collapsedGroups, props.unopened);
       persist([{ name: label, saved, at: Date.now() }, ...entries]);
     }}>
       <input aria-label="快照名称" value={name} placeholder="快照名称，如 训练与日志" maxLength={48} onChange={e => rename(e.target.value)}/>

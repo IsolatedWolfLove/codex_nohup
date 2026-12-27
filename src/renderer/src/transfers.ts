@@ -1,3 +1,4 @@
+import { connectionHandle } from './connection-handle';
 import type { DownloadProgress } from '../../shared/contracts';
 import type { DesktopApi } from '../../shared/desktop-api';
 import { readDownloadTask, saveDownloadTask } from './file-preview';
@@ -11,7 +12,14 @@ export function transferLimit(mode: TransferMode) {
   return mode.startsWith('custom:') && Number.isInteger(n) && n >= 1 && n <= maxTransfers ? n : 4;
 }
 
-export interface TransferServer { id: string; name: string; scope: string }
+export interface TransferServer { id: string; name: string; scope: string; instanceId?: string; identity?: string }
+export const transferHandle = (server: TransferServer) => connectionHandle(server.id, server.instanceId);
+export function sameServer(a: TransferServer, b: TransferServer) {
+  return a.scope === b.scope && (!b.identity || a.identity === b.identity);
+}
+function sameLogin(a: TransferServer, b: TransferServer) {
+  return sameServer(a, b) && transferHandle(a) === transferHandle(b);
+}
 export type TransferKind = 'upload' | 'download' | 'folder';
 export type TransferState = 'queued' | 'running' | 'cancelling' | 'paused' | 'failed' | 'ready' | 'saving' | 'discarding' | 'done';
 export interface Transfer {
@@ -124,20 +132,20 @@ export class TransferQueue {
   }
   private find(id: string) { return this.items.find(task => task.id === id); }
   private connected(task: Transfer) {
-    return this.servers.find(s => s.id === task.server.id && s.scope === task.server.scope);
+    return this.servers.find(s => sameLogin(s, task.server));
   }
   // A manually reconnected host gets a new connection ID. Only allow explicit
   // retries with an unambiguous match. Go verifies the actual server as well.
   private match(task: Transfer) {
     const exact = this.connected(task);
     if (exact) return exact;
-    const matches = this.servers.filter(s => s.scope === task.server.scope);
+    const matches = this.servers.filter(s => sameServer(s, task.server));
     return matches.length === 1 ? matches[0] : undefined;
   }
   online(task: Transfer) { return !!this.connected(task); }
   canRetry(task: Transfer) { return !!this.match(task); }
   private persist() {
-    const tasks = this.items.filter(t => t.state !== 'done').map(({ id, server, path, kind, staged }) => ({ id, server, path, kind, staged }));
+    const tasks = this.items.filter(t => t.state !== 'done').map(({ id, server: { instanceId: _, ...server }, path, kind, staged }) => ({ id, server, path, kind, staged }));
     if (tasks.length) localStorage.setItem(storageKey, JSON.stringify(tasks));
     else localStorage.removeItem(storageKey);
   }
@@ -186,9 +194,9 @@ export class TransferQueue {
   }
   download(server: TransferServer, files: { path: string; isDir: boolean }[]) {
     const batch: Transfer[] = [];
-    const pending = new Set(this.items.filter(t => t.state !== 'done' && t.server.id === server.id)
+    const pending = new Set(this.items.filter(t => t.state !== 'done' && t.server.id === server.id && sameServer(server, t.server))
       .map(t => t.kind + ':' + t.path));
-    if (!this.servers.some(s => s.id === server.id && s.scope === server.scope)) throw new Error('服务器已断开，请重新连接后下载');
+    if (!this.servers.some(s => sameLogin(s, server))) throw new Error('服务器已断开，请重新连接后下载');
     for (const file of files) {
       const kind = file.isDir ? 'folder' : 'download';
       const key = kind + ':' + file.path;
@@ -201,13 +209,14 @@ export class TransferQueue {
     return batch.length;
   }
   async upload(server: TransferServer, dir: string) {
+    if (!this.servers.some(s => sameLogin(s, server))) throw new Error('服务器已断开，请重新打开文件管理');
     if (this.picking || this.saving) throw new Error('请先完成当前文件选择');
     this.picking = true;
     try {
-      const files = await this.api.selectUploads(server.id, dir);
+      const files = await this.api.selectUploads(transferHandle(server), dir);
       const batch: Transfer[] = files.map(file => ({
         id: file.id, server, kind: 'upload', path: dir.replace(/\/$/, '') + '/' + file.name,
-        state: this.servers.some(s => s.id === server.id && s.scope === server.scope) ? 'queued' : 'paused',
+        state: this.servers.some(s => sameLogin(s, server)) ? 'queued' : 'paused',
       }));
       try { this.enqueue(batch); }
       catch (err) {
@@ -249,11 +258,11 @@ export class TransferQueue {
     const { id, server, kind, path } = task;
     try {
       if (kind === 'upload') {
-        const destination = await this.api.resumeUpload(server.id, id);
+        const destination = await this.api.resumeUpload(transferHandle(server), id);
         this.uploaded.set(uploadDirectory(task), task);
         this.update(id, { state: 'done', destination });
       } else {
-        await this.api.stageDownload(server.id, path, id, kind === 'folder');
+        await this.api.stageDownload(transferHandle(server), path, id, kind === 'folder');
         const cancelled = this.find(id)?.state === 'cancelling';
         this.update(id, { state: 'ready', staged: true, progress: undefined });
         // A batch can finish in any order. Do not pop up a picker for an arbitrary last file.
@@ -322,7 +331,7 @@ export class TransferQueue {
     this.update(id, { state: 'discarding' });
     try {
       if (task.state !== 'done') {
-        if (task.kind === 'upload') await this.api.forgetUpload(this.match(task)?.id ?? task.server.id, id, removePartial);
+        if (task.kind === 'upload') await this.api.forgetUpload(transferHandle(this.match(task) ?? task.server), id, removePartial);
         else await this.api.forgetDownload(id);
       }
       this.items = this.items.filter(t => t.id !== id);

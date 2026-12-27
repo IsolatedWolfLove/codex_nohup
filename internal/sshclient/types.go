@@ -29,10 +29,12 @@ type SSHHost struct {
 	ProxyJump  string   `json:"proxyJump,omitempty"`
 }
 type ConnectionInfo struct {
-	ConnectionID string `json:"connectionId"`
-	Platform     string `json:"platform"`
-	Backend      string `json:"backend"`
-	Host         string `json:"host"`
+	InstanceID     string `json:"instanceId"`
+	ServerIdentity string `json:"serverIdentity,omitempty"`
+	ConnectionID   string `json:"connectionId"`
+	Platform       string `json:"platform"`
+	Backend        string `json:"backend"`
+	Host           string `json:"host"`
 }
 type ConnectionProgress struct {
 	ConnectionID string `json:"connectionId"`

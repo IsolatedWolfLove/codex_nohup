@@ -124,3 +124,31 @@ describe('persistent SSH port forwards', () => {
     expect(live.get('a')).toEqual([]);
   });
 });
+
+describe('verified forwarding destinations', () => {
+  const server = { connectionId: 'work', host: 'host', platform: 'linux', backend: 'tmux', serverIdentity: 'route-a', instanceId: 'login-a' } as const;
+  it('restores after a new workspace ID but never on a changed route with the old ID', async () => {
+    const { store, live, data } = setup();
+    await store.start(server, local);
+    expect(live.get('work:login-a')).toHaveLength(1);
+    live.clear();
+    await store.restore({ ...server, serverIdentity: 'route-b', instanceId: 'login-b' });
+    expect(live.size).toBe(0);
+    await store.restore({ ...server, connectionId: 'new', instanceId: 'login-c' });
+    expect(live.get('new:login-c')).toHaveLength(1);
+    expect([...data.keys()]).toEqual(['nohop.forwards.v2.route-a']);
+  });
+  it('requires confirmation before adopting any legacy listener', async () => {
+    const { store, live, api } = setup();
+    await store.start('work', local);
+    live.clear();
+    api.startPortForward.mockClear();
+    await store.restore(server);
+    const [old] = await store.list(server);
+    expect(old).toMatchObject({ legacy: true, running: false });
+    expect(api.startPortForward).not.toHaveBeenCalled();
+    await store.start(server, old);
+    expect(await store.list('work')).toEqual([]);
+    expect(await store.list(server)).toMatchObject([{ running: true }]);
+  });
+});
