@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { FolderPlus, LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession, SessionBackend } from '../../shared/contracts';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
-import { activityLabel, phaseNames, type Activity } from './activity';
+import { activityLabel, phaseNames, toolNames, type Activity } from './activity';
+import { WorkingBadge } from './ActivityPanel';
 import { Latency } from './LatencyIndicator';
 import { groupTabs, tabLabel } from './workspace';
 import { GroupButton, type Conversation } from './TabEditor';
@@ -14,6 +15,7 @@ interface SidebarProps {
   grouping?: { collapsed: string[]; toggle: (name: string) => void; edit: () => void };
   terminals: OpenTerminal[];
   highlights: ReadonlyMap<string, Activity>;
+  signals: Readonly<Record<string, Activity>>;
   selected: string | null;
   activeName?: string;
   backend?: SessionBackend;
@@ -43,16 +45,22 @@ function priorityHighlight(previous: Activity | undefined, next: Activity | unde
   return next.phase === 'waiting' ? next : previous;
 }
 
-export function WorkspaceSidebar({ progress, servers, sessions, terminals, highlights, selected, activeName, backend,
+export function WorkspaceSidebar({ progress, servers, sessions, terminals, highlights, signals, selected, activeName, backend,
   local, refreshing, canCreate, inert, selectServer, close, onConnect, disconnect, retry, refresh,
   create, open, kill, grouping }: SidebarProps) {
   const tabsByName = new Map<string, OpenTerminal>();
+  const working = new Map<string, Activity>();
+  const serverWorking = new Map<string, number>();
   const serverHighlights = new Map<string, Activity>();
   for (const tab of terminals) {
+    const signal = tab.id && !tab.ended ? signals[tab.id] : undefined;
+    const running = signal && signal.tool !== 'terminal' && (signal.phase === 'running' || signal.phase === 'background');
     if (tab.connectionId === selected) {
       tabsByName.set(tab.name, tab);
+      if (running) working.set(tab.name, signal);
       continue;
     }
+    if (running) serverWorking.set(tab.connectionId, (serverWorking.get(tab.connectionId) ?? 0) + 1);
     const event = priorityHighlight(serverHighlights.get(tab.connectionId), highlights.get(tab.id));
     if (event) serverHighlights.set(tab.connectionId, event);
   }
@@ -65,12 +73,14 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
     <div className="server-list">{progress}{servers.map(s => {
       const current = selected === s.input.connectionId;
       const highlight = serverHighlights.get(s.input.connectionId);
+      const running = serverWorking.get(s.input.connectionId);
       return <div className={`server-row ${current ? 'selected' : ''}`} key={s.input.connectionId}>
         {highlight && highlightBorder(highlight)}
         <button className="row-main" aria-pressed={current} title={highlight && activityLabel(highlight)} onClick={() => selectServer(s.input.connectionId)}>
           <span className="server-icon">{s.input.local ? <SquareTerminal size={18}/> : <Server size={18}/>}<i className={s.info ? 'online' : ''}/></span>
           <span><strong>{s.input.alias || s.input.host}</strong><small>{s.info ? `${s.info.platform === 'linux' ? 'Linux' : 'Windows'} · ${s.info.backend}` : s.status}
             {s.info && !s.input.local && <Latency id={s.input.connectionId}/>}</small></span>
+          {running && <WorkingBadge label={`${running} 个会话的 AI 正在工作`}/>}
         </button>
         {!s.info && <button className="icon" title="重试连接" aria-label="重试连接" onClick={() => retry(s.input)}><RefreshCw size={15}/></button>}
         {current && <button className="icon danger" title="断开连接" aria-label="断开连接" onClick={disconnect}><LogOut size={16}/></button>}
@@ -94,17 +104,24 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
         {groupHighlight && highlightBorder(groupHighlight)}
         {name && grouping && <GroupButton name={name} count={items.length} collapsed={folded}
           current={folded && current ? current.label || current.name : undefined} waiting={folded && items.some(s => s.waiting)}
+          working={folded ? items.filter(s => working.has(s.name)).length : 0}
           toggle={() => grouping.toggle(name)}/>}
         {!folded && items.map(session => {
           const current = activeName === session.name;
           const tab = tabsByName.get(session.name);
           const highlight = tab && highlights.get(tab.id);
+          const running = working.get(session.name);
+          const status = highlight ?? running;
+          const details = [
+            running ? toolNames[running.tool] : highlight && phaseNames[highlight.phase],
+            tab?.label && session.name, session.attached ? '已连接' : '可恢复',
+            session.windows && (!running || session.windows > 1) && `${session.windows} 窗口`,
+          ].filter(Boolean).join(' · ');
           return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>
             {highlight && highlightBorder(highlight)}
-            <button className="row-main" aria-current={current} title={highlight && activityLabel(highlight)} onClick={() => open(session.name)}>
-              <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong>
-                <small>{highlight && phaseNames[highlight.phase] + ' · '}{tab?.label && session.name + ' · '}{session.attached ? '已连接' : '可恢复'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small>
-              </span>
+            <button className="row-main" aria-current={current} title={status && activityLabel(status)} onClick={() => open(session.name)}>
+              <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong><small>{details}</small></span>
+              {running && <WorkingBadge label={activityLabel(running)}/>}
             </button>
             <button className="icon danger" title="终止会话和其中的进程" aria-label={`终止会话 ${session.name}`} onClick={() => void kill(session.name)}><Trash2 size={15}/></button>
           </div>;

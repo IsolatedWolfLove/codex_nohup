@@ -501,7 +501,7 @@ export function App() {
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
     <WorkspaceSidebar progress={!showConnections && <PendingConnections items={connections.pending}/>}
       grouping={{ ...grouping, edit: () => { if (connected) setOrganizing(connected); } }}
-      servers={servers} terminals={terminals} sessions={conversations} selected={selected} highlights={activity.highlights}
+      servers={servers} terminals={terminals} sessions={conversations} selected={selected} highlights={activity.highlights} signals={activity.signals}
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
       refreshing={refreshing} canCreate={canCreate} inert={showConnections} selectServer={selectServer} close={() => setSidebarOpen(false)}
       onConnect={showConnectionCenter}

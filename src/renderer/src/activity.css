@@ -4,6 +4,25 @@
 .ai-indicator.failed { background: #ff7989; }
 .ai-indicator.done { background: #55ddb0; }
 .ai-indicator.unread { outline: 1px solid currentColor; outline-offset: 2px; }
+.ai-working {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; flex: none;
+  padding: 3px; border-radius: 99px; color: #d4cdff;
+  background: linear-gradient(165deg, #4dcaff21, #a483ff21);
+  box-shadow: inset 0 0 0 1px #a5baff35;
+}
+.ai-working svg { color: #8be1ff; }
+.ai-orbit { transform-origin: center; color: #b6a7ff; }
+[data-theme=light] .ai-working { color: #55429c; box-shadow: inset 0 0 0 1px #6855bb30; }
+[data-theme=light] .ai-working svg { color: #05799f; }
+[data-theme=light] .ai-orbit { color: #7653d1; }
+.row-main > .ai-working { margin-left: auto; }
+.ai-working > span { display: none; }
+.session-card .ai-working { margin-block: -6px; padding: 2px 4px 3px; border-radius: 10px; gap: 1px; }
+.session-card .ai-working svg { width: 14px; height: 14px; }
+.session-card .ai-working > span {
+  display: block; writing-mode: vertical-rl; text-orientation: upright; white-space: nowrap;
+  font-size: 10px; line-height: 1.2; font-weight: 550;
+}
 .session-group { position: relative; border-radius: 9px; }
 .session-highlight {
   position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
@@ -14,6 +33,7 @@
 [data-theme=light] .session-highlight.done { color: #078458; }
 [data-theme=light] .session-highlight.waiting { color: #c46500; }
 @media (prefers-reduced-motion: no-preference) {
+  :root[data-effects]:not([data-busy], [data-still]) .ai-orbit { animation: spin 1.5s linear infinite; }
   @keyframes activity-pulse { from { opacity: .55; } to { opacity: 1; } }
   @keyframes session-highlight-pulse { 50% { opacity: .18; } }
   :root[data-effects] .session-highlight { animation: session-highlight-pulse 1s ease-in-out infinite; }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import type { AIPhase, TerminalEvent } from '../../shared/contracts';
+import type { AIPhase, AITool, TerminalEvent } from '../../shared/contracts';
 import { prefKey } from '../src/activity';
 import { ActivityPanel } from '../src/ActivityPanel';
 import { desktop } from '../src/desktop-api';
@@ -10,6 +10,7 @@ import { WorkspaceSidebar } from '../src/WorkspaceSidebar';
 
 export async function runActivityTests() {
   const mount = document.body.appendChild(document.createElement('div'));
+  mount.style.width = '232px';
   const root = createRoot(mount);
   const { runtime } = window, { notifyTerminal, configureAI } = desktop;
   const savedPrefs = localStorage.getItem(prefKey);
@@ -27,14 +28,14 @@ export async function runActivityTests() {
   }));
   const noop = () => {};
   let emit!: (event: TerminalEvent) => void;
-  const send = (terminalId: string, phase: AIPhase) => flushSync(() => emit({
-    type: 'ai', tool: 'codex', phase, terminalId, connectionId: tabs.find(tab => tab.id === terminalId)!.connectionId,
+  const send = (terminalId: string, phase: AIPhase, tool: AITool = 'codex') => flushSync(() => emit({
+    type: 'ai', tool, phase, terminalId, connectionId: tabs.find(tab => tab.id === terminalId)!.connectionId,
   }));
   function Sidebar({ folded = false }: { folded?: boolean }) {
     const [name, open] = useState('work');
     const feed = useActivity(servers, tabs, 'dev-' + name, noop, noop);
     return <><ActivityPanel feed={feed} server={servers[0]} active={tabs[0]} onReturn={noop}/>
-      <WorkspaceSidebar servers={servers} sessions={sessions} terminals={tabs} highlights={feed.highlights}
+      <WorkspaceSidebar servers={servers} sessions={sessions} terminals={tabs} highlights={feed.highlights} signals={feed.signals}
       grouping={{ collapsed: folded ? ['jobs'] : [], toggle: noop, edit: noop }}
       selected="dev" activeName={name} refreshing={false} inert={false} canCreate selectServer={noop} close={noop}
       onConnect={noop} disconnect={noop} retry={noop} refresh={noop} create={noop} open={open} kill={noop}/></>;
@@ -63,6 +64,32 @@ export async function runActivityTests() {
       throw Error('Updating a legacy hook should leave the integration installed');
     }
     flushSync(() => find('dialog button[aria-label="关闭"]')!.click());
+    const animated = matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    send('other-work', 'running');
+    if (!find('.server-row .ai-working') || find('.session-card .ai-working')) throw Error('Working status leaked to a same-name session');
+    send('dev-build', 'running');
+    const running = find('.session-card:not(.selected) .row-main .ai-working');
+    if (!running || running.title !== 'Codex · 执行中' || find('.session-highlight') || find('.feed-bell b')) {
+      throw Error('Work should be visible in the sidebar without producing an alert');
+    }
+    const card = running.closest('.session-card')!;
+    const orbit = running.querySelector('.ai-orbit')!;
+    const caption = running.querySelector('span')!;
+    if (getComputedStyle(caption).writingMode !== 'vertical-rl' || caption.offsetHeight <= caption.offsetWidth ||
+        running.getBoundingClientRect().height > card.getBoundingClientRect().height ||
+        running.getBoundingClientRect().right > card.querySelector('.danger')!.getBoundingClientRect().left ||
+        running.getBoundingClientRect().left < card.querySelector('strong')!.getBoundingClientRect().right ||
+        animated !== (getComputedStyle(orbit).animationName === 'spin')) {
+      throw Error('Working indicator must fit between the name and the terminate button and respect reduced motion');
+    }
+    mount.style.width = '290px';
+    if (!caption.offsetWidth || caption.textContent !== '工作中') throw Error('A wide sidebar should display the working label');
+    send('dev-work', 'background', 'agy');
+    flushSync(() => root.render(<Sidebar folded/>));
+    if (!find('.session-group .ai-working')?.title.startsWith('2 个会话')) throw Error('Missing folded group activity');
+    flushSync(() => root.render(<Sidebar/>));
+    send('dev-work', 'cancelled', 'agy');
+    if (find('.session-card.selected .ai-working')) throw Error('Cancelled work still appears active');
     send('other-work', 'waiting');
     send('other-build', 'done');
     if (find('.session-highlight.done') || !find('.server-row .session-highlight.waiting') || find('.session-card .session-highlight')) {
@@ -70,12 +97,12 @@ export async function runActivityTests() {
     }
     send('dev-work', 'done');
     send('dev-build', 'waiting');
+    if (find('.ai-working')) throw Error('Finished or waiting sessions should not look busy');
     const done = find('.session-card.selected .session-highlight.done');
     const waiting = find('.session-card:not(.selected) .session-highlight.waiting');
     if (!done || !waiting || getComputedStyle(done).borderColor === getComputedStyle(waiting).borderColor) {
       throw Error('The active and background sessions should show their own status');
     }
-    const animated = matchMedia('(prefers-reduced-motion: no-preference)').matches;
     if (animated !== (getComputedStyle(waiting).animationName === 'session-highlight-pulse')) {
       throw Error('The session pulse should follow the motion preference');
     }
@@ -94,18 +121,23 @@ export async function runActivityTests() {
     if (!find('.session-group > .session-highlight.waiting')) throw Error('A folded group should show pending input');
     flushSync(() => root.render(<Sidebar/>));
     send('dev-build', 'running');
+    const still = find('.session-card .ai-orbit');
+    if (!still || getComputedStyle(still).animationName !== 'none') throw Error('Disabled effects must keep a static working indicator');
     if (find('.session-card .session-highlight.waiting')) throw Error('Resuming should clear an unread waiting border');
     send('dev-work', 'running');
     send('dev-work', 'done');
     send('dev-build', 'done');
+    if (find('.ai-working')) throw Error('Completion should clear working indicators');
     if (!find('.session-card:not(.selected) .session-highlight.done')) throw Error('Completion should highlight the background session');
     if (mount.querySelectorAll('.session-card .session-highlight.done').length !== 2) throw Error('Tied Codex candidates should both flash');
     find('.session-card:not(.selected) .row-main')!.click();
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (find('.session-card.selected .session-highlight')) throw Error('Reading the session should clear its border');
+    send('other-work', 'running');
     flushSync(() => emit({ type: 'disconnected', connectionId: 'other', terminalId: '' }));
-    if (find('.server-row .session-highlight')) throw Error('Disconnecting should clear the server border');
+    if (find('.server-row .session-highlight, .server-row .ai-working')) throw Error('Disconnecting should clear server activity');
     return ['AI sidebar highlights across servers, running, waiting, completion, reading and disconnect',
+      'AI working badges on sessions, folded groups and other servers with motion preferences',
       'Three-second active flash and persistent background notification animation',
       'Codex notification script upgrade and simultaneous candidate highlights'];
   } finally {

@@ -12,6 +12,19 @@ export function ActivityIcon({ value, unread }: { value?: Activity; unread?: boo
     aria-label={value ? activityLabel(value) : '空闲'} title={value ? activityLabel(value) : '空闲'}/>;
 }
 
+export function WorkingBadge({ label }: { label: string }) {
+  return <span className="ai-working" role="img" aria-label={label} title={label}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeOpacity=".24" strokeWidth="1.5"/>
+      <path d="M12 4.5C13.4 9.7 14.3 10.6 19.5 12 14.3 13.4 13.4 14.3 12 19.5 10.6 14.3 9.7 13.4 4.5 12 9.7 10.6 10.6 9.7 12 4.5Z"/>
+      <g className="ai-orbit">
+        <path d="M2 12A10 10 0 0 1 12 2" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6"/>
+        <circle cx="12" cy="2" r="2"/>
+      </g>
+    </svg><span>工作中</span>
+  </span>;
+}
+
 type Feed = ReturnType<typeof useActivity>;
 
 function Integrations({ server, active }: { server: ServerConnection; active?: OpenTerminal }) {
