@@ -16,8 +16,7 @@
 @media (prefers-reduced-motion: no-preference) {
   @keyframes activity-pulse { from { opacity: .55; } to { opacity: 1; } }
   @keyframes session-highlight-pulse { 50% { opacity: .18; } }
-  :root[data-effects] .session-highlight { animation: session-highlight-pulse 1.2s ease-in-out 3; }
-  :root[data-busy] .session-highlight { animation-play-state: paused; opacity: 1 !important; }
+  :root[data-effects] .session-highlight { animation: session-highlight-pulse 1s ease-in-out infinite; }
 }
 .feed-bell { position: relative; }
 .feed-bell b { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 1px 3px; border-radius: 9px; color: var(--canvas); background: var(--accent); font: 600 10px/1.2 system-ui; }
@@ -27,7 +26,7 @@
 .feed-title, .integration, .history-search, .history-list section > div { display: flex; gap: 8px; align-items: center; }
 .feed-title { justify-content: space-between; overflow-wrap: anywhere; }
 .feed-title small, .integration small, .feed-list small, .feed-tabs + section > small { font-size: 12px; display: block; color: var(--muted); }
-.integration { border-top: 1px solid var(--line); padding: 14px 0; }
+.integration { border-top: 1px solid var(--line); padding: 14px 0; flex-wrap: wrap; }
 .integration > div { margin-right: auto; }
 .integration button { flex: none; }
 .settings.alerts input[type=checkbox] { flex: none; width: 18px; height: 18px; }

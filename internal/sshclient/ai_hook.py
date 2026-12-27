@@ -1,17 +1,25 @@
 # Nohop Codex notification hook v1
+# Shared Codex routing v3
 # Only bounded status metadata leaves this process. Never log stdin or return a decision.
+import fcntl
 import glob
+import hashlib
 import json
 import os
 import socket
 import subprocess
 import sys
+import time
 
 
 def state(tool, data):
     event = data.get("hook_event_name") or data.get("hookEventName")
     if data.get("agent_id") or (data.get("rootConversationId") and
                                 data.get("rootConversationId") != data.get("conversationId")):
+        return
+    # PermissionRequest runs BEFORE Codex decides whether a human will be
+    # prompted. Automatic review goes through the same hook.
+    if tool == "codex" and event == "PermissionRequest":
         return
     if event == "Stop":
         reason = data.get("terminationReason", "")
@@ -40,27 +48,133 @@ def session_name():
     return os.environ.get("STY", "").partition(".")[2]
 
 
+def codex_panes():
+    # A shared Codex app server has no TMUX_PANE. Read only tmux metadata,
+    # never pane contents. Keep paths and titles inside this process.
+    rows = subprocess.check_output(
+        ["tmux", "list-panes", "-a", "-F",
+         "#{pane_id}\t#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_title}"],
+        timeout=1, stderr=subprocess.DEVNULL).decode(errors="replace")
+    for row in rows.splitlines():
+        fields = row.split("\t", 4)
+        if len(fields) != 5:
+            continue
+        pane, name, cmd, path, title = fields
+        if cmd != "codex":
+            continue
+        busy = any(len(word) == 1 and word in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" for word in title.split())
+        # Codex alternates the punctuation while a prompt is open.
+        waiting = title.partition(" | ")[0] in ("[ ! ] Action Required", "[ . ] Action Required")
+        yield pane, name, path, busy, waiting
+
+
+def send(paths, sessions, tool, phase, binding=None):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+        sender.setblocking(False)
+        for path in paths:
+            try:
+                if binding and path.startswith("watch-v2-"):
+                    sender.sendto(binding, path)
+                else:
+                    for name in sessions:
+                        sender.sendto(json.dumps([name, tool, phase]).encode(), path)
+            except OSError:
+                pass
+
+
+def watch_prompts():
+    # The TUI displays both Questions and manual approvals after hooks return.
+    # Both carry a pane-local marker, so never broadcast waiting by directory.
+    previous, notified = set(), set()
+    script = os.stat(__file__)
+    idle_since = time.monotonic()
+    while time.monotonic() - idle_since < 3:
+        paths = glob.glob("watch-*.sock")
+        if not paths or not os.path.samestat(script, os.stat(__file__)):
+            return
+        # Abrupt SSH disconnects can leave a socket filename behind.
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+            for path in paths:
+                try:
+                    probe.connect(path)
+                    break
+                except OSError:
+                    continue
+            else:
+                return
+        panes = list(codex_panes())
+        if not panes:
+            return
+        waiting = {name for _, name, _, _, prompt in panes if prompt}
+        running = {name for _, name, _, busy, _ in panes if busy}
+        if waiting or running:
+            idle_since = time.monotonic()
+        # Confirm the marker across two samples and send once per prompt.
+        confirmed = waiting & previous
+        if confirmed - notified:
+            send(paths, confirmed - notified, "codex", "waiting")
+        resumed = (notified - waiting) & running
+        if resumed:
+            send(paths, resumed, "codex", "running")
+        notified = (notified & waiting) | confirmed
+        previous = waiting
+        time.sleep(0.5)
+
+
+def start_prompt_watch():
+    # One short-lived observer shared by all panes, including older clients.
+    # Inherit only the lock, never the hook's stdin or output streams.
+    with open(__file__, "rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        subprocess.Popen([sys.executable, "-I", __file__, "--watch-prompts"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         pass_fds=(lock.fileno(),), start_new_session=True)
+
+
 def main():
     tool = sys.argv[1]
+    os.chdir(os.path.dirname(os.path.realpath(__file__)))
+    if tool == "--watch-prompts":
+        watch_prompts()
+        return
+    paths = glob.glob("watch-*.sock")
+    if not paths:
+        return
+    binding = None
     if len(sys.argv) == 3:
-        session, phase = sys.argv[2], "test"
+        sessions, phase = {sys.argv[2]}, "test"
     else:
         data = json.load(sys.stdin)
         phase = state(tool, data)
+        if (tool == "codex" and not data.get("agent_id") and not os.environ.get("STY")
+                and (phase == "running" or data.get("hook_event_name") == "PermissionRequest")):
+            try:
+                start_prompt_watch()
+            except OSError:
+                # A host without advisory locks can still deliver hook events.
+                pass
         if not phase:
             return
         session = session_name()
-    if not session:
-        return
-    os.chdir(os.path.dirname(os.path.realpath(__file__)))
-    payload = json.dumps([session, tool, phase]).encode()
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
-        sender.setblocking(False)
-        for path in glob.glob("watch-*.sock"):
-            try:
-                sender.sendto(payload, path)
-            except OSError:
-                pass
+        if session:
+            sessions = {session}
+        elif tool == "codex" and data.get("session_id"):
+            panes = [[pane, name, path == data.get("cwd"), busy]
+                     for pane, name, path, busy, _ in codex_panes()]
+            if not panes:
+                return
+            token = hashlib.sha256(data["session_id"].encode()).hexdigest()
+            submit = data.get("hook_event_name") == "UserPromptSubmit"
+            binding = json.dumps([token, phase, submit, panes]).encode()
+            # Older clients on the same host can only receive plain status events.
+            candidates = [row for row in panes if row[2]] or panes
+            sessions = {row[1] for row in candidates if row[3]} or {row[1] for row in candidates}
+        else:
+            return
+    send(paths, sessions, tool, phase, binding)
 
 
 if __name__ == "__main__":

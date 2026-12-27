@@ -65,7 +65,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
   }, [toast]);
   useEffect(() => {
     if (!flash) return;
-    const timer = setTimeout(() => setFlash(undefined), 4000);
+    const timer = setTimeout(() => setFlash(undefined), 3000);
     return () => clearTimeout(timer);
   }, [flash]);
   function open(id: string, target?: number) {
@@ -81,6 +81,9 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     if (!tab || (tool === 'terminal' && phase !== 'test' && !prefs.terminal)) return;
     const now = Date.now();
     const prev = states.current[id];
+    // OSC 9;4 is generic progress metadata. Only Codex's own prompt signal
+    // can put a tracked Codex turn into the waiting state.
+    if (tool === 'terminal' && phase === 'waiting' && prev?.tool === 'codex') return;
     // Structured waiting signals can supplement an agy turn. Plain bells
     // and test notifications never change the state of an active task.
     const progress = tool === 'terminal' && (phase === 'waiting' || phase === 'failed');

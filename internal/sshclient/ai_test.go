@@ -178,7 +178,9 @@ func TestAIIntegration(t *testing.T) {
 			run("{\"hookEventName\":\"Stop\",\"terminationReason\":\"ERROR\",\"error\":\"secret\"}", "failed")
 		} else {
 			run("{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"secret\"}", "running")
-			run("{\"hook_event_name\":\"PermissionRequest\"}", "waiting")
+			if tool == "claude" {
+				run("{\"hook_event_name\":\"PermissionRequest\"}", "waiting")
+			}
 			run("{\"hook_event_name\":\"Stop\"}", "done")
 			if tool == "claude" {
 				run("{\"hook_event_name\":\"StopFailure\"}", "failed")
@@ -245,5 +247,145 @@ func TestAIEventsOverSSH(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("event never arrived")
+	}
+}
+
+func TestCodexSharedServer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux hook integration")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("requires python3")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, name := range []string{"TMUX_PANE", "TMUX", "STY", "CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	write(filepath.Join(home, "tmux"), "#!/bin/sh\n[ \"$1\" = list-panes ] && cat \"$HOME/panes\"\n")
+	ch := make(chan TerminalEvent, 32)
+	c := New(func(e TerminalEvent) { ch <- e }, nil, nil, nil, nil)
+	c.conn = &connection{local: true, info: ConnectionInfo{Platform: "linux", Backend: "tmux"}, done: make(chan struct{})}
+	for _, name := range []string{"one", "two", "other", "shell"} {
+		c.terminals[name] = &terminal{id: name, name: name}
+	}
+	defer func() {
+		c.mu.Lock()
+		clear(c.terminals)
+		c.mu.Unlock()
+		c.Disconnect()
+	}()
+	configure := func(action string, upgrade bool) {
+		t.Helper()
+		items, err := c.ConfigureAI(action, "codex", "")
+		if err != nil || len(items) != 3 || !items[0].Enabled || items[0].UpdateAvailable != upgrade {
+			t.Fatalf("unexpected %s result %v: %v", action, items, err)
+		}
+	}
+	configure("install", false)
+	script := filepath.Join(home, ".local/share/nohop-codex/hooks/codex.py")
+	config := filepath.Join(home, ".codex/hooks.json")
+	toml := filepath.Join(home, ".codex/config.toml")
+	const title = "[tui]\nterminal_title = [\"project\"]\n"
+	const old = "# Nohop Codex notification hook v1\n# Shared Codex routing v2\n"
+	original := read(config) + "\n"
+	write(config, original)
+	write(toml, title)
+	write(script, old)
+	configure("probe", true)
+	if read(script) != old {
+		t.Fatal("probe changed the installed hook")
+	}
+	configure("install", false)
+	configure("install", false)
+	backups, _ := filepath.Glob(script + ".nohop-*.bak")
+	if len(backups) != 1 || read(backups[0]) != old || read(script) != aiHook || read(config) != original || read(toml) != title {
+		t.Fatal("script upgrade must back up once and preserve both Codex configs")
+	}
+
+	// Only the title animation differs between two Codex panes in the same directory.
+	panes := func(first, second string) {
+		t.Helper()
+		write(filepath.Join(home, "panes"),
+			"%0\tone\tcodex\t/work tree\t"+first+"\n%1\ttwo\tcodex\t/work tree\t"+second+
+				"\n%2\tother\tcodex\t/other\t⠧ other\n%3\tshell\tbash\t/work tree\t⠋ secret\n%4\ttwo\tcodex\t/work tree\tidle\n")
+	}
+	run := func(thread, event, phase string, want ...string) {
+		t.Helper()
+		cmd := exec.Command("python3", "-I", script, "codex")
+		cmd.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":%q,"hook_event_name":%q,"cwd":"/work tree","prompt":"secret"}`, thread, event))
+		if output, err := cmd.CombinedOutput(); err != nil || len(output) > 0 {
+			t.Fatal(err, string(output))
+		}
+		if len(want) == 0 {
+			select {
+			case e := <-ch:
+				t.Fatalf("unexpected notification for %s: %+v", event, e)
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+		missing := map[string]bool{}
+		for _, name := range want {
+			missing[name] = true
+		}
+		for range want {
+			select {
+			case e := <-ch:
+				if e.Type != "ai" || e.Tool != "codex" || e.Phase != phase || !missing[e.TerminalID] || e.Data != "" || e.Message != "" {
+					t.Fatalf("unexpected event for %s: %+v", event, e)
+				}
+				delete(missing, e.TerminalID)
+			case <-time.After(3 * time.Second):
+				t.Fatalf("missing %s for %v", event, missing)
+			}
+		}
+	}
+	panes("⠋ work", "work")
+	run("a", "UserPromptSubmit", "running", "one")
+	panes("⠼ work", "⠧ work")
+	run("b", "UserPromptSubmit", "running", "two")
+	// Automatic permission review is not a user-facing prompt.
+	run("a", "PermissionRequest", "")
+	panes("[ ! ] Action Required | work", "⠧ work")
+	run("a", "PermissionRequest", "waiting", "one")
+	run("a", "PermissionRequest", "")
+	panes("work", "⠧ work")
+	run("a", "PostToolUse", "running", "one")
+	run("a", "Stop", "done", "one")
+	run("b", "Stop", "done", "two")
+	// No spinner, no binding. Include every tied session, once per session.
+	panes("work", "work")
+	run("a", "UserPromptSubmit", "running", "one", "two")
+	run("a", "PermissionRequest", "")
+	run("a", "Stop", "done", "one", "two")
+	panes("work", "⠏ work")
+	run("a", "Stop", "done", "two")
+	// Questions do not fire PermissionRequest. The observer should recognize
+	// the exact pane even with the same cwd and no spinner on either side.
+	panes("work", "work")
+	run("c", "UserPromptSubmit", "running", "one", "two")
+	panes("work", "[ ! ] Action Required | work")
+	select {
+	case e := <-ch:
+		if e.Phase != "waiting" || e.TerminalID != "two" {
+			t.Fatalf("misrouted question: %+v", e)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("question without a permission request was missed")
 	}
 }

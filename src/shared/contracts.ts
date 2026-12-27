@@ -74,7 +74,7 @@ export interface TerminalScrollState { lines: number; position: number; rows: nu
 
 export type AITool = 'codex' | 'claude' | 'agy';
 export type AIPhase = 'running' | 'background' | 'waiting' | 'failed' | 'done' | 'cancelled' | 'test';
-export interface AIIntegration { tool: AITool; found: boolean; enabled: boolean; error?: string }
+export interface AIIntegration { tool: AITool; found: boolean; enabled: boolean; updateAvailable?: boolean; error?: string }
 export interface TerminalDrop { id: string; request: string; file: string; number: number; count: number; size: number; sent: number; done: boolean; paths?: string[]; error?: string }
 
 export type TerminalEvent =

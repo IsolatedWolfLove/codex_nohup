@@ -22,36 +22,20 @@ var aiConfig string
 var aiHook string
 
 type AIIntegration struct {
-	Tool    string `json:"tool"`
-	Found   bool   `json:"found"`
-	Enabled bool   `json:"enabled"`
-	Error   string `json:"error,omitempty"`
+	Tool            string `json:"tool"`
+	Found           bool   `json:"found"`
+	Enabled         bool   `json:"enabled"`
+	UpdateAvailable bool   `json:"updateAvailable,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 func validTool(tool string) bool { return tool == "codex" || tool == "claude" || tool == "agy" }
 
 // A private datagram socket per attached client avoids tmux passthrough,
 // disk-backed event logs, and polling a new SSH session every few seconds.
-const aiListener = `
-import os, select, socket, sys, uuid
-os.chdir(os.path.expanduser("~/.local/share/nohop-codex/hooks"))
-os.umask(0o077)
-path = "watch-" + uuid.uuid4().hex + ".sock"
-with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
-    sock.bind(path)
-    try:
-        print("ready", flush=True)
-        while True:
-            inputs, _, _ = select.select([sock, sys.stdin], [], [])
-            if sys.stdin in inputs:
-                break
-            data = sock.recv(1024)
-            if b"\n" not in data:
-                sys.stdout.buffer.write(data + b"\n")
-                sys.stdout.buffer.flush()
-    finally:
-        os.unlink(path)
-`
+//
+//go:embed ai_listener.py
+var aiListener string
 
 // ConfigureAI serializes configuration changes per connection. A probe reads only
 // installation flags, never the user's hook commands, prompts or server credentials.

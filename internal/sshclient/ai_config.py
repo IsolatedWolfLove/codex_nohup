@@ -20,6 +20,14 @@ events = {
     "agy": ["PreInvocation", "Stop"],
 }
 key = "nohop-codex-notifications"
+# Older clients check the first line before uninstalling a managed hook.
+marker = b"# Nohop Codex notification hook v1\n"
+shared = marker + b"# Shared Codex routing v3\n"
+
+
+def needs_update(content):
+    normalized = content.replace(b"\r\n", b"\n")
+    return normalized.startswith(marker) and not normalized.startswith(shared)
 
 
 def command(tool):
@@ -55,8 +63,11 @@ def status(tool):
                              for groups in cfg.get("hooks", {}).values() for group in groups
                              for h in group.get("hooks", []))
         item["enabled"] = registered
-        if registered and not (root / (tool + ".py")).is_file():
+        script = root / (tool + ".py")
+        if registered and not script.is_file():
             item["error"] = "通知脚本缺失，请卸载后重新启用"
+        elif registered and tool == "codex" and not script.is_symlink():
+            item["updateAvailable"] = needs_update(script.read_bytes())
     except Exception:
         item["error"] = "配置不可读或格式不受支持，已跳过"
     return item
@@ -74,11 +85,28 @@ def atomic(path, content):
                 os.unlink(f.name)
 
 
-def change(tool, install):
+def backup(path, original):
+    if path.is_symlink() or path.read_bytes() != original:
+        raise ValueError("配置已变化，请重试")
+    with tempfile.NamedTemporaryFile(prefix=path.name + ".nohop-", suffix=".bak", dir=path.parent, delete=False) as f:
+        f.write(original)
+
+
+def change(tool, install, upgrade):
+    script = root / (tool + ".py")
+    if script.is_symlink():
+        raise ValueError("通知脚本路径已被其他文件占用")
+    if upgrade:
+        # Keep hooks.json byte-for-byte intact, including trusted command paths.
+        previous = script.read_bytes()
+        if not needs_update(previous):
+            raise ValueError("通知脚本已变化，请重新检测")
+        backup(script, previous)
+        atomic(script, base64.b64decode(sys.argv[3]))
+        return
     path = configs[tool]
     cfg, original = load(path)
-    script = root / (tool + ".py")
-    if script.is_symlink() or (script.exists() and not script.read_bytes().startswith(b"# Nohop Codex notification hook v1\n")):
+    if script.exists() and not script.read_bytes().replace(b"\r\n", b"\n").startswith(marker):
         raise ValueError("通知脚本路径已被其他文件占用")
     if tool == "agy":
         managed = {event: [entry(tool)] for event in events[tool]}
@@ -104,10 +132,7 @@ def change(tool, install):
         if not hooks:
             cfg.pop("hooks", None)
     if original is not None:
-        if path.read_bytes() != original:
-            raise ValueError("配置已变化，请重试")
-        with tempfile.NamedTemporaryFile(prefix=path.name + ".nohop-", suffix=".bak", dir=path.parent, delete=False) as backup:
-            backup.write(original)
+        backup(path, original)
     if install:
         atomic(script, base64.b64decode(sys.argv[3]))
     atomic(path, (json.dumps(cfg, ensure_ascii=False, indent=2) + "\n").encode())
@@ -117,8 +142,11 @@ def change(tool, install):
 
 try:
     action, tool = sys.argv[1:3]
-    if action in ("install", "remove") and status(tool)["enabled"] != (action == "install"):
-        change(tool, action == "install")
+    if action in ("install", "remove"):
+        item = status(tool)
+        upgrade = action == "install" and item.get("updateAvailable")
+        if item["enabled"] != (action == "install") or upgrade:
+            change(tool, action == "install", upgrade)
     print(json.dumps([status(name) for name in configs]))
 except Exception as err:
     sys.exit("无法更新 AI 工具配置：" + str(err))

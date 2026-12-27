@@ -28,7 +28,9 @@ function Integrations({ server, active }: { server: ServerConnection; active?: O
         if (result.some(item => item.enabled)) localStorage.setItem(monitorKey(server), '1');
         else localStorage.removeItem(monitorKey(server));
       } catch { setMessage('重连后请手动重新检测'); }
-      if (action === 'install') setMessage('已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
+      if (action === 'install') setMessage(items.some(item => item.tool === tool && item.updateAvailable)
+        ? '已备份并更新 Codex 通知脚本。请在终端发送一条消息，完成后查看通知记录。'
+        : '已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
       if (action === 'remove') setMessage('已移除通知脚本及对应规则，请重新启动该 CLI。');
       if (action === 'test') setMessage('已请求测试，请在通知记录中核对结果。');
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
@@ -42,13 +44,14 @@ function Integrations({ server, active }: { server: ServerConnection; active?: O
     {server.info?.platform === 'linux' ? <>
       <p>启用会备份并更新此主机当前用户的工具配置，需要 Python 3。仅传送会话名、工具名和状态。卸载保留备份及其他规则。</p>
       {!items.length && busy && <p>正在检测…</p>}
-      {items.map(({ tool, found, enabled, error }) => <div className="integration" key={tool}>
-        <div><strong>{toolNames[tool]}</strong><small>{error || (enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
+      {items.map(({ tool, found, enabled, error, updateAvailable }) => <div className="integration" key={tool}>
+        <div><strong>{toolNames[tool]}</strong><small>{error || (updateAvailable ? '更新后可区分手动和自动审批' : enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
+        {updateAvailable && <button className="primary" title="仅备份并更新 Nohop 通知脚本，保留 Codex 配置和标题" disabled={busy} onClick={() => void run('install', tool)}>更新脚本</button>}
         {enabled && <button className="secondary" title="从当前主机发送测试事件" disabled={busy || !active?.id || !!error} onClick={() => void run('test', tool)}>测试</button>}
         <button className={enabled ? 'secondary' : 'primary'} disabled={busy || (!!error && !enabled)} onClick={() => void run(enabled ? 'remove' : 'install', tool)}>{enabled ? '卸载' : '启用'}</button>
       </div>)}
       {message && <p className="message" role="status">{message}</p>}
-      <small>测试验证通知通道。工具版本或信任设置可能影响实际事件。agy 的等待提示还需要终端转发状态信号。</small>
+      <small>测试验证通知通道。Codex 的提问和手动审批提醒需要 tmux 标题显示 Action Required。回合结束时无法区分的会话会一起提醒。agy 的等待提示还需要终端转发状态信号。</small>
     </> : <p>{server.info ? '自动安装目前支持 Linux 主机。可开启终端原生提醒。' : '连接后可检测工具。'}</p>}
   </section>;
 }
