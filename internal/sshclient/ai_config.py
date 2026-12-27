@@ -30,6 +30,7 @@ shared = marker + b"# Shared Codex routing v3\n"
 releases = (
     "02d32a3a27d7afbc1275743fe1225055a434fae51cd90befbf409d1fea356993",
     "29f9a252cc2d11bd6991ca93e6617e2d37c2c1f53b099514965e207505cfac68",
+    "a1467021975e1be8d3bb2b8779b571d2a92150efba6f8e1715ea74aea7d70b4d",
 )
 
 

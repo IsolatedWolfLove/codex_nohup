@@ -279,7 +279,14 @@ func TestCodexSharedServer(t *testing.T) {
 		}
 		return string(data)
 	}
-	write(filepath.Join(home, "tmux"), "#!/bin/sh\n[ \"$1\" = list-panes ] && cat \"$HOME/panes\"\n")
+	write(filepath.Join(home, "tmux"), `#!/bin/sh
+[ "$1" = list-panes ] || exit 1
+if [ -f "$HOME/empty-once" ]; then
+    mv "$HOME/empty-once" "$HOME/observed-empty"
+    exit 0
+fi
+cat "$HOME/panes"
+`)
 	ch := make(chan TerminalEvent, 32)
 	c := New(func(e TerminalEvent) { ch <- e }, nil, nil, nil, nil)
 	c.conn = &connection{local: true, info: ConnectionInfo{Platform: "linux", Backend: "tmux"}, done: make(chan struct{})}
@@ -323,9 +330,15 @@ func TestCodexSharedServer(t *testing.T) {
 	// Only the title animation differs between two Codex panes in the same directory.
 	panes := func(first, second string) {
 		t.Helper()
-		write(filepath.Join(home, "panes"),
+		// The observer runs concurrently. Publish each simulated tmux
+		// snapshot atomically so it can't accidentally read a truncated file.
+		tmp := filepath.Join(home, "next-panes")
+		write(tmp,
 			"%0\tone\tcodex\t/work tree\t"+first+"\n%1\ttwo\tcodex\t/work tree\t"+second+
 				"\n%2\tother\tcodex\t/other\t⠧ other\n%3\tshell\tbash\t/work tree\t⠋ secret\n%4\ttwo\tcodex\t/work tree\tidle\n")
+		if err := os.Rename(tmp, filepath.Join(home, "panes")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	run := func(thread, event, phase string, want ...string) {
 		t.Helper()
@@ -381,11 +394,17 @@ func TestCodexSharedServer(t *testing.T) {
 	// the exact pane even with the same cwd and no spinner on either side.
 	panes("work", "work")
 	run("c", "UserPromptSubmit", "running", "one", "two")
+	// A transient empty poll between submit and the question must not
+	// terminate the only observer. There is no next hook to restart it.
+	write(filepath.Join(home, "empty-once"), "")
 	panes("work", "[ ! ] Action Required | work")
 	select {
 	case e := <-ch:
 		if e.Phase != "waiting" || e.TerminalID != "two" {
 			t.Fatalf("misrouted question: %+v", e)
+		}
+		if _, err := os.Stat(filepath.Join(home, "observed-empty")); err != nil {
+			t.Fatal("observer did not exercise the empty poll", err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("question without a permission request was missed")

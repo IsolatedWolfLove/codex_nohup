@@ -294,6 +294,11 @@ npm run test:terminal-browser
 - Linux 远端目录为 `~/.local/share/nohop-codex/images/`，文件权限为 `0600`；Windows 为 `%LOCALAPPDATA%\NohopCodex\images\`。
 - 上传的截图会保留在服务器，便于 AI 后续读取，可在「SFTP 文件 → 临时文件」清理。AI 本身须支持图片输入及文件路径读取。
 
+## v3.6.22 更新
+
+- 修复 tmux 暂时读不到 Codex 窗格时可能漏掉提问提醒的问题。监听会在原有 3 秒空闲期内重试，恢复后仍需连续两次看到等待提示才提醒。
+- 已启用通知的主机重连后会自动备份并更新未经修改的旧版 Hook。此版本也包含 v3.6.21 的改动。
+
 ## v3.6.21 更新
 
 - 远端 tmux 和 screen 标签在后台 5 分钟后自动休眠，点击即重新挂接。通道不足时先回收闲置辅助通道，再让最久未查看的后台标签休眠。已配置的 AI Hook 仍可发送提醒。

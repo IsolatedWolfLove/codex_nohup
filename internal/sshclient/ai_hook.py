@@ -102,9 +102,17 @@ def watch_prompts():
                     continue
             else:
                 return
-        panes = list(codex_panes())
+        try:
+            panes = list(codex_panes())
+        except (OSError, subprocess.SubprocessError):
+            panes = []
         if not panes:
-            return
+            # tmux can briefly lose the foreground command or fail a poll.
+            # Questions have no hook to restart us. Keep the idle deadline
+            # and existing alerts, but require two fresh matching samples.
+            previous.clear()
+            time.sleep(0.5)
+            continue
         waiting = {name for _, name, _, _, prompt in panes if prompt}
         running = {name for _, name, _, busy, _ in panes if busy}
         if waiting or running:
