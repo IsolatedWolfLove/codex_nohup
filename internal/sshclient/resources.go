@@ -232,6 +232,12 @@ func (conn *connection) expireResources(ch *resourceChannel, delay time.Duration
 	ch.expiry = timer
 }
 
+func linuxResourceCommand(script string) string {
+	// go:embed preserves checkout bytes. A Windows CR after "do" is part
+	// of the token in POSIX sh, so the shell would exit before any sample.
+	return "exec sh -c " + quoteSh(strings.ReplaceAll(script, "\r\n", "\n"))
+}
+
 func (conn *connection) startResources(ch *resourceChannel) error {
 	s, err := conn.newSession(ch.ctx)
 	if err != nil {
@@ -256,7 +262,7 @@ func (conn *connection) startResources(ch *resourceChannel) error {
 	ch.session, ch.input, ch.scanner = s, in, bufio.NewScanner(out)
 	conn.resourceMu.Unlock()
 	ch.scanner.Buffer(make([]byte, 4096), 16*1024)
-	command := "exec sh -c " + quoteSh(linuxResources)
+	command := linuxResourceCommand(linuxResources)
 	if conn.info.Platform == "windows" {
 		command = psCommand(windowsResources)
 	}

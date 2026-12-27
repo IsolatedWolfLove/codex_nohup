@@ -50,13 +50,26 @@ func TestResourceParsing(t *testing.T) {
 	}
 }
 
+func TestLinuxResourceCommandLineEndings(t *testing.T) {
+	lf := strings.ReplaceAll(linuxResources, "\r\n", "\n")
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	want := "exec sh -c " + quoteSh(lf)
+	for _, script := range []string{lf, crlf} {
+		if got := linuxResourceCommand(script); got != want {
+			t.Fatal("the SSH command must use POSIX line endings on every client")
+		}
+	}
+}
+
 func TestResourceShell(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux counters")
 	}
-	// No request means no scan. One line of stdin yields exactly one reply.
+	// Exercise the exact command sent by a client built from a CRLF checkout,
+	// including the outer login shell. No request means no scan.
+	crlf := strings.ReplaceAll(strings.ReplaceAll(linuxResources, "\r\n", "\n"), "\n", "\r\n")
 	for _, n := range []int{0, 2} {
-		cmd := exec.Command("sh", "-c", linuxResources)
+		cmd := exec.Command("sh", "-c", linuxResourceCommand(crlf))
 		cmd.Stdin = strings.NewReader(strings.Repeat("sample\n", n))
 		data, err := cmd.Output()
 		if err != nil || strings.Count(string(data), "end\n") != n {
@@ -240,7 +253,7 @@ func TestResourceSlowGPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	cmd := exec.Command("sh", "-c", linuxResources)
+	cmd := exec.Command("sh", "-c", linuxResourceCommand(linuxResources))
 	cmd.Stdin = strings.NewReader("sample\n")
 	start := time.Now()
 	data, err := cmd.Output()

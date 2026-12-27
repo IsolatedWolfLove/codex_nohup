@@ -294,6 +294,10 @@ npm run test:terminal-browser
 - Linux 远端目录为 `~/.local/share/nohop-codex/images/`，文件权限为 `0600`；Windows 为 `%LOCALAPPDATA%\NohopCodex\images\`。
 - 上传的截图会保留在服务器，便于 AI 后续读取，可在「SFTP 文件 → 临时文件」清理。AI 本身须支持图片输入及文件路径读取。
 
+## v3.6.23 更新
+
+- 修复 Windows 客户端连接 Linux 主机时，资源监控和灵动岛可能提示「采样通道提前关闭」的问题。打包和发送命令时统一使用 Linux 换行符，升级客户端即可生效。
+
 ## v3.6.22 更新
 
 - 修复 tmux 暂时读不到 Codex 窗格时可能漏掉提问提醒的问题。监听会在原有 3 秒空闲期内重试，恢复后仍需连续两次看到等待提示才提醒。

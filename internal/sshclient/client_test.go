@@ -299,7 +299,7 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 			switch {
 			case scrollStream != nil && cmd == "exec sh -c "+quoteSh(scrollScript()):
 				scrollStream(channel)
-			case resourceStream != nil && cmd == "exec sh -c "+quoteSh(linuxResources):
+			case resourceStream != nil && cmd == linuxResourceCommand(linuxResources):
 				resourceStream(channel)
 			case stream != nil && cmd == "exec python3 -I -u -c "+quoteSh(aiListener):
 				stream(channel)
@@ -356,7 +356,7 @@ func TestCommandCancellationKeepsSSHAlive(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := execCommandContext(ctx, conn.client, "exec sh -c "+quoteSh(linuxResources))
+		_, err := execCommandContext(ctx, conn.client, linuxResourceCommand(linuxResources))
 		done <- err
 	}()
 	select {

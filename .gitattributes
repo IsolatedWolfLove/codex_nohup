@@ -1,0 +1,4 @@
+# These scripts are embedded verbatim and run on a Linux host, even when
+# the client is built by the Windows runner.
+/internal/sshclient/*.sh text eol=lf
+/internal/sshclient/*.py text eol=lf
