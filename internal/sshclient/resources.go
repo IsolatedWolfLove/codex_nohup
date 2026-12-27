@@ -2,6 +2,7 @@ package sshclient
 
 import (
 	"bufio"
+	"context"
 	_ "embed"
 	"encoding/csv"
 	"errors"
@@ -101,11 +102,20 @@ func gpuUsage(line string) (GPUUsage, bool) {
 	return GPUUsage{fields[0], optionalNumber(fields[1]), memory(fields[2]), memory(fields[3]), optionalNumber(fields[4]), optionalNumber(fields[5])}, true
 }
 
+var (
+	errResourceEOF     = errors.New("采样通道提前关闭，未收到完整数据")
+	errResourceTimeout = errors.New("资源采样超过 12 秒，请检查服务器负载或磁盘、GPU 查询是否卡住")
+	errResourceStopped = errors.New("资源监控已关闭")
+)
+
 func readResources(scanner *bufio.Scanner, prev *counters, now time.Time) (ResourceSample, error) {
 	result := ResourceSample{Disks: []DiskUsage{}, GPUs: []GPUUsage{}, Network: []NetworkUsage{}, Load: []float64{}}
 	next := counters{at: now, net: map[string]NetworkUsage{}}
 	elapsed := now.Sub(prev.at).Seconds()
-	for n := 0; n < 256 && scanner.Scan(); n++ {
+	for n := 0; scanner.Scan(); n++ {
+		if n >= 256 {
+			return ResourceSample{}, errors.New("单次资源采样超过 256 行，请检查设备数量或登录脚本输出")
+		}
 		line := scanner.Text()
 		if line == "end" {
 			if result.Memory == 0 || result.Cores == 0 || next.total == 0 {
@@ -163,13 +173,15 @@ func readResources(scanner *bufio.Scanner, prev *counters, now time.Time) (Resou
 	if err := scanner.Err(); err != nil {
 		return ResourceSample{}, err
 	}
-	return ResourceSample{}, errors.New("服务器资源采集已中止")
+	return ResourceSample{}, errResourceEOF
 }
 
 // A channel is opened by the first request only. Its shell waits on stdin,
 // producing neither measurements nor traffic until the UI asks for one.
 // An idle timeout also removes the channel if the WebView goes away.
 type resourceChannel struct {
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
 	key     string
 	session *ssh.Session
 	input   io.WriteCloser
@@ -186,8 +198,19 @@ func (conn *connection) closeResources(key string, expired *time.Timer) {
 		conn.resourceMu.Unlock()
 		return
 	}
+	cause := errResourceStopped
+	if expired != nil && ch.busy {
+		cause = errResourceTimeout
+	}
+	conn.finishResourcesLocked(ch, cause)
+}
+
+// Caller holds resourceMu. Detach before closing to keep cancellation from
+// blocking a new panel and to avoid closing a replacement with the same key.
+func (conn *connection) finishResourcesLocked(ch *resourceChannel, cause error) {
 	conn.resources = nil
 	ch.expiry.Stop()
+	ch.cancel(cause)
 	session := ch.session
 	conn.resourceMu.Unlock()
 	if session != nil {
@@ -210,7 +233,7 @@ func (conn *connection) expireResources(ch *resourceChannel, delay time.Duration
 }
 
 func (conn *connection) startResources(ch *resourceChannel) error {
-	s, err := conn.client.NewSession()
+	s, err := conn.newSession(ch.ctx)
 	if err != nil {
 		return err
 	}
@@ -228,7 +251,7 @@ func (conn *connection) startResources(ch *resourceChannel) error {
 	if conn.resources != ch {
 		conn.resourceMu.Unlock()
 		_ = s.Close()
-		return errors.New("资源监控已关闭")
+		return errResourceStopped
 	}
 	ch.session, ch.input, ch.scanner = s, in, bufio.NewScanner(out)
 	conn.resourceMu.Unlock()
@@ -240,7 +263,41 @@ func (conn *connection) startResources(ch *resourceChannel) error {
 	return s.Start(command)
 }
 
+// Only the read-only sample may be repeated, once, within its original
+// deadline. A stopped panel or a timed out sample must not reopen a channel.
+func (conn *connection) collectResources(ch *resourceChannel) (ResourceSample, error) {
+	for attempt := 0; ; attempt++ {
+		if ch.session == nil || attempt > 0 {
+			if err := conn.startResources(ch); err != nil {
+				return ResourceSample{}, err
+			}
+		}
+		_, err := io.WriteString(ch.input, "sample\n")
+		var sample ResourceSample
+		if err == nil {
+			sample, err = readResources(ch.scanner, &ch.prev, time.Now())
+		}
+		truncated := errors.Is(err, errResourceEOF) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe)
+		if !truncated || attempt > 0 || ch.ctx.Err() != nil {
+			if truncated {
+				err = errResourceEOF
+			}
+			return sample, err
+		}
+		_ = ch.session.Close()
+		ch.prev = counters{}
+	}
+}
+
 func (c *Client) SampleResources(key string) (ResourceSample, error) {
+	sample, err := c.sampleResources(key)
+	if err != nil && !errors.Is(err, errResourceStopped) && c.emit != nil {
+		c.emit(TerminalEvent{Type: "resource-error", Message: err.Error()})
+	}
+	return sample, err
+}
+
+func (c *Client) sampleResources(key string) (ResourceSample, error) {
 	conn, err := c.current()
 	if err != nil {
 		return ResourceSample{}, err
@@ -254,35 +311,45 @@ func (c *Client) SampleResources(key string) (ResourceSample, error) {
 		conn.resourceMu.Unlock()
 		return ResourceSample{}, errors.New("正在进行其他资源采样")
 	}
-	first := ch == nil
-	if first {
-		ch = &resourceChannel{key: key}
+	if ch == nil {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		ch = &resourceChannel{key: key, ctx: ctx, cancel: cancel}
 		conn.resources = ch
 	}
 	ch.busy = true
 	conn.expireResources(ch, 12*time.Second)
 	conn.resourceMu.Unlock()
-	if first {
-		err = conn.startResources(ch)
+
+	// Session.Close does not guarantee that a stalled peer will send EOF.
+	// Let the caller return immediately when the timer or the UI cancels.
+	type outcome struct {
+		sample ResourceSample
+		err    error
 	}
-	if err == nil {
-		_, err = io.WriteString(ch.input, "sample\n")
-	}
-	var sample ResourceSample
-	if err == nil {
-		sample, err = readResources(ch.scanner, &ch.prev, time.Now())
-	}
-	if err != nil {
-		conn.closeResources(key, nil)
-		return ResourceSample{}, fmt.Errorf("资源采样失败：%w", err)
+	done := make(chan outcome, 1)
+	go func() {
+		sample, err := conn.collectResources(ch)
+		done <- outcome{sample, err}
+	}()
+	var result outcome
+	select {
+	case <-ch.ctx.Done():
+		return ResourceSample{}, context.Cause(ch.ctx)
+	case result = <-done:
 	}
 	conn.resourceMu.Lock()
-	if conn.resources == ch {
-		ch.busy = false
-		conn.expireResources(ch, 5*time.Second)
+	if conn.resources != ch {
+		conn.resourceMu.Unlock()
+		return ResourceSample{}, context.Cause(ch.ctx)
 	}
+	if result.err != nil {
+		conn.finishResourcesLocked(ch, result.err)
+		return ResourceSample{}, fmt.Errorf("资源采样失败：%w", result.err)
+	}
+	ch.busy = false
+	conn.expireResources(ch, 5*time.Second)
 	conn.resourceMu.Unlock()
-	return sample, nil
+	return result.sample, nil
 }
 
 func (c *Client) StopResources(key string) {

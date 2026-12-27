@@ -20,8 +20,8 @@ function check(value: unknown, message: string) { if (!value) throw Error(messag
 export async function runConnectionTests() {
   const mount = document.body.appendChild(document.createElement('div'));
   const root = createRoot(mount);
-  const { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
-  const { listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal } = desktop;
+  const { listSSHHosts, checkSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
+  const { listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal, setTerminalBackground } = desktop;
   const savedWorkspace = localStorage.getItem(workspaceKey);
   const savedMode = localStorage.getItem('nohop.theme');
   const savedEffects = localStorage.getItem('nohop.buttonEffects');
@@ -46,6 +46,9 @@ export async function runConnectionTests() {
 
   try {
     desktop.listSSHHosts = async () => [...hosts];
+    let unreachable = false;
+    desktop.checkSSHHosts = async aliases => Object.fromEntries(aliases.map(alias => [alias, unreachable && alias === 'dev'
+      ? { latencyMs: 0, issue: '连接超时' } : { latencyMs: 18 }]));
     desktop.addSSHHost = async alias => {
       if (alias === 'invalid') throw Error('别名无效');
       hosts.push({ alias, host: 'example.org', port: 22 });
@@ -74,6 +77,27 @@ export async function runConnectionTests() {
     key('Escape');
     check(document.activeElement === search, 'Escape should return to search');
 
+    unreachable = true;
+    await click('.reload-hosts');
+    const card = input('.host-item.offline .host-card');
+    check(card?.disabled && card.textContent?.includes('不可达') && getComputedStyle(card).filter.includes('grayscale'),
+      'An unreachable saved host must be grey and disabled');
+    const filter = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+      flushSync(() => search.dispatchEvent(new Event('input', { bubbles: true })));
+    };
+    search.focus();
+    filter('dev');
+    key('Enter');
+    card.click();
+    check(opened.length === 1, 'Neither Enter nor a click should start an unreachable connection');
+    filter('');
+    key('ArrowDown');
+    check(document.activeElement?.querySelector('strong')?.textContent === 'test', 'Keyboard navigation must skip offline hosts');
+    unreachable = false;
+    await click('.reload-hosts');
+    check(!input('.host-item.offline') && !input('.host-card').disabled && input('.host-latency').textContent?.includes('18 ms'),
+      'Refresh should re-enable a recovered host and show the port connection time');
     const inputData = { alias: 'dev', connectionId: 'dev', host: 'example.org', port: 22, username: 'test', authMethod: 'auto' as const };
     flushSync(() => root.render(<WorkspaceStart server={{ input: inputData,
       info: { connectionId: 'dev', host: 'example.org', platform: 'linux', backend: 'tmux' }, status: '已连接' }}
@@ -283,8 +307,11 @@ export async function runConnectionTests() {
     desktop.onTerminalEvent = listener => { event = listener; return () => {}; };
     let workspace!: ReturnType<typeof useWorkspace>;
     const idle = new TransferQueue(desktop);
+    const visibility: string[] = [];
+    const detached = new Set<string>();
+    desktop.setTerminalBackground = async (id, hidden) => { visibility.push(id + (hidden ? '-' : '+')); };
     function Recovery() {
-      workspace = useWorkspace(message => reports.push(message));
+      workspace = useWorkspace(message => reports.push(message), undefined, detached);
       const server = workspace.servers.find(s => s.input.connectionId === workspace.selected);
       return server ? <WorkspaceIsland pending={[]} server={server.input.host} panes={1}
         online={!!server.info} message={server.error || server.status} queue={idle} transfers={() => {}}
@@ -334,6 +361,28 @@ export async function runConnectionTests() {
     flushSync(() => event({ type: 'exit', terminalId: 'restored' }));
     check(workspace.terminals[0].id === 'fresh' && !workspace.terminals[0].ended && closed.join() === 'restored',
       'Replay of the previous exit must not break the new PTY');
+    visibility.length = 0;
+    detached.add('window');
+    const hiddenTab = { key: 'hidden', id: 'old-bg', name: 'build', backend: 'tmux', connectionId: 'dev', cwd: '' };
+    flushSync(() => workspace.setTerminals(list => [...list, hiddenTab, { ...hiddenTab, key: 'window', id: 'floating', name: 'floating' }]));
+    check(visibility.join() === 'old-bg-', 'Never idle a visible pane or an independent window');
+    let opens = 0;
+    desktop.openSession = async input => {
+      opens++;
+      check(input.existingOnly && input.name === 'build', 'A sleeping tab must never recreate a missing session');
+      return { terminalId: 'new-bg', sessionName: 'build', backend: 'tmux' };
+    };
+    flushSync(() => event({ type: 'parked', terminalId: 'old-bg' }));
+    await frame();
+    check(!opens && workspace.terminals[1].parked, 'Sleeping should retain an idle tab without immediately reattaching');
+    flushSync(() => workspace.selectTab('hidden', workspace.panes[1].id));
+    await frame();
+    check(opens === 1 && workspace.terminals[1].id === 'new-bg' && !workspace.terminals[1].parked
+      && !visibility.includes('fresh-') && closed.includes('old-bg'), 'Resume in a second pane while protecting the first');
+    flushSync(() => event({ type: 'parked', terminalId: 'old-bg' }));
+    check(!workspace.terminals[1].parked && opens === 1, 'Ignore late park notifications for the retired terminal');
+    flushSync(() => workspace.setLayout('single'));
+    check(visibility.includes('fresh-'), 'Hiding a split pane starts its background timer');
     const one = { ...recovered.info!, connectionId: 'alpha', instanceId: 'first', serverIdentity: 'route' };
     const two = { ...one, connectionId: 'beta', instanceId: 'second' };
     desktop.disconnect = async () => {};
@@ -349,7 +398,7 @@ export async function runConnectionTests() {
     await runFileConnectionTests();
     await runTerminalResyncTest();
     await runConversationGroupTests();
-    return ['Batch grouping across the launcher, sidebar and tab bar, collapsed by default', 'Rebuild a stalled terminal view without replaying input', 'SFTP reconnect invalidates old confirmations and preserves drafts', 'Retry an exited PTY and ignore stale exit events', 'Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
+    return ['SSH port availability, disabled cards, keyboard navigation and recovery on refresh', 'Sleep and reattach a hidden SSH tab, protecting split panes and detached windows', 'Batch grouping across the launcher, sidebar and tab bar, collapsed by default', 'Rebuild a stalled terminal view without replaying input', 'SFTP reconnect invalidates old confirmations and preserves drafts', 'Retry an exited PTY and ignore stale exit events', 'Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
       'First-host save, retry, save-only, host keyboard navigation and session selection',
       'Shared theme preference and system appearance', 'Independent surface and button preferences, accessible connection effects',
       'Retry and session button feedback across instant navigation',
@@ -362,7 +411,7 @@ export async function runConnectionTests() {
   } finally {
     root.unmount();
     mount.remove();
-    Object.assign(desktop, { listSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal });
+    Object.assign(desktop, { listSSHHosts, checkSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal, setTerminalBackground });
     if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
     else localStorage.setItem(workspaceKey, savedWorkspace);
     if (savedMode === null) localStorage.removeItem('nohop.theme');

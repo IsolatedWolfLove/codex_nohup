@@ -68,7 +68,7 @@
 .host-card, .pin-host, .cancel-host { scroll-margin-top: 60px; }
 .host-item { position: relative; border: 1px solid var(--line); background: var(--surface); min-width: 0; }
 .host-grid .host-item { border-radius: 12px; }
-.host-item:hover, .host-item:focus-within { background: #192637; border-color: #446589; z-index: 1; }
+.host-item:not(.offline):hover, .host-item:focus-within { background: #192637; border-color: #446589; z-index: 1; }
 .host-card {
   width: 100%; display: grid; align-items: center; text-align: left; border-radius: inherit;
   grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px 12px; padding: 19px 17px 13px;
@@ -85,6 +85,13 @@
 .host-grid .host-route, .host-grid .host-action { margin-top: 11px; }
 .host-route span { overflow: hidden; text-overflow: ellipsis; }
 .host-action { color: var(--accent); }
+.host-route { min-width: 0; }
+.host-latency, .host-reason { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.host-latency { display: inline-flex; align-items: center; gap: 5px; }
+.host-latency::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--success, #67e1bf); }
+.host-item.offline .host-card { opacity: .68; filter: grayscale(1); cursor: not-allowed; }
+.offline .host-action, .offline .host-icon { color: var(--muted); }
+.offline .host-action { white-space: nowrap; }
 .connected .host-action { color: #67e1bf; }
 .connected .host-action::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pin-host { position: absolute; right: 8px; top: 12px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; color: #8598b4; }
@@ -284,7 +291,7 @@
       background: radial-gradient(140px circle at var(--spot, 50% 50%), #59cfff20, transparent);
     }
     .host-item.routed::before { background: radial-gradient(140px circle at var(--spot, 50% 50%), #a58bff24, transparent); }
-    .host-item:hover::before { opacity: 1; }
+    .host-item:not(.offline):hover::before { opacity: 1; }
     .host-icon { transition: transform var(--enter); }
     .host-card:enabled:hover .host-icon { transform: translateY(-2px) rotate(-5deg); }
     .host-card:enabled:active .host-icon { transform: scale(.9); }

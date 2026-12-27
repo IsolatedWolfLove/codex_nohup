@@ -7,12 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 //go:embed ai_config.py
@@ -25,6 +22,7 @@ type AIIntegration struct {
 	Tool            string `json:"tool"`
 	Found           bool   `json:"found"`
 	Enabled         bool   `json:"enabled"`
+	UpdateError     string `json:"updateError,omitempty"`
 	UpdateAvailable bool   `json:"updateAvailable,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
@@ -49,18 +47,18 @@ func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error)
 	}
 	conn.aiMu.Lock()
 	defer conn.aiMu.Unlock()
-	if action != "probe" && !validTool(tool) {
+	if action != "probe" && action != "sync" && !validTool(tool) {
 		return nil, errors.New("未知的 AI 工具")
 	}
 	cmd := "python3 -I -c " + quoteSh(aiConfig) + " " + quoteSh(action) + " " + quoteSh(tool)
 	switch action {
-	case "install":
+	case "install", "sync":
 		cmd += " " + quoteSh(base64.StdEncoding.EncodeToString([]byte(aiHook)))
 	case "remove", "probe", "test":
 	default:
 		return nil, errors.New("未知的 AI 工具操作")
 	}
-	result, err := conn.execAICommand(cmd)
+	result, err := checked(execConnectionCommand(conn, cmd))
 	if err != nil {
 		return nil, err
 	}
@@ -90,43 +88,9 @@ func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error)
 		if !testable || name == "" {
 			return nil, errors.New("请启用集成并选择此服务器的终端")
 		}
-		_, err = conn.execAICommand("python3 -I \"$HOME/.local/share/nohop-codex/hooks/" + tool + ".py\" " + tool + " " + quoteSh(name))
+		_, err = checked(execConnectionCommand(conn, "python3 -I \"$HOME/.local/share/nohop-codex/hooks/"+tool+".py\" "+tool+" "+quoteSh(name)))
 	}
 	return items, err
-}
-
-func (conn *connection) execAICommand(cmd string) (commandResult, error) {
-	if conn.local {
-		return checked(execConnectionCommand(conn, cmd))
-	}
-	session, err := conn.newAISession()
-	if err != nil {
-		return commandResult{}, err
-	}
-	return checked(runSessionCommand(context.Background(), session, cmd))
-}
-
-// Retry only the channel open. An install/remove command must never be replayed.
-func (conn *connection) newAISession() (*ssh.Session, error) {
-	for attempt := 0; ; attempt++ {
-		session, err := conn.client.NewSession()
-		var rejected *ssh.OpenChannelError
-		if !errors.As(err, &rejected) || (rejected.Reason != ssh.ConnectionFailed && rejected.Reason != ssh.ResourceShortage) {
-			return session, err
-		}
-		if attempt == 2 {
-			return nil, fmt.Errorf("服务器拒绝新建 SSH 通道，可能已达会话上限。请关闭部分闲置标签或资源监控后重新检测。%w", err)
-		}
-		if !conn.scroll.releaseIdle() {
-			conn.releaseIdleSFTP()
-		}
-		// The server may still be processing a previous channel's close.
-		select {
-		case <-conn.done:
-			return nil, errors.New("原连接已关闭")
-		case <-time.After(time.Duration(attempt+1) * 100 * time.Millisecond):
-		}
-	}
 }
 
 func (c *Client) startAIListener(conn *connection) error {
@@ -154,7 +118,7 @@ func (c *Client) startAIListener(conn *connection) error {
 		}
 		reader, wait, stop = out, cmd.Wait, func() { _ = stdin.Close() }
 	} else {
-		s, err := conn.newAISession()
+		s, err := conn.newSession(ctx)
 		if err != nil {
 			cancel()
 			return err
@@ -237,10 +201,16 @@ func (c *Client) dispatchAI(conn *connection, raw []byte) {
 	if c.conn != conn {
 		return
 	}
-	for _, t := range c.terminals {
-		_, screenName, hasPID := strings.Cut(t.name, ".")
-		if t.name == event[0] || (conn.info.Backend == "screen" && hasPID && screenName == event[0] && screenSession.MatchString(t.name)) {
-			c.emit(TerminalEvent{Type: "ai", TerminalID: t.id, Tool: event[1], Phase: event[2]})
+	send := func(id, name string) {
+		_, screenName, hasPID := strings.Cut(name, ".")
+		if name == event[0] || (conn.info.Backend == "screen" && hasPID && screenName == event[0] && screenSession.MatchString(name)) {
+			c.emit(TerminalEvent{Type: "ai", TerminalID: id, Tool: event[1], Phase: event[2]})
 		}
+	}
+	for _, t := range c.terminals {
+		send(t.id, t.name)
+	}
+	for id, name := range c.parked {
+		send(id, name)
 	}
 }

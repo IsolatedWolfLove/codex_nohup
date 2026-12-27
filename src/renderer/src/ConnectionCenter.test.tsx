@@ -46,6 +46,15 @@ describe('SSH host filtering', () => {
 });
 
 describe('connection center', () => {
+  it('reports only the first hop for routed hosts and never disables a live connection', () => {
+    const reachability = new Map([['dev', { latencyMs: 0, issue: '连接超时' }], ['west', { latencyMs: 12 }]]);
+    const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={routed} message=""
+      connectedAliases={new Set(['dev'])} reachability={reachability}/>);
+    expect(html).toContain('首跳 12 ms');
+    expect(html).toContain('已连接');
+    expect(html).not.toContain('连接超时');
+    expect(html).not.toContain('offline');
+  });
   it('shows a local entry and searchable SSH addresses on desktop', () => {
     const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={hosts} message=""/>);
     expect(html).toContain('本机终端');

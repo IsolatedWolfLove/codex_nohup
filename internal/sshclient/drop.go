@@ -25,7 +25,8 @@ func (c *Client) AttachFile(ctx context.Context, tid, local string, selected os.
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	term := c.getTerminal(tid)
+	term, unpin := c.pinUpload(tid)
+	defer unpin()
 	if term == nil {
 		return "", errors.New("目标终端已关闭")
 	}
@@ -69,7 +70,7 @@ func (c *Client) AttachFile(ctx context.Context, tid, local string, selected os.
 	if conn.info.Platform == "windows" {
 		cmd = psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\uploads\\" + suffix + "'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")
 	}
-	result, err := checked(execCommandContext(ctx, conn.client, cmd))
+	result, err := checked(conn.exec(ctx, cmd))
 	if err != nil {
 		return "", err
 	}

@@ -53,7 +53,7 @@ function SessionCard({ tab, host, signal, hidden, selected, disabled, choose, pa
   const ratio = match && (match[3] ? Number(match[3]) / 100 : Number(match[1]) / Number(match[2]));
   const warning = !hidden && /\b(error|failed|exception|fatal)\b|报错|失败/i.test(preview);
   const state = signal ? activityLabel(signal) : tab.restoreError ? '恢复失败' : !tab.id ? '恢复中'
-    : disabled ? '独立窗口' : warning ? '检测到错误' : progress || '已连接';
+    : tab.parked ? '休眠' : disabled ? '独立窗口' : warning ? '检测到错误' : progress || '已连接';
   const tone = signal?.phase ?? (warning || tab.restoreError ? 'failed' : progress ? 'running' : 'idle');
   return <button className={'studio-card' + (over ? ' over' : '')} draggable={!disabled} aria-pressed={selected}
     data-tone={tone} onPointerMove={trackLight} onClick={choose} onDragStart={e => {

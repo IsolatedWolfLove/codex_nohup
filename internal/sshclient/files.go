@@ -41,46 +41,80 @@ func (conn *connection) fileClient() (*sftp.Client, bool, error) {
 	if conn.local {
 		return nil, false, errors.New("SFTP 文件浏览需要选择 SSH 服务器")
 	}
-	ftp, err := sftp.NewClient(conn.client, sftp.UseConcurrentWrites(true), sftp.MaxConcurrentRequestsPerFile(conn.policy.window(downstream)))
+	ftp, err := openChannel(context.Background(), conn, func() (*sftp.Client, error) {
+		return sftp.NewClient(conn.client, sftp.UseConcurrentWrites(true), sftp.MaxConcurrentRequestsPerFile(conn.policy.window(downstream)))
+	})
 	return ftp, conn.info.Platform == "windows", err
 }
 
-func (conn *connection) detachSFTP() *sftp.Client {
+func (conn *connection) detachSFTP(expired *time.Timer) *sftp.Client {
 	conn.sftpMu.Lock()
 	defer conn.sftpMu.Unlock()
+	if expired != nil && conn.sftpIdle != expired {
+		return nil
+	}
+	if conn.sftpIdle != nil {
+		conn.sftpIdle.Stop()
+		conn.sftpIdle = nil
+	}
 	ftp := conn.sftp
 	conn.sftp = nil
 	return ftp
 }
 
 func (conn *connection) closeSFTP() {
-	if ftp := conn.detachSFTP(); ftp != nil {
+	if ftp := conn.detachSFTP(nil); ftp != nil {
 		_ = ftp.Close()
 	}
 }
 
 // Transfers have their own clients. Only reclaim the shared directory
 // channel when no path completion or directory listing is using it.
-func (conn *connection) releaseIdleSFTP() {
-	if !conn.browseMu.TryLock() {
-		return
-	}
-	ftp := conn.detachSFTP()
-	conn.browseMu.Unlock()
-	if ftp != nil {
-		// Close can wait for the peer's EOF. Don't block the AI request on it.
-		go ftp.Close()
-	}
+func (conn *connection) releaseIdleSFTP() bool {
+	return conn.expireSFTP(nil)
 }
 
-func (conn *connection) cachedFileClient() (*sftp.Client, error) {
+func (conn *connection) expireSFTP(expired *time.Timer) bool {
+	if !conn.browseMu.TryLock() {
+		return false
+	}
+	ftp := conn.detachSFTP(expired)
+	conn.browseMu.Unlock()
+	if ftp == nil {
+		return false
+	}
+	// Close can wait for the peer's EOF.
+	go ftp.Close()
+	return true
+}
+
+func (conn *connection) finishBrowse() {
+	conn.sftpMu.Lock()
+	if conn.sftp != nil {
+		if conn.sftpIdle != nil {
+			conn.sftpIdle.Stop()
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(15*time.Second, func() {
+			conn.sftpMu.Lock()
+			expired := timer
+			conn.sftpMu.Unlock()
+			conn.expireSFTP(expired)
+		})
+		conn.sftpIdle = timer
+	}
+	conn.sftpMu.Unlock()
+	conn.browseMu.RUnlock()
+}
+
+func (conn *connection) cachedFileClient(ctx context.Context) (*sftp.Client, error) {
 	if conn.local {
 		return nil, errors.New("SFTP 文件浏览需要选择 SSH 服务器")
 	}
 	conn.sftpMu.Lock()
 	defer conn.sftpMu.Unlock()
 	if conn.sftp == nil {
-		ftp, err := sftp.NewClient(conn.client)
+		ftp, err := openChannel(ctx, conn, func() (*sftp.Client, error) { return sftp.NewClient(conn.client) })
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +152,7 @@ func (conn *connection) resolveDirectory(ctx context.Context, dir string) (*sftp
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
-		ftp, err := conn.cachedFileClient()
+		ftp, err := conn.cachedFileClient(ctx)
 		if err != nil {
 			return nil, "", err
 		}
@@ -146,7 +180,7 @@ func (c *Client) ResolveHome(ctx context.Context) (string, error) {
 		return "", err
 	}
 	conn.browseMu.RLock()
-	defer conn.browseMu.RUnlock()
+	defer conn.finishBrowse()
 	_, dir, err := conn.resolveDirectory(ctx, ".")
 	return dir, err
 }
@@ -158,7 +192,7 @@ func (c *Client) ListFilesContext(ctx context.Context, dir string) (RemoteDirect
 		return result, err
 	}
 	conn.browseMu.RLock()
-	defer conn.browseMu.RUnlock()
+	defer conn.finishBrowse()
 	ftp, resolved, err := conn.resolveDirectory(ctx, dir)
 	if err != nil {
 		return result, err

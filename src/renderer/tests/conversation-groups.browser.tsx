@@ -37,7 +37,7 @@ export async function runConversationGroupTests() {
       if (!request.existingOnly) names.push(request.name);
       return { terminalId: 'dev:' + ++opened, sessionName: request.name, backend: 'tmux' };
     };
-    desktop.closeTerminal = desktop.readyTerminalView = desktop.resizeTerminal = async () => {};
+    desktop.setTerminalBackground = desktop.closeTerminal = desktop.readyTerminalView = desktop.resizeTerminal = async () => {};
     desktop.terminalDirectory = async () => '/tmp';
     desktop.getTerminalScrollState = async () => ({ lines: 0, position: 0, rows: 24 });
     localStorage.setItem(workspaceKey, JSON.stringify({ selected: 'dev', tabs: [],

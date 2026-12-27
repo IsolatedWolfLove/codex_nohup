@@ -118,13 +118,13 @@
   [data-effects] .host-grid .host-item {
     transition: transform 190ms ease-out, background-color var(--feedback), border-color var(--feedback);
   }
-  [data-effects] .host-grid .host-item:not(.connecting):hover,
+  [data-effects] .host-grid .host-item:not(.connecting, .offline):hover,
   [data-effects] .workspace-studio .studio-card:enabled:hover:not(:active) {
     transform: perspective(850px) translateY(-3px) rotateX(var(--pitch,0deg)) rotateY(var(--yaw,0deg));
     box-shadow: 0 10px 22px #061b4130, inset 0 1px 0 #ffffff2b;
     transition-duration: 95ms;
   }
-  [data-effects] .host-grid .host-item:not(.connecting):hover::before,
+  [data-effects] .host-grid .host-item:not(.connecting, .offline):hover::before,
   [data-effects] .studio-card:hover::before {
     content: ''; pointer-events: none; position: absolute; inset: 0; border-radius: inherit;
     background: radial-gradient(ellipse 65% 110% at var(--spot,50% 50%),
@@ -167,7 +167,7 @@
     translate:calc(var(--mag-x,0px)*var(--strength,1)) calc(var(--mag-y,0px)*var(--strength,1));
     transition:translate 110ms ease-out;
   }
-  [data-effects]:not([data-busy]) .host-grid .host-item:not(.connecting):hover::before {
+  [data-effects]:not([data-busy]) .host-grid .host-item:not(.connecting, .offline):hover::before {
     background:radial-gradient(ellipse 74% 150% at var(--spot,50% 50%),#b7fffc46,#eb9cff2a 25%,#ffde8824 43%,transparent 68%);
   }
 }

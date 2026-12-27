@@ -114,7 +114,7 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
           const status = highlight ?? running;
           const details = [
             running ? toolNames[running.tool] : highlight && phaseNames[highlight.phase],
-            tab?.label && session.name, session.attached ? '已连接' : '可恢复',
+            tab?.label && session.name, tab?.parked ? '休眠 · 点击恢复' : session.attached ? '已连接' : '可恢复',
             session.windows && (!running || session.windows > 1) && `${session.windows} 窗口`,
           ].filter(Boolean).join(' · ');
           return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>

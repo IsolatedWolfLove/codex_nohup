@@ -55,7 +55,7 @@ func (c *Client) temporaryClient(ctx context.Context) (*sftp.Client, string, err
 		command = psCommand(`[Console]::Out.Write($env:LOCALAPPDATA)`)
 		children = []string{"NohopCodex"}
 	}
-	result, err := checked(execCommand(conn.client, command))
+	result, err := checked(conn.exec(ctx, command))
 	if err != nil {
 		return nil, "", err
 	}
@@ -67,7 +67,7 @@ func (c *Client) temporaryClient(ctx context.Context) (*sftp.Client, string, err
 		strings.IndexFunc(root, unicode.IsControl) >= 0 || path.Clean(root) == "/" {
 		return nil, "", errors.New("无法确定远端应用数据目录")
 	}
-	ftp, err := sftp.NewClient(conn.client)
+	ftp, err := openChannel(ctx, conn, func() (*sftp.Client, error) { return sftp.NewClient(conn.client) })
 	if err != nil {
 		return nil, "", err
 	}

@@ -1,5 +1,13 @@
 # Read one sample per request. Never poll on the remote host by itself.
 export LC_ALL=C
+# A slow filesystem or GPU driver should not hold up CPU and memory samples.
+bounded() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout -k 1 2 "$@" </dev/null
+    else
+        "$@" </dev/null
+    fi
+}
 while IFS= read -r request; do
     awk '
       FILENAME == "/proc/uptime" {print "uptime", $1}
@@ -22,14 +30,14 @@ while IFS= read -r request; do
     awk '$3 ~ /^(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+|dasd[a-z]+)$/ {
        r+=$6; w+=$10; found=1
     } END {if(found) printf "io %.0f %.0f\n", r*512, w*512}' /proc/diskstats 2>/dev/null
-    (df -lPk -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -Pk / 2>/dev/null) |
+    (bounded df -lPk -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || bounded df -Pk / 2>/dev/null) |
       awk 'NR>1 && $2>0 && $6 !~ /^\/(proc|sys|dev)(\/|$)/ && !seen[$1]++ && n++<32 {
         printf "disk %.0f %.0f %.0f ", $2*1024, $3*1024, $4*1024
         for (i=6; i<=NF; i++) printf "%s%s", (i==6 ? "" : " "), $i
         print ""
       }'
     if command -v nvidia-smi >/dev/null 2>&1; then
-        nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits </dev/null 2>/dev/null |
+        bounded nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits </dev/null 2>/dev/null |
           sed 's/^/gpu /'
     fi
     for card in /sys/class/drm/card[0-9]*/device; do

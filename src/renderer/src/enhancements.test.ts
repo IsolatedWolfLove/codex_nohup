@@ -64,6 +64,9 @@ describe('session actions', () => {
     expect(diagnosticText(entry)).toContain('连接超时');
     expect(diagnosticText(entry)).not.toMatch(/private|secret/);
     expect(JSON.stringify(entry)).not.toContain('password');
+    connectionLog.record(host, '资源采样', '采样通道提前关闭 private.host');
+    expect(diagnosticText(connectionLog.snapshot()[0])).toContain('采样通道中断');
+    expect(diagnosticText(connectionLog.snapshot()[0])).not.toContain('private');
     expect(connectionLog.record({ ...host, alias:'another' }, '已连接')).toBe(false);
     expect(connectionLog.record(host, '已连接')).toBe(true);
     expect(connectionLog.snapshot()[0].retries).toBe(1);

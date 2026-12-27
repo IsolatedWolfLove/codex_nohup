@@ -1,5 +1,7 @@
-# Run via python3 -I -c on the selected host. Only an explicit install/remove changes files.
+# Run via python3 -I -c on the selected host. Only install/remove edit tool settings.
 import base64
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,11 +25,22 @@ key = "nohop-codex-notifications"
 # Older clients check the first line before uninstalling a managed hook.
 marker = b"# Nohop Codex notification hook v1\n"
 shared = marker + b"# Shared Codex routing v3\n"
+# Released scripts in order, newest last. A marker alone doesn't establish
+# that the user hasn't edited the script. Unknown/newer versions are left alone.
+releases = (
+    "02d32a3a27d7afbc1275743fe1225055a434fae51cd90befbf409d1fea356993",
+    "29f9a252cc2d11bd6991ca93e6617e2d37c2c1f53b099514965e207505cfac68",
+)
 
 
-def needs_update(content):
+def digest(content):
+    return hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def needs_update(tool, content):
     normalized = content.replace(b"\r\n", b"\n")
-    return normalized.startswith(marker) and not normalized.startswith(shared)
+    return digest(content) in releases[:-1] or (
+        tool == "codex" and normalized.startswith(marker) and not normalized.startswith(shared))
 
 
 def command(tool):
@@ -66,19 +79,21 @@ def status(tool):
         script = root / (tool + ".py")
         if registered and not script.is_file():
             item["error"] = "通知脚本缺失，请卸载后重新启用"
-        elif registered and tool == "codex" and not script.is_symlink():
-            item["updateAvailable"] = needs_update(script.read_bytes())
+        elif registered and not script.is_symlink():
+            item["updateAvailable"] = needs_update(tool, script.read_bytes())
     except Exception:
         item["error"] = "配置不可读或格式不受支持，已跳过"
     return item
 
 
-def atomic(path, content):
+def atomic(path, content, previous=None):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         try:
             f.write(content)
             f.flush()
+            if previous is not None and (path.is_symlink() or path.read_bytes() != previous):
+                raise ValueError("通知脚本已变化，请重新检测")
             os.replace(f.name, path)
         finally:
             if os.path.exists(f.name):
@@ -92,6 +107,29 @@ def backup(path, original):
         f.write(original)
 
 
+def sync_script(tool, content):
+    script = root / (tool + ".py")
+    if root.resolve() != root or script.is_symlink() or not script.is_file():
+        return
+    # Two clients may reconnect at the same time. Re-read under the lock so
+    # the second client doesn't back up or replace the same version again.
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        item = status(tool)
+        if not item["enabled"] or item.get("error") or script.is_symlink():
+            return
+        if tool == "agy" and load(configs[tool])[0].get(key) != {e: [entry(tool)] for e in events[tool]}:
+            return
+        previous = script.read_bytes()
+        if digest(previous) not in releases[:-1] or digest(content) != releases[-1]:
+            return
+        backup(script, previous)
+        atomic(script, content, previous)
+    finally:
+        os.close(directory)
+
+
 def change(tool, install, upgrade):
     script = root / (tool + ".py")
     if script.is_symlink():
@@ -99,10 +137,10 @@ def change(tool, install, upgrade):
     if upgrade:
         # Keep hooks.json byte-for-byte intact, including trusted command paths.
         previous = script.read_bytes()
-        if not needs_update(previous):
+        if not needs_update(tool, previous):
             raise ValueError("通知脚本已变化，请重新检测")
         backup(script, previous)
-        atomic(script, base64.b64decode(sys.argv[3]))
+        atomic(script, base64.b64decode(sys.argv[3]), previous)
         return
     path = configs[tool]
     cfg, original = load(path)
@@ -147,6 +185,17 @@ try:
         upgrade = action == "install" and item.get("updateAvailable")
         if item["enabled"] != (action == "install") or upgrade:
             change(tool, action == "install", upgrade)
-    print(json.dumps([status(name) for name in configs]))
+    items = [status(name) for name in configs]
+    if action == "sync":
+        content = base64.b64decode(sys.argv[3], validate=True)
+        for item in items:
+            if item.get("updateAvailable"):
+                try:
+                    sync_script(item["tool"], content)
+                    item.update(status(item["tool"]))
+                except Exception:
+                    # Leave the previous script and its listener usable.
+                    item["updateError"] = "通知脚本自动更新失败，请在工具集成中检查"
+    print(json.dumps(items))
 except Exception as err:
     sys.exit("无法更新 AI 工具配置：" + str(err))

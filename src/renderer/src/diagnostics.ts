@@ -9,7 +9,8 @@ export const connectionLog = {
   snapshot: () => history,
   clear() { history = []; listeners.forEach(fn => fn()); },
   record(input: ConnectInput, stage: string, error?: string) {
-    const key = input.local || input.alias ? serverKey(input) : JSON.stringify([input.host, input.port, input.username]);
+    const hostKey = input.local || input.alias ? serverKey(input) : JSON.stringify([input.host, input.port, input.username]);
+    const key = stage === '资源采样' ? 'resources:' + hostKey : hostKey;
     const previous = history.find(item => item.key === key);
     const retries = previous?.error ? previous.retries + 1 : 0;
     if (stage !== '已连接' && !error && !previous?.error) return;
@@ -23,6 +24,10 @@ export const connectionLog = {
 // Export a fixed classification instead of trying to redact a free-form string.
 export function diagnosticText(entry: Entry) {
   const reason = !entry.error ? '已连接' :
+    /资源采样超过 12 秒/.test(entry.error) ? '资源采样超时' :
+    /采样通道提前关闭/.test(entry.error) ? '采样通道中断' :
+    /资源采样超过 256 行/.test(entry.error) ? '采样输出过多' :
+    /会话上限|no more sessions/i.test(entry.error) ? 'SSH 通道不足' :
     /unexpected packet in response to channel open/i.test(entry.error) ? 'SSH 通道响应异常' :
     /timeout|timed out|超时/i.test(entry.error) ? '连接超时' :
     /auth|permission denied|认证/i.test(entry.error) ? '身份验证失败' :

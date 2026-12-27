@@ -7,7 +7,7 @@ import { connectionStage } from './connection-progress';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, FilePenLine, KeyRound, LayoutGrid, List,
   LoaderCircle, Network, Pin, Plus, RefreshCw, Search, Server, SquareTerminal, X, Zap } from 'lucide-react';
-import type { SSHHost } from '../../shared/contracts';
+import type { SSHHost, HostReachability } from '../../shared/contracts';
 import type { StudioPage } from './WorkspaceStudio';
 
 interface Props {
@@ -20,6 +20,8 @@ interface Props {
   outcome?: ConnectionOutcome;
   version?: string;
   hosts: SSHHost[];
+  reachability?: ReadonlyMap<string, HostReachability>;
+  checking?: boolean;
   busy: boolean;
   loading?: boolean;
   configError?: string;
@@ -62,25 +64,34 @@ export function visibleHosts(hosts: SSHHost[], query: string, pinned: Set<string
   return matches.sort((a, b) => Number(pinned.has(b.alias)) - Number(pinned.has(a.alias)));
 }
 
-function HostEntry({ host, pinned, toggle, busy, pending, connected, connect }: {
+function HostEntry({ host, pinned, toggle, busy, pending, connected, connect, status, checking }: {
+  status?: HostReachability; checking?: boolean;
   host: SSHHost; pinned: boolean; toggle: () => void; busy: boolean; pending?: PendingConnection; connected: boolean; connect: () => void;
 }) {
   const route = jumpPath(host);
   const pinLabel = (pinned ? '取消置顶 ' : '置顶 ') + host.alias;
   const endpoint = address(host);
-  return <li className={`host-item${route ? ' routed' : ''}${pending ? ' connecting' : connected ? ' connected' : ''}`}
-    onPointerMove={trackLight}>
+  const offline = !!status?.issue;
+  const probe = route ? '首跳' : 'SSH 端口';
+  const detail = status ? probe + (offline ? ' · ' + status.issue + '，可刷新 SSH 主机重新检测' : '可达 · ' + status.latencyMs + ' ms') : '';
+  const routeLabel = route ? '经 ' + route.split(',').join(' → ') : '直连';
+  return <li className={`host-item${route ? ' routed' : ''}${offline ? ' offline' : ''}${pending ? ' connecting' : connected ? ' connected' : ''}`}
+    onPointerMove={offline ? undefined : trackLight}>
     {pending && <i className="loading-edge" aria-hidden="true"/>}
-    <button className="host-card" disabled={busy || !!pending} aria-busy={!!pending} onClick={connect} title={host.alias + ' · ' + endpoint}>
+    <button className="host-card" disabled={busy || !!pending || offline} aria-busy={!!pending} onClick={connect} title={[host.alias, endpoint, detail].filter(Boolean).join(' · ')}>
       <span className="host-icon">{route ? <Network size={19}/> : <Server size={18}/>}</span>
       <strong>{host.alias}</strong>
       <code>{endpoint}</code>
       {pending && <span className="list-stage">{connectionStage(pending.progress)}</span>}
       <span className="host-route" title={route ? 'ProxyJump ' + route : '直接连接'}>
-        <span>{route ? '经 ' + route.split(',').join(' → ') : '直连'}</span>
+        <span>{routeLabel}</span>
+        {status && !offline && <small className="host-latency" title={detail}>{route && '首跳 '}{status.latencyMs} ms</small>}
+        {offline && <small className="host-reason">{status.issue}</small>}
       </span>
       <span className="host-action">{pending
         ? <><LoaderCircle className="spin" size={14}/><span>{connectionStage(pending.progress)}</span></>
+        : offline ? <>{route ? '首跳不可达' : '不可达'}</>
+        : checking && !status && !connected ? <>检测中</>
         : <>{connected ? '已连接' : '连接'}<ArrowRight size={14}/></>}</span>
     </button>
     {pending && <button className="cancel-host" aria-label={'取消连接 ' + host.alias} onClick={pending.cancel}>取消</button>}
@@ -146,7 +157,9 @@ export function ConnectionCenter(props: Props) {
   // Hidden hosts and quick connections still need an accessible cancel action.
   const visibleKeys = pending.length && new Set(matches.map(hostKey));
   const outsideList = visibleKeys ? pending.filter(item => !visibleKeys.has(item.key)) : [];
-  const single = matches.length === 1 && !byKey.has(hostKey(matches[0])) ? matches[0] : undefined;
+  const statusOf = (host: SSHHost) => connectedAliases?.has(host.alias.toLowerCase()) || byKey.has(hostKey(host))
+    ? undefined : props.reachability?.get(host.alias);
+  const single = matches.length === 1 && !byKey.has(hostKey(matches[0])) && !statusOf(matches[0])?.issue ? matches[0] : undefined;
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
@@ -227,7 +240,7 @@ export function ConnectionCenter(props: Props) {
       <div className="connect-title">
         <h2>SSH 主机 <span className="count" aria-live="polite">{filtered && populated && matches.length + ' / '}{hosts.length}</span></h2>
         {onReload && populated && <button className="icon reload-hosts" disabled={busy || loading} onClick={onReload}
-          title="刷新 SSH 主机" aria-label="刷新 SSH 主机"><RefreshCw className={loading ? 'spin' : ''} size={16}/></button>}
+          title="刷新 SSH 主机并重新检测端口" aria-label="刷新 SSH 主机"><RefreshCw className={loading || props.checking ? 'spin' : ''} size={16}/></button>}
         <button className="secondary" disabled={busy} onClick={onEdit} title="编辑 ~/.ssh/config"><FilePenLine size={15}/>编辑配置</button>
         {populated && <button className="primary" disabled={busy} onClick={onAdd}><Plus size={17}/>添加主机</button>}
       </div>
@@ -266,7 +279,7 @@ export function ConnectionCenter(props: Props) {
       </div>}
       {matches.length > 0 ? <ul ref={list} className={grid ? 'host-grid' : 'host-list'} onKeyDown={navigate}>
         {matches.map(host => <HostEntry key={host.alias} host={host} busy={busy || !!loading} pinned={pinned.has(host.alias)}
-          pending={byKey.get(hostKey(host))}
+          status={statusOf(host)} checking={props.checking} pending={byKey.get(hostKey(host))}
           connected={!!connectedAliases?.has(host.alias.toLowerCase())} toggle={() => togglePin(host.alias)} connect={() => onHost(host.alias)}/>)}
       </ul> : <HostPlaceholder {...props} noPins={onlyPins && !query.trim()}
         reset={() => { setQuery(''); setOnlyPins(false); search.current?.focus(); }}/>}

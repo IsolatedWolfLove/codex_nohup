@@ -68,7 +68,8 @@ func (c *Client) uploadTerminalImage(ctx context.Context, tid, data string, phot
 	if err != nil {
 		return "", err
 	}
-	term := c.getTerminal(tid)
+	term, unpin := c.pinUpload(tid)
+	defer unpin()
 	validate := func() error {
 		if now, _ := c.current(); now != conn || (tid != "" && (term == nil || c.getTerminal(tid) != term)) {
 			return errors.New("原终端已关闭")
@@ -105,13 +106,13 @@ func (c *Client) uploadTerminalImage(ctx context.Context, tid, data string, phot
 	}
 	var dir string
 	if conn.info.Platform == "windows" {
-		result, e := checked(execCommandContext(ctx, conn.client, psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\images'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")))
+		result, e := checked(conn.exec(ctx, psCommand("$p=Join-Path $env:LOCALAPPDATA 'NohopCodex\\images'; New-Item -ItemType Directory -Force -Path $p | Out-Null; [Console]::Out.Write($p)")))
 		if e != nil {
 			return "", e
 		}
 		dir = strings.TrimSpace(result.stdout)
 	} else {
-		result, e := checked(execCommandContext(ctx, conn.client, `umask 077; mkdir -p "$HOME/.local/share/nohop-codex/images" && printf '%s' "$HOME/.local/share/nohop-codex/images"`))
+		result, e := checked(conn.exec(ctx, `umask 077; mkdir -p "$HOME/.local/share/nohop-codex/images" && printf '%s' "$HOME/.local/share/nohop-codex/images"`))
 		if e != nil {
 			return "", e
 		}

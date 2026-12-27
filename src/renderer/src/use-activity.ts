@@ -3,7 +3,7 @@ import type { ConnectionInfo } from '../../shared/contracts';
 import { desktop } from './desktop-api';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
 import { tabLabel } from './workspace';
-import { activity, activityLabel, preferences, prefKey, shouldAlert, type Activity, type Phase, type Preferences, type Tool } from './activity';
+import { activity, activityLabel, toolNames, preferences, prefKey, shouldAlert, type Activity, type Phase, type Preferences, type Tool } from './activity';
 
 type Notice = { key: string; id: string; title: string; body: string; at: number; unread: boolean; highlight?: Activity };
 export const monitorKey = (server: ServerConnection) => 'nohop.ai.enabled.' + JSON.stringify([
@@ -36,11 +36,30 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
       if (server.info?.platform !== 'linux' || seen.has(server.info)) continue;
       seen.add(server.info);
       try { if (localStorage.getItem(monitorKey(server)) !== '1') continue; } catch { continue; }
-      void desktop.configureAI(server.input.connectionId, 'probe', '', '').catch(e => report('恢复 AI 通知失败 · ' + String(e)));
+      void desktop.configureAI(server.input.connectionId, 'sync', '', '').then(items => {
+        const problem = items.find(item => item.updateError);
+        if (problem) report(toolNames[problem.tool] + ' · ' + problem.updateError);
+      }).catch(e => report('恢复 AI 通知失败 · ' + String(e)));
     }
   }, [servers, report]);
 
+  const previousTabs = useRef(tabs);
   useEffect(() => {
+    // A sleeping tab keeps its notification route until the new PTY opens.
+    const resumed = new Map<string, string>();
+    for (const old of previousTabs.current) {
+      if (!old.parked) continue;
+      const tab = tabs.find(t => t.key === old.key && t.connectionId === old.connectionId && t.name === old.name);
+      if (!tab?.id || tab.parked || tab.id === old.id) continue;
+      resumed.set(old.id, tab.id);
+      if (states.current[old.id] && !states.current[tab.id]) states.current[tab.id] = states.current[old.id];
+    }
+    previousTabs.current = tabs;
+    if (resumed.size) {
+      const move = (notice: Notice) => resumed.has(notice.id) ? { ...notice, id: resumed.get(notice.id)! } : notice;
+      setRecords(list => list.map(move));
+      setToast(value => value && move(value));
+    }
     const ids = new Set(tabs.map(tab => tab.id));
     for (const id of Object.keys(states.current)) if (!ids.has(id)) {
       delete states.current[id];

@@ -8,6 +8,7 @@ type Backend = {
   Connect: DesktopApi['connect']; Disconnect: DesktopApi['disconnect'];
   ListSessions: DesktopApi['listSessions']; OpenSession: DesktopApi['openSession'];
   KillSession: DesktopApi['killSession']; WriteTerminal: DesktopApi['writeTerminal'];
+  SetTerminalBackground: DesktopApi['setTerminalBackground'];
   ResizeTerminal: DesktopApi['resizeTerminal']; CloseTerminal: DesktopApi['closeTerminal'];
   ReadyTerminalView: DesktopApi['readyTerminalView']; AckTerminal: DesktopApi['ackTerminal'];
   ReadyTerminal: DesktopApi['readyTerminal']; ChoosePrivateKey: DesktopApi['choosePrivateKey'];
@@ -38,6 +39,7 @@ type Backend = {
   ClipboardGetText: DesktopApi['clipboardGetText']; ClipboardSetText: DesktopApi['clipboardSetText'];
   AddSSHHost: DesktopApi['addSSHHost'];
   GetSSHConfig: DesktopApi['getSSHConfig']; SaveSSHConfig: DesktopApi['saveSSHConfig'];
+  CheckSSHHosts: DesktopApi['checkSSHHosts'];
   ListSSHHosts: DesktopApi['listSSHHosts']; ListSSHKeys: DesktopApi['listSSHKeys'];
   GenerateSSHKey: DesktopApi['generateSSHKey']; ImportSSHKey: DesktopApi['importSSHKey'];
   DeleteSSHKey: DesktopApi['deleteSSHKey']; SubmitCredential: DesktopApi['submitCredential'];
@@ -62,6 +64,7 @@ export const desktop: DesktopApi = {
   killSession: (id, name) => window.go.main.App.KillSession(id, name),
   writeTerminal: (id, data) => window.go.main.App.WriteTerminal(id, data),
   resizeTerminal: (id, cols, rows) => window.go.main.App.ResizeTerminal(id, cols, rows),
+  setTerminalBackground: (id, background, revision) => window.go.main.App.SetTerminalBackground(id, background, revision),
   closeTerminal: (id) => window.go.main.App.CloseTerminal(id),
   readyTerminalView: (id, view) => window.go.main.App.ReadyTerminalView(id, view),
   ackTerminal: (id, view, through) => window.go.main.App.AckTerminal(id, view, through),
@@ -113,6 +116,7 @@ export const desktop: DesktopApi = {
   addSSHHost: (alias, command) => window.go.main.App.AddSSHHost(alias, command),
   getSSHConfig: () => window.go.main.App.GetSSHConfig(),
   saveSSHConfig: (content, original) => window.go.main.App.SaveSSHConfig(content, original),
+  checkSSHHosts: aliases => window.go.main.App.CheckSSHHosts(aliases),
   listSSHHosts: () => window.go.main.App.ListSSHHosts(),
   listSSHKeys: () => window.go.main.App.ListSSHKeys(),
   generateSSHKey: (name, passphrase, comment) => window.go.main.App.GenerateSSHKey(name, passphrase, comment),

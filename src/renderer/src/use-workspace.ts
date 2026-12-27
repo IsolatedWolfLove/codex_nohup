@@ -12,10 +12,10 @@ import { assignSessions, groupName, groupNames, groupTabs, sessionKey, updateTab
 import { portForwardStore } from './port-forward-store';
 import type { mergePreset } from './workspace-presets';
 
-export interface OpenTerminal extends SavedTab { ended?: boolean; restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
+export interface OpenTerminal extends SavedTab { parked?: boolean; ended?: boolean; restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
 export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string; error?: string; recoveredAt?: number }
 
-export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined) {
+export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined, detached?: ReadonlySet<string>) {
   const [servers, setServers] = useState<ServerConnection[]>([]);
   const [terminals, setTerminalState] = useState<OpenTerminal[]>([]);
   // Native calls can resolve between a close action and React's next render.
@@ -111,7 +111,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
           await desktop.closeTerminal(result.terminalId).catch(() => undefined);
           return;
         }
-        setTerminals(list => [...list, { ...tab, ...grid, group: groupFor(id, tab.name), ended: false, id: result.terminalId, backend: result.backend, restoreError: undefined }]);
+        setTerminals(list => [...list, { ...tab, ...grid, group: groupFor(id, tab.name), parked: false, ended: false, id: result.terminalId, backend: result.backend, restoreError: undefined }]);
       } catch (e) { report(errorMessage(e)); return; }
     }
     // If a later action modified the layout, leave it intact.
@@ -204,7 +204,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       opened: (tab, result) => {
         const previous = tabs.current.find(t => t.key === tab.key);
         setTerminals(items => items.map(t => t.key === tab.key
-          ? { ...t, ...grid, id: result.terminalId, ended: false, name: result.sessionName, backend: result.backend, local: input.local, restoreError: undefined } : t));
+          ? { ...t, ...grid, id: result.terminalId, parked: false, ended: false, name: result.sessionName, backend: result.backend, local: input.local, restoreError: undefined } : t));
         if (previous?.ended && previous.id !== result.terminalId) void desktop.closeTerminal(previous.id).catch(() => {});
       },
       failed: (tab, error) => {
@@ -219,6 +219,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     if (!server?.info || !tabs.current.some(t => t.key === tab.key && t.id === tab.id && t.restoreError)) return;
     const { input, info } = server;
     setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: undefined } : t));
+    if (tab.parked) return; // Visibility effect retries an exact, existing-only attach.
     try {
       const sessions = await desktop.listSessions(tab.connectionId);
       setSessionError(info);
@@ -230,6 +231,50 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       }
     }
   }
+
+  const resuming = useRef(new Set<string>());
+  async function resume(tab: OpenTerminal) {
+    const info = connections.current.get(tab.connectionId);
+    if (!info || resuming.current.has(tab.id)) return;
+    resuming.current.add(tab.id);
+    const current = () => isCurrentConnection(tab.connectionId, info)
+      && tabs.current.some(t => t.key === tab.key && t.id === tab.id && t.parked);
+    try {
+      const grid = estimateGrid?.();
+      const result = await desktop.openSession({ connectionId: tab.connectionId, name: tab.name, existingOnly: true, ...grid });
+      if (!current()) {
+        await desktop.closeTerminal(result.terminalId).catch(() => {});
+        return;
+      }
+      setTerminals(items => items.map(t => t.id === tab.id
+        ? { ...t, ...grid, id: result.terminalId, name: result.sessionName, backend: result.backend, parked: false, restoreError: undefined } : t));
+      // Retire the old notification route only after the new PTY exists.
+      void desktop.closeTerminal(tab.id).catch(() => {});
+    } catch (error) {
+      if (current()) setTerminals(items => items.map(t => t.id === tab.id ? { ...t, restoreError: errorMessage(error) } : t));
+    } finally { resuming.current.delete(tab.id); }
+  }
+
+  const background = useRef(new Set<string>());
+  const revision = useRef(0);
+  useEffect(() => {
+    const shown = new Set(leaves(view.root).map(p => p.key));
+    const next = new Set<string>();
+    for (const tab of terminals) {
+      if (!tab.id || tab.ended || tab.local || (tab.backend !== 'tmux' && tab.backend !== 'screen')) continue;
+      const hidden = !shown.has(tab.key) && !detached?.has(tab.key);
+      if (tab.parked) {
+        if (!hidden && !tab.restoreError) void resume(tab);
+        continue;
+      }
+      if (hidden) next.add(tab.id);
+      if (background.current.has(tab.id) !== hidden) {
+        void desktop.setTerminalBackground(tab.id, hidden, ++revision.current)
+          .catch(error => report('同步标签可见性失败 · ' + errorMessage(error)));
+      }
+    }
+    background.current = next;
+  }, [terminals, view, detached]);
 
   // Two aliases or manual logins can lead to the same verified route.
   // Only the first live login owns its listeners. Otherwise a second
@@ -265,7 +310,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     const job = new RecoveryJob();
     jobs.current.set(id, job);
     let attempt = 0;
-    setTerminals(items => items.map(t => t.connectionId === id ? { ...t, id: '', ended: false, restoreError: undefined } : t));
+    setTerminals(items => items.map(t => t.connectionId === id ? { ...t, id: '', parked: false, ended: false, restoreError: undefined } : t));
     setServers(current => current.map(s => s.input.connectionId === id ? { ...s, info: null } : s));
     const run = async () => {
       if (job.cancelled) return;
@@ -347,6 +392,15 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     }
     setInitialized(true);
     const off = desktop.onTerminalEvent(event => {
+      if (event.type === 'resource-error') {
+        const server = state.current.servers.find(s => s.input.connectionId === event.connectionId);
+        if (server) connectionLog.record(server.input, '资源采样', event.message);
+        return;
+      }
+      if (event.type === 'parked') {
+        setTerminals(items => items.map(t => t.id === event.terminalId && !t.ended ? { ...t, parked: true } : t));
+        return;
+      }
       if (event.type === 'exit') {
         // Keep the old xterm readable until a new PTY actually opens. A late
         // exit from a previous attachment must never close the new one.

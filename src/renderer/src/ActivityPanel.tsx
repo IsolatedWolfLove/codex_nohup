@@ -42,7 +42,7 @@ function Integrations({ server, active }: { server: ServerConnection; active?: O
         else localStorage.removeItem(monitorKey(server));
       } catch { setMessage('重连后请手动重新检测'); }
       if (action === 'install') setMessage(items.some(item => item.tool === tool && item.updateAvailable)
-        ? '已备份并更新 Codex 通知脚本。请在终端发送一条消息，完成后查看通知记录。'
+        ? '已备份并更新通知脚本。请在终端发送一条消息，完成后查看通知记录。'
         : '已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
       if (action === 'remove') setMessage('已移除通知脚本及对应规则，请重新启动该 CLI。');
       if (action === 'test') setMessage('已请求测试，请在通知记录中核对结果。');
@@ -55,11 +55,11 @@ function Integrations({ server, active }: { server: ServerConnection; active?: O
       {server.info?.platform === 'linux' && <button className="icon" title="重新检测" aria-label="重新检测" disabled={busy} onClick={() => void run('probe')}><RefreshCw size={15} className={busy ? 'spin' : ''}/></button>}
     </div>
     {server.info?.platform === 'linux' ? <>
-      <p>启用会备份并更新此主机当前用户的工具配置，需要 Python 3。仅传送会话名、工具名和状态。卸载保留备份及其他规则。</p>
+      <p>启用会备份并更新此主机当前用户的工具配置，需要 Python 3。重连时会自动备份并更新已启用且未经修改的旧版通知脚本。卸载保留备份及其他规则。</p>
       {!items.length && busy && <p>正在检测…</p>}
       {items.map(({ tool, found, enabled, error, updateAvailable }) => <div className="integration" key={tool}>
-        <div><strong>{toolNames[tool]}</strong><small>{error || (updateAvailable ? '更新后可区分手动和自动审批' : enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
-        {updateAvailable && <button className="primary" title="仅备份并更新 Nohop 通知脚本，保留 Codex 配置和标题" disabled={busy} onClick={() => void run('install', tool)}>更新脚本</button>}
+        <div><strong>{toolNames[tool]}</strong><small>{error || (updateAvailable ? '有新版通知脚本，更新前将备份原文件' : enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
+        {updateAvailable && <button className="primary" title="仅备份并更新 Nohop 通知脚本，保留工具配置和标题" disabled={busy} onClick={() => void run('install', tool)}>更新脚本</button>}
         {enabled && <button className="secondary" title="从当前主机发送测试事件" disabled={busy || !active?.id || !!error} onClick={() => void run('test', tool)}>测试</button>}
         <button className={enabled ? 'secondary' : 'primary'} disabled={busy || (!!error && !enabled)} onClick={() => void run(enabled ? 'remove' : 'install', tool)}>{enabled ? '卸载' : '启用'}</button>
       </div>)}

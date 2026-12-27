@@ -21,6 +21,7 @@ func scrollScript() string {
   case "${arg#-}" in ''|*[!0-9]*) echo error; continue;; esac
   case "$op" in
     ping) echo pong; continue;;
+    list) { ` + listCommand("tmux") + `; }; printf '\000'; continue;;
     cancel) tmux send-keys -X -t "$name" cancel 2>/dev/null || :; echo done; continue;;
     get) tmux display-message -p -t "=$name:" '` + paneScrollFormat + `' || echo error; continue;;
     move) op_relative=1;;
@@ -32,13 +33,13 @@ done`
 }
 
 type scrollChannel struct {
-	mu          sync.Mutex
-	session     *ssh.Session
-	input       io.WriteCloser
-	output      *bufio.Reader
-	idle        *time.Timer
-	retry       time.Time
-	initialized bool
+	mu            sync.Mutex
+	session       *ssh.Session
+	input         io.WriteCloser
+	output        *bufio.Reader
+	idle          *time.Timer
+	retry         time.Time
+	pressureUntil time.Time
 }
 
 func (s *scrollChannel) resetLocked() {
@@ -69,6 +70,8 @@ func (s *scrollChannel) releaseIdle() bool {
 		return false
 	}
 	s.resetLocked()
+	// Leave the reclaimed slot available to the foreground operation.
+	s.pressureUntil = time.Now().Add(30 * time.Second)
 	return true
 }
 
@@ -87,7 +90,7 @@ func (s *scrollChannel) open(client *ssh.Client) error {
 		return err
 	}
 	s.input = input
-	s.output = bufio.NewReaderSize(output, 512)
+	s.output = bufio.NewReaderSize(output, 64*1024)
 	timer := time.AfterFunc(3*time.Second, func() { _ = session.Close() })
 	defer timer.Stop()
 	if err := session.Start("exec sh -c " + quoteSh(scrollScript())); err != nil {
@@ -100,14 +103,17 @@ func (s *scrollChannel) open(client *ssh.Client) error {
 // The bool distinguishes rejected setup from a request with a lost reply.
 // Never reissue a relative movement that might already have run.
 func (s *scrollChannel) request(client *ssh.Client, op, name string, value int) (response string, sent bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if op == "get" && s.session == nil && time.Now().Before(s.pressureUntil) {
+		return "", false, errScrollPressure
+	}
 	// Unusual existing names (e.g. spaces) use the shell-quoted one-off
 	// command instead of the line-based protocol.
 	if !sessionName.MatchString(name) && !(op == "cancel" && strings.HasPrefix(name, "%") && sessionName.MatchString(name[1:])) {
 		return "", false, errors.New("会话名称需要单独的滚动命令")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if time.Now().Before(s.retry) || (s.session == nil && (op == "cancel" || (op == "get" && s.initialized))) {
+	if time.Now().Before(s.retry) || (s.session == nil && op == "cancel") {
 		return "", false, errors.New("滚动通道暂不可用")
 	}
 	defer func() {
@@ -117,8 +123,10 @@ func (s *scrollChannel) request(client *ssh.Client, op, name string, value int) 
 		}
 	}()
 	if s.session == nil {
-		s.initialized = true
 		if err = s.open(client); err != nil {
+			if channelRejected(err) {
+				s.pressureUntil = time.Now().Add(30 * time.Second)
+			}
 			return "", false, err
 		}
 		if op != "get" {
@@ -139,21 +147,37 @@ func (s *scrollChannel) request(client *ssh.Client, op, name string, value int) 
 	} else if _, e := parsePaneScrollState(response); e != nil {
 		return "", sent, e
 	}
-	if s.idle == nil || op != "get" {
-		if s.idle != nil {
-			s.idle.Stop()
-		}
-		var timer *time.Timer
-		timer = time.AfterFunc(15*time.Second, func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.idle == timer {
-				s.resetLocked()
-			}
-		})
-		s.idle = timer
+	if s.idle != nil {
+		s.idle.Stop()
 	}
+	var timer *time.Timer
+	timer = time.AfterFunc(15*time.Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.idle == timer {
+			s.resetLocked()
+		}
+	})
+	s.idle = timer
 	return response, true, nil
+}
+
+var errScrollPressure = errors.New("SSH 通道繁忙，已暂停滚动位置查询")
+
+// The existing tmux helper can answer a read-only listing as well. NUL
+// terminates the multi-line reply. Fall back to a one-off command if needed.
+func (s *scrollChannel) list() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil {
+		return "", false
+	}
+	reply, _, err := s.exchange("list . 0\n")
+	if err != nil {
+		s.resetLocked()
+		return "", false
+	}
+	return reply, true
 }
 
 func (s *scrollChannel) exchange(line string) (string, bool, error) {
@@ -172,8 +196,12 @@ func (s *scrollChannel) exchange(line string) (string, bool, error) {
 			done <- result{sent: n == len(line), err: err}
 			return
 		}
-		buf, err := output.ReadSlice('\n')
-		done <- result{strings.TrimSpace(string(buf)), true, err}
+		delim := byte('\n')
+		if line == "list . 0\n" {
+			delim = 0
+		}
+		buf, err := output.ReadSlice(delim)
+		done <- result{strings.TrimSuffix(string(buf), string(delim)), true, err}
 	}()
 	select {
 	case r := <-done:

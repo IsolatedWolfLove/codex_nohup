@@ -16,6 +16,7 @@ export interface ConnectInput {
   proxyJumpUser?: string;
   proxyJumpKey?: string;
 }
+export interface HostReachability { latencyMs: number; issue?: string }
 export interface SSHHost { alias: string; host: string; user?: string; port: number; identity?: string; proxyJump?: string }
 export interface SSHKeyInfo {
   name: string;
@@ -74,15 +75,17 @@ export interface TerminalScrollState { lines: number; position: number; rows: nu
 
 export type AITool = 'codex' | 'claude' | 'agy';
 export type AIPhase = 'running' | 'background' | 'waiting' | 'failed' | 'done' | 'cancelled' | 'test';
-export interface AIIntegration { tool: AITool; found: boolean; enabled: boolean; updateAvailable?: boolean; error?: string }
+export interface AIIntegration { tool: AITool; found: boolean; enabled: boolean; updateAvailable?: boolean; updateError?: string; error?: string }
 export interface TerminalDrop { id: string; request: string; file: string; number: number; count: number; size: number; sent: number; done: boolean; paths?: string[]; error?: string }
 
 export type TerminalEvent =
   | { type: 'latency'; terminalId: string; connectionId: string; latencyMs: number }
   | { type: 'ai'; terminalId: string; connectionId: string; tool: AITool; phase: AIPhase }
+  | { type: 'resource-error'; connectionId: string; terminalId: string; message: string }
   | { type: 'ai-offline'; terminalId: string; connectionId: string }
   | { type: 'disconnected'; connectionId: string; terminalId: string }
   | { type: 'data'; terminalId: string; data: string; replay?: boolean; moreReplay?: boolean; through?: number; view?: string }
+  | { type: 'parked'; terminalId: string }
   | { type: 'exit'; terminalId: string }
   | { type: 'error'; terminalId: string; message: string };
 

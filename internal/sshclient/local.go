@@ -55,7 +55,7 @@ func localEnvironment() []string {
 
 func execConnectionCommand(conn *connection, command string) (commandResult, error) {
 	if !conn.local {
-		return execCommand(conn.client, command)
+		return conn.exec(context.Background(), command)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -84,7 +84,7 @@
 [data-theme=light] :is(.filter-pins:not([aria-pressed=true]), .host-card code, .pin-host[aria-pressed=false]) { color: var(--muted); }
 [data-theme=light] .host-library > .message { color: var(--accent); border-color: #b5d5f6; background: var(--selected); }
 [data-theme=light] .host-item { box-shadow: 0 2px 5px #19355605; }
-[data-theme=light] .host-item:is(:hover, :focus-within) { background: #f8fbff; border-color: #76aae4; box-shadow: 0 4px 12px #143e7510; }
+[data-theme=light] .host-item:not(.offline):is(:hover, :focus-within) { background: #f8fbff; border-color: #76aae4; box-shadow: 0 4px 12px #143e7510; }
 [data-theme=light] .routed .host-icon { color: #7040b2; background: #efe8ff; }
 [data-theme=light] :is(.connected .host-action, .latency.fast) { color: var(--success); }
 [data-theme=light] .first-host { background: linear-gradient(110deg, #e6efff, var(--surface) 60%); }

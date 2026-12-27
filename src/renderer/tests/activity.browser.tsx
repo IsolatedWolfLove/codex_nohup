@@ -22,7 +22,7 @@ export async function runActivityTests() {
   const sessions = ['work', 'build'].map(name => ({ name, group: 'jobs', attached: true, backend: 'tmux' as const }));
   const key = monitorKey(servers[0]);
   const savedMonitor = localStorage.getItem(key);
-  const tabs = servers.flatMap(({ input: { connectionId } }) => sessions.map(({ name, backend }) => {
+  let tabs = servers.flatMap(({ input: { connectionId } }) => sessions.map(({ name, backend }) => {
     const id = connectionId + '-' + name;
     return { key: id, id, connectionId, name, backend, cwd: '' };
   }));
@@ -136,7 +136,24 @@ export async function runActivityTests() {
     send('other-work', 'running');
     flushSync(() => emit({ type: 'disconnected', connectionId: 'other', terminalId: '' }));
     if (find('.server-row .session-highlight, .server-row .ai-working')) throw Error('Disconnecting should clear server activity');
-    return ['AI sidebar highlights across servers, running, waiting, completion, reading and disconnect',
+    tabs = tabs.map(tab => tab.id === 'dev-work' ? { ...tab, parked: true } : tab);
+    flushSync(() => root.render(<Sidebar/>));
+    send('dev-work', 'running');
+    if (!find('.session-card .ai-working') || !mount.textContent?.includes('休眠')) throw Error('Sleeping AI work must remain visible');
+    tabs = tabs.map(tab => tab.id === 'dev-work' ? { ...tab, parked: false, id: 'resumed' } : tab);
+    flushSync(() => root.render(<Sidebar/>));
+    await frame();
+    if (!find('.session-card .ai-working')) throw Error('Reattaching lost the running indicator');
+    send('resumed', 'done');
+    if (find('.session-card .ai-working')) throw Error('Reattached session ignored AI completion');
+    flushSync(() => root.render(null));
+    localStorage.setItem(key, '1');
+    actions.length = 0;
+    flushSync(() => root.render(<Sidebar/>));
+    await frame();
+    if (actions.join(',') !== 'dev/sync/') throw Error('Sync only integrations enabled on this device');
+    return ['AI notifications survive sleep and reconnect, enabled hosts sync managed hooks',
+      'AI sidebar highlights across servers, running, waiting, completion, reading and disconnect',
       'AI working badges on sessions, folded groups and other servers with motion preferences',
       'Three-second active flash and persistent background notification animation',
       'Codex notification script upgrade and simultaneous candidate highlights'];

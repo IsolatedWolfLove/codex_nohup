@@ -52,7 +52,7 @@ func (a *App) newClient(id string) *sshclient.Client {
 		if event.TerminalID != "" {
 			event.TerminalID = id + ":" + event.TerminalID
 		}
-		if event.Type == "exit" && event.TerminalID != "" {
+		if (event.Type == "exit" || event.Type == "parked") && event.TerminalID != "" {
 			a.clearAttachments(event.TerminalID)
 		}
 		a.clientsMu.Lock()
@@ -299,6 +299,12 @@ func (a *App) ResizeTerminal(id string, cols, rows int) error {
 	}
 	return c.ResizeTerminal(tid, cols, rows)
 }
+func (a *App) SetTerminalBackground(id string, background bool, revision uint64) {
+	if c, tid, err := a.terminalClient(id); err == nil {
+		c.SetTerminalBackground(tid, background, revision)
+	}
+}
+
 func (a *App) CloseTerminal(id string) {
 	if c, tid, err := a.terminalClient(id); err == nil {
 		c.CloseTerminal(tid)

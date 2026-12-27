@@ -1,10 +1,12 @@
 package sshclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type TerminalScrollState struct {
@@ -65,8 +67,23 @@ func parsePaneScrollState(output string) (paneScrollState, error) {
 
 const paneScrollFormat = "#{pane_id}|#{history_size}|#{scroll_position}|#{pane_height}|#{pane_in_mode}"
 
-func readPaneScrollState(conn *connection, name string) (paneScrollState, error) {
-	result, err := checked(execConnectionCommand(conn, "tmux display-message -p -t "+quoteSh("="+name+":")+" "+quoteSh(paneScrollFormat)))
+func readPaneScrollState(conn *connection, name string, passive bool) (paneScrollState, error) {
+	cmd := "tmux display-message -p -t " + quoteSh("="+name+":") + " " + quoteSh(paneScrollFormat)
+	var result commandResult
+	var err error
+	if passive && !conn.local {
+		// Legacy servers and unusual tmux names need a one-off command.
+		// Passive queries never reclaim channels, even on this fallback path.
+		result, err = checked(execCommandContext(context.Background(), conn.client, cmd))
+		if channelRejected(err) {
+			conn.scroll.mu.Lock()
+			conn.scroll.pressureUntil = time.Now().Add(30 * time.Second)
+			conn.scroll.mu.Unlock()
+			return paneScrollState{}, errScrollPressure
+		}
+	} else {
+		result, err = checked(execConnectionCommand(conn, cmd))
+	}
 	if err != nil {
 		return paneScrollState{}, err
 	}
@@ -116,9 +133,12 @@ func (c *Client) GetTerminalScrollState(id string) (TerminalScrollState, error) 
 		if reply, _, e := conn.scroll.request(conn.client, "get", t.name, 0); e == nil {
 			state, err := parsePaneScrollState(reply)
 			return state.TerminalScrollState, err
+		} else if channelRejected(e) || errors.Is(e, errScrollPressure) {
+			// A passive poll must not evict a background tab or try twice.
+			return TerminalScrollState{}, errScrollPressure
 		}
 	}
-	state, err := readPaneScrollState(conn, t.name)
+	state, err := readPaneScrollState(conn, t.name, true)
 	return state.TerminalScrollState, err
 }
 
@@ -191,7 +211,7 @@ func (c *Client) ScrollTerminal(id string, value int, relative bool) (TerminalSc
 	case err != nil:
 		// A lost response may mean the movement already happened. Reconcile
 		// copy mode before the next keystroke, without repeating the action.
-		updated, err = readPaneScrollState(conn, t.name)
+		updated, err = readPaneScrollState(conn, t.name, false)
 	default:
 		updated, err = parsePaneScrollState(reply)
 	}

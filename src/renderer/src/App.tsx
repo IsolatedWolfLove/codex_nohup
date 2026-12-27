@@ -64,7 +64,7 @@ export function App() {
     selectTab(key);
   }), []);
   async function detach(item: OpenTerminal) {
-    if (detaching.current.has(item.key) || !item.id) return;
+    if (detaching.current.has(item.key) || item.parked || !item.id) return;
     detaching.current.add(item.key);
     setDetached(current => new Set(current).add(item.key));
     try { await detachTerminal(JSON.stringify({ ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) })); }
@@ -94,7 +94,7 @@ export function App() {
   const [notice, setMessage] = useState('');
   const { undo, undoClose, closeTab, reconnect, forwardingConnection, servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
     view, showView, applyPreset, layout, setLayout, geometry, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
-    takeRecoveredList, isCurrentConnection, setSessionError, retryTab, members, groups, unopened, groupFor, toggleGroup, editTab, assignGroup, collapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid);
+    takeRecoveredList, isCurrentConnection, setSessionError, retryTab, members, groups, unopened, groupFor, toggleGroup, editTab, assignGroup, collapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid, detached);
   const queue = useTransfers(servers);
   const [editingTab, setEditingTab] = useState<string>();
   const editing = terminals.find(tab => tab.key === editingTab);
@@ -275,7 +275,7 @@ export function App() {
     const initial = typeof directory === 'string' ? directory : '';
     setFileServer(null);
     editDirectory(initial || active?.cwd || '~');
-    if (!initial && active?.id && !active.ended && active.backend === 'tmux') {
+    if (!initial && active?.id && !active.ended && !active.parked && active.backend === 'tmux') {
       const request = directoryRequest.current;
       setReadingDirectory(true);
       void workingDirectory(active).then(value => {
@@ -478,7 +478,7 @@ export function App() {
     setSidebarOpen(false); setMessage(''); setShowConnections(true);
   }
   const fileTargets = fileServer ? terminals.filter(t =>
-    t.id && !t.ended && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
+    t.id && !t.ended && !t.parked && !t.local && t.connectionId === fileServer.server.id && !detached.has(t.key)) : [];
   function attachRemoteFiles(id: string, paths: string[]) {
     const target = fileTargets.find(t => t.id === id);
     if (!target || !paths.length) throw Error('目标会话已关闭，请重新选择');
@@ -493,7 +493,7 @@ export function App() {
     {!covered && !sidebarOpen && !zen && <WorkspaceIsland pending={connections.pending} outcome={connections.outcome}
       logs={() => showLogs(true)} recoveredAt={server?.recoveredAt} failed={!!server?.error}
       files={remote ? () => setFileServer({ info: server!.info!, server: transferServer(server!), tab: active }) : undefined}
-      monitor={remote ? () => setMonitorId(selected!) : undefined}
+      monitor={remote && !monitoring ? () => setMonitorId(selected!) : undefined}
       focus={active ? toggleZen : undefined} overview={() => openStudio('tabs')}
       server={serverName} serverId={remote ? selected! : undefined} session={active && tabLabel(active)}
       panes={panes.length} online={!!connected} message={message || sessionStatus} queue={queue} transfers={showTransfers} activity={activity}
@@ -533,15 +533,15 @@ export function App() {
               const state = activity.signals[item.id];
               const title = `${serverLabel(item.connectionId)} · ${tabDescription(item)}` + (state ? ' · ' + activityLabel(state) : '');
               const edit = () => setEditingTab(item.key);
-              return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id && !item.ended} onDetach={() => void detach(item)}
+              return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id && !item.ended && !item.parked} onDetach={() => void detach(item)}
                 onClose={() => void closeTerminal(item.key)} onKill={() => void kill(item.name, item.connectionId)}>
                 <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)} onDoubleClick={edit}>
                   <ActivityIcon value={state} unread={activity.records.some(n => n.id === item.id && n.unread)}/>
                   <span><span className="tab-server">{serverLabel(item.connectionId)} · </span>
-                    {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}{item.restoreError && ' · 恢复失败'}</span>
+                    {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}{item.restoreError ? ' · 恢复失败' : item.parked && ' · 休眠'}</span>
                 </button>
                 {active?.key === item.key && <button className="tab-action" title="标签命名与分组" aria-label="标签命名与分组" onClick={edit}><Pencil size={14}/></button>}
-                {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id || item.ended} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
+                {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id || item.ended || item.parked} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
                 <button className="tab-action" title="关闭标签，会话继续运行" aria-label={`关闭标签 ${tabLabel(item)}`} onClick={() => void closeTerminal(item.key)}><X size={15}/></button>
               </TerminalTab>;
             })}
@@ -556,7 +556,7 @@ export function App() {
         </button>
         <TransferButton queue={queue} open={showTransfers} pendingOnly/>
       </div>
-      <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !active.ended && !detached.has(active.key) ? active.id : undefined}
+      <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !active.ended && !active.parked && !detached.has(active.key) ? active.id : undefined}
         activity={<ActivityPanel feed={activity} server={server} active={active} onReturn={focusTerminal}/>}
         monitor={() => setMonitorId(selected!)}
         remote={remote} layout={layout} setLayout={setLayout} removePane={() => hidePane(focusedId)} onReturn={focusTerminal}
@@ -591,13 +591,13 @@ export function App() {
                   onClick={() => removePane(pane.id)}><X size={15}/></button>
               </div>}
               {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
-                : item.id ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
+                : item.id && !item.parked ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
                   predictionEnabled={predictionAllowed(item)} onToggleFocus={toggleZen}
                   onRetry={() => void retryTab(item)} onFile={item.local || item.ended ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => selectTab(item.key)}/>
                   : <div className="terminal-empty">{item.restoreError ? <>
                     <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
                     <button type="button" className="secondary" onClick={() => void retryTab(item)}>重试此标签</button>
-                  </> : '等待恢复远端会话…'}</div>}
+                  </> : item.parked ? '正在恢复休眠会话…' : '等待恢复远端会话…'}</div>}
             </div>;
           })}
           {layout !== 'single' && panes.map((pane, index) => pane.key === null &&

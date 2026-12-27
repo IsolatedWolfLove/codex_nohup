@@ -1,6 +1,8 @@
 package sshclient
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -387,5 +389,87 @@ func TestCodexSharedServer(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("question without a permission request was missed")
+	}
+}
+
+func TestHookSync(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux hooks")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := filepath.Join(home, ".local/share/nohop-codex/hooks")
+	const legacy = "# Nohop Codex notification hook v1\n# previous release\n"
+	// Substitute a small fixture for the historical release, without
+	// embedding an entire duplicate hook or requiring git in packaged tests.
+	config := strings.Replace(aiConfig, "02d32a3a27d7afbc1275743fe1225055a434fae51cd90befbf409d1fea356993", fmt.Sprintf("%x", sha256.Sum256([]byte(legacy))), 1)
+	run := func(action, tool string) []AIIntegration {
+		t.Helper()
+		cmd := exec.Command("python3", "-I", "-c", config, action, tool, base64.StdEncoding.EncodeToString([]byte(aiHook)))
+		out, err := cmd.CombinedOutput()
+		var items []AIIntegration
+		if err != nil || json.Unmarshal(out, &items) != nil || len(items) != 3 {
+			t.Fatalf("%s: %v %s", action, err, out)
+		}
+		return items
+	}
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("install", "codex")
+	run("install", "claude")
+	configPath := filepath.Join(home, ".codex/hooks.json")
+	before := read(configPath) + "\n"
+	write(configPath, before)
+	codex, claude, agy := filepath.Join(dir, "codex.py"), filepath.Join(dir, "claude.py"), filepath.Join(dir, "agy.py")
+	write(codex, strings.ReplaceAll(legacy, "\n", "\r\n"))
+	write(claude, legacy+"# user changes\n")
+	write(agy, legacy)
+	if !run("probe", "")[0].UpdateAvailable || read(codex) == aiHook {
+		t.Fatal("probe should only detect the old script")
+	}
+	for range 2 {
+		items := run("sync", "")
+		if items[0].UpdateAvailable || items[0].UpdateError != "" || read(codex) != aiHook {
+			t.Fatal("expected current hook, check the latest release digest", items)
+		}
+		if read(configPath) != before || read(claude) != legacy+"# user changes\n" || read(agy) != legacy {
+			t.Fatal("sync changed user settings, a customized hook, or a disabled integration")
+		}
+	}
+	backups, _ := filepath.Glob(codex + ".nohop-*.bak")
+	if len(backups) != 1 || read(backups[0]) != strings.ReplaceAll(legacy, "\n", "\r\n") {
+		t.Fatal("expected exactly one byte-for-byte backup")
+	}
+	write(codex, legacy+"# future or modified version\n")
+	run("sync", "")
+	if read(codex) != legacy+"# future or modified version\n" {
+		t.Fatal("downgraded unknown hook")
+	}
+	if err := os.Remove(claude); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(agy, claude); err != nil {
+		t.Fatal(err)
+	}
+	run("sync", "")
+	if read(agy) != legacy || read(claude) != legacy {
+		t.Fatal("followed a symlink")
 	}
 }

@@ -1,11 +1,11 @@
-import type { DownloadProgress, RemoteDirectory, PortForward, PortForwardInput, ConnectInput, ConnectionInfo, CreateSessionInput, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalOpened, TerminalScrollState } from './contracts';
+import type { HostReachability, DownloadProgress, RemoteDirectory, PortForward, PortForwardInput, ConnectInput, ConnectionInfo, CreateSessionInput, CredentialRequest, PersistentSession, SSHHost, SSHKeyInfo, TerminalEvent, TerminalOpened, TerminalScrollState } from './contracts';
 import type { FilePreview, AIIntegration, AITool, UpdateInfo, TemporaryFile, UploadChoice, RemoteFile, ResourceSample, ConnectionProgress } from './contracts';
 
 export interface DesktopApi {
   appVersion(): Promise<string>;
   checkForUpdate(): Promise<UpdateInfo>;
   openUpdate(tag: string, name: string): Promise<void>;
-  configureAI(id: string, action: 'probe' | 'install' | 'remove' | 'test', tool: AITool | '', session: string): Promise<AIIntegration[]>;
+  configureAI(id: string, action: 'sync' | 'probe' | 'install' | 'remove' | 'test', tool: AITool | '', session: string): Promise<AIIntegration[]>;
   notifyTerminal(id: string, title: string, body: string, sound: string): Promise<void>;
   connect(input: ConnectInput): Promise<ConnectionInfo>;
   onConnectionProgress(callback: (event: ConnectionProgress) => void): () => void;
@@ -15,6 +15,7 @@ export interface DesktopApi {
   killSession(connectionId: string, name: string): Promise<void>;
   writeTerminal(id: string, data: string): Promise<void>;
   resizeTerminal(id: string, cols: number, rows: number): Promise<void>;
+  setTerminalBackground(id: string, background: boolean, revision: number): Promise<void>;
   closeTerminal(id: string): Promise<void>;
   readyTerminal(id: string): Promise<void>;
   readyTerminalView(id: string, view: string): Promise<void>;
@@ -62,6 +63,7 @@ export interface DesktopApi {
   addSSHHost(alias: string, command: string): Promise<void>;
   getSSHConfig(): Promise<string>;
   saveSSHConfig(content: string, original: string): Promise<void>;
+  checkSSHHosts(aliases: string[]): Promise<Record<string, HostReachability>>;
   listSSHHosts(): Promise<SSHHost[]>;
   listSSHKeys(): Promise<SSHKeyInfo[]>;
   generateSSHKey(name: string, passphrase: string, comment: string): Promise<SSHKeyInfo>;

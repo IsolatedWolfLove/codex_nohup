@@ -2,9 +2,12 @@ package sshclient
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -137,5 +140,115 @@ func TestResourceChannelOnlyOnDemand(t *testing.T) {
 	}
 	if _, err := c.ListSessions(); err != nil {
 		t.Fatal("monitor killed SSH", err)
+	}
+}
+
+func TestResourceStreamRecovery(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("persistent=%v", persistent), func(t *testing.T) {
+			server := startSSH(t, nil)
+			var channels atomic.Int32
+			server.mu.Lock()
+			server.resourceStream = func(ch ssh.Channel) {
+				n := channels.Add(1)
+				scanner := bufio.NewScanner(ch)
+				for scanner.Scan() {
+					if n == 1 || persistent {
+						io.WriteString(ch, "cpu 100 50 4\n")
+						return
+					}
+					io.WriteString(ch, "cpu 100 50 4\nmem 300 100 0 0\nend\n")
+				}
+			}
+			server.mu.Unlock()
+			c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+			defer c.Disconnect()
+			if _, err := c.Connect(inputFor(server)); err != nil {
+				t.Fatal(err)
+			}
+			sample, err := c.SampleResources("panel")
+			if persistent {
+				if !errors.Is(err, errResourceEOF) || !strings.Contains(err.Error(), "未收到完整数据") {
+					t.Fatal(err)
+				}
+			} else {
+				if err != nil || sample.Memory != 300 {
+					t.Fatal(sample, err)
+				}
+				if _, err := c.SampleResources("panel"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if channels.Load() != 2 {
+				t.Fatalf("expected one retry only, opened %d channels", channels.Load())
+			}
+		})
+	}
+}
+
+func TestResourceExpiryAndLimits(t *testing.T) {
+	server := startSSH(t, nil)
+	started := make(chan struct{}, 2)
+	server.mu.Lock()
+	server.resourceStream = func(ch ssh.Channel) {
+		started <- struct{}{}
+		io.Copy(io.Discard, ch)
+	}
+	server.mu.Unlock()
+	c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+	defer c.Disconnect()
+	if _, err := c.Connect(inputFor(server)); err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := c.current()
+	done := make(chan error, 1)
+	go func() { _, err := c.SampleResources("timeout"); done <- err }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("monitor did not start")
+	}
+	conn.resourceMu.Lock()
+	conn.expireResources(conn.resources, 20*time.Millisecond)
+	conn.resourceMu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errResourceTimeout) {
+			t.Fatalf("wrong timeout error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("monitor did not honor deadline")
+	}
+	if len(started) != 0 {
+		t.Fatal("timeout started an extra monitor")
+	}
+	_, err := readResources(bufio.NewScanner(strings.NewReader(strings.Repeat("extra\n", 256)+"end\n")), &counters{}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "256") {
+		t.Fatalf("wrong oversized response error: %v", err)
+	}
+}
+
+func TestResourceSlowGPU(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux counters")
+	}
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("needs timeout")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nvidia-smi"), []byte("#!/bin/sh\nexec sleep 15\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	cmd := exec.Command("sh", "-c", linuxResources)
+	cmd.Stdin = strings.NewReader("sample\n")
+	start := time.Now()
+	data, err := cmd.Output()
+	if err != nil || time.Since(start) > 8*time.Second {
+		t.Fatal("slow GPU blocked sample", err)
+	}
+	sample, err := readResources(bufio.NewScanner(strings.NewReader(string(data))), &counters{}, time.Now())
+	if err != nil || sample.Memory == 0 || sample.Cores == 0 {
+		t.Fatal(sample, err)
 	}
 }

@@ -30,28 +30,33 @@ const (
 )
 
 type terminal struct {
-	outputMu       sync.Mutex
-	flow           *outputFlow
-	mu             sync.Mutex
-	writeMu        sync.Mutex
-	scrollPane     string // Protected by writeMu; only modes entered by our scrollbar.
-	session        terminalSession
-	stdin          io.WriteCloser
-	name           string
-	ready          bool
-	ended          bool
-	closed         bool
-	retainHistory  bool
-	coalesce       time.Duration
-	pending        []byte
-	lastEmit       time.Time
-	flushScheduled bool
-	flushTimer     *time.Timer
-	buffer         []byte
-	history        history.Window
-	exitError      string
-	emit           func(TerminalEvent)
-	id             string
+	// Visibility and in-flight file pastes are protected by Client.mu.
+	visibilityRevision uint64
+	hiddenSince        time.Time
+	idle               *time.Timer
+	uploads            int
+	outputMu           sync.Mutex
+	flow               *outputFlow
+	mu                 sync.Mutex
+	writeMu            sync.Mutex
+	scrollPane         string // Protected by writeMu; only modes entered by our scrollbar.
+	session            terminalSession
+	stdin              io.WriteCloser
+	name               string
+	ready              bool
+	ended              bool
+	closed             bool
+	retainHistory      bool
+	coalesce           time.Duration
+	pending            []byte
+	lastEmit           time.Time
+	flushScheduled     bool
+	flushTimer         *time.Timer
+	buffer             []byte
+	history            history.Window
+	exitError          string
+	emit               func(TerminalEvent)
+	id                 string
 }
 
 func (t *terminal) flushLocked() {
@@ -113,6 +118,9 @@ func (t *terminal) close() {
 }
 
 type connection struct {
+	recoveryMu    sync.Mutex
+	parkIdle      func() bool
+	sftpIdle      *time.Timer
 	scroll        scrollChannel
 	policy        transferPolicy
 	pool          *transferPool
@@ -145,6 +153,7 @@ type Client struct {
 	cancelConnect context.CancelFunc
 	forwards      map[string]*portForward
 	terminals     map[string]*terminal
+	parked        map[string]string
 	writingTemp   sync.Map // UUIDs of screenshots and dropped files still being written.
 	emit          func(TerminalEvent)
 	agentBinary   []byte
@@ -239,38 +248,31 @@ func (c *Client) ConnectWithProgress(input ConnectInput, report func(ConnectionP
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelProbe()
 	stopProbe := context.AfterFunc(probeCtx, conn.closeTransport)
-	type probeOutcome struct {
-		res commandResult
-		err error
+	// A POSIX shell can identify its backend in one command. Probe Windows
+	// only if that failed, including on servers allowing a single session.
+	linux, linuxErr := execCommandContext(probeCtx, client, supportProbe)
+	var windows commandResult
+	var windowsErr error
+	if linuxErr != nil || linux.code != 0 {
+		windows, windowsErr = execCommandContext(probeCtx, client, windowsProbe)
 	}
-	winCh := make(chan probeOutcome, 1)
-	linuxCh := make(chan probeOutcome, 1)
-	go func() {
-		res, err := execCommand(client, windowsProbe)
-		winCh <- probeOutcome{res, err}
-	}()
-	go func() {
-		res, err := execCommand(client, supportProbe)
-		linuxCh <- probeOutcome{res, err}
-	}()
-	linuxOut := <-linuxCh
-	winOut := <-winCh
 	stopProbe()
 	if err := probeCtx.Err(); err != nil {
 		return ConnectionInfo{}, fmt.Errorf("检测远端环境失败：%w", err)
 	}
 	info := ConnectionInfo{InstanceID: c.instanceID, ServerIdentity: conn.routeIdentity(), Platform: "linux", Host: input.Host, Backend: "none"}
-	if linuxOut.err == nil && linuxOut.res.code == 0 {
-		info.Backend = parseBackend(linuxOut.res.stdout)
-	} else if winOut.err == nil && winOut.res.code == 0 && strings.Contains(winOut.res.stdout, "nohop-windows") {
+	if linuxErr == nil && linux.code == 0 {
+		info.Backend = parseBackend(linux.stdout)
+	} else if windowsErr == nil && windows.code == 0 && strings.Contains(windows.stdout, "nohop-windows") {
 		info.Platform = "windows"
 		info.Backend = "conpty"
-	} else if linuxOut.err != nil {
-		return ConnectionInfo{}, linuxOut.err
-	} else if winOut.err != nil {
-		return ConnectionInfo{}, winOut.err
+	} else if linuxErr != nil {
+		return ConnectionInfo{}, linuxErr
+	} else if windowsErr != nil {
+		return ConnectionInfo{}, windowsErr
 	}
 	conn.info = info
+	conn.parkIdle = func() bool { return c.parkBackground(conn, nil) }
 	c.mu.Lock()
 	c.conn = conn
 	c.mu.Unlock()
@@ -379,6 +381,10 @@ func (c *Client) disconnect() {
 	conn := c.conn
 	c.conn = nil
 	ts := c.terminals
+	for _, t := range ts {
+		t.stopIdle()
+	}
+	c.parked = nil
 	forwards := c.forwards
 	c.forwards = nil
 	c.terminals = map[string]*terminal{}
@@ -429,10 +435,6 @@ func (c *Client) current() (*connection, error) {
 type commandResult struct {
 	stdout, stderr string
 	code           int
-}
-
-func execCommand(client *ssh.Client, cmd string) (commandResult, error) {
-	return execCommandContext(context.Background(), client, cmd)
 }
 
 func execCommandContext(ctx context.Context, client *ssh.Client, cmd string) (commandResult, error) {
@@ -506,6 +508,11 @@ func (c *Client) ListSessions() ([]PersistentSession, error) {
 		}
 		return items, nil
 	}
+	if !conn.local && conn.info.Backend == "tmux" {
+		if list, ok := conn.scroll.list(); ok {
+			return parseSessions("tmux", list), nil
+		}
+	}
 	cmd := listCommand(conn.info.Backend)
 	if cmd == "" {
 		return []PersistentSession{}, nil
@@ -552,11 +559,7 @@ func (c *Client) OpenSession(input CreateSessionInput) (TerminalOpened, error) {
 			return TerminalOpened{}, err
 		}
 	}
-	session, err := conn.client.NewSession()
-	var rejected *ssh.OpenChannelError
-	if errors.As(err, &rejected) && conn.scroll.releaseIdle() {
-		session, err = conn.client.NewSession()
-	}
+	session, err := conn.newSession(context.Background())
 	if err != nil {
 		return TerminalOpened{}, err
 	}
@@ -656,6 +659,10 @@ func (c *Client) CloseTerminal(id string) {
 	}
 	t := c.terminals[id]
 	delete(c.terminals, id)
+	delete(c.parked, id)
+	if t != nil {
+		t.stopIdle()
+	}
 	conn, last := c.conn, len(c.terminals) == 0
 	c.mu.Unlock()
 	if t != nil {

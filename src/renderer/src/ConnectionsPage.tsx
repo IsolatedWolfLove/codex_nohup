@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ConnectInput, SSHHost, SSHKeyInfo } from '../../shared/contracts';
+import type { HostReachability, ConnectInput, SSHHost, SSHKeyInfo } from '../../shared/contracts';
 import { ConnectionCenter } from './ConnectionCenter';
 import { AddHost, ConfigEditor, QuickConnect } from './ConnectionForms';
 import { KeyManager } from './KeyManager';
@@ -29,6 +29,10 @@ const isAndroid = import.meta.env.MODE === 'android';
 
 export function ConnectionsPage({ busy = false, pending, outcome, openStudio, logs, onBrowse, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
+  const [reachability, setReachability] = useState(new Map<string, HostReachability>());
+  const [checking, setChecking] = useState(false);
+  const live = useRef({ connectedAliases, pending });
+  live.current = { connectedAliases, pending };
   const [keys, setKeys] = useState<SSHKeyInfo[]>([]);
   const [dialog, setDialog] = useState<'manual' | 'add' | 'keys' | 'config'>();
   const [savedAlias, setSavedAlias] = useState('');
@@ -67,6 +71,48 @@ export function ConnectionsPage({ busy = false, pending, outcome, openStudio, lo
     if (isAndroid) void loadKeys();
   }, [loadHosts, loadKeys]);
 
+  useEffect(() => {
+    let generation = 0;
+    let started = 0;
+    let completed = false;
+    async function check() {
+      const id = ++generation;
+      if (!hosts.length || loading || document.hidden) return;
+      started = Date.now();
+      completed = false;
+      const { connectedAliases, pending } = live.current;
+      const aliases = hosts.map(h => h.alias).filter(alias => !connectedAliases.has(alias.toLowerCase())
+        && !pending?.some(p => p.key === 'ssh:' + alias.toLowerCase()));
+      setChecking(aliases.length > 0);
+      const results = new Map<string, HostReachability>();
+      try {
+        for (let i = 0; i < aliases.length; i += 6) {
+          const batch = await desktop.checkSSHHosts(aliases.slice(i, i + 6));
+          if (id !== generation) return;
+          for (const [alias, status] of Object.entries(batch)) results.set(alias, status);
+          setReachability(new Map(results));
+        }
+      } catch {
+        // A bridge/config error is not evidence that a server is offline.
+        if (id === generation) setReachability(results);
+      } finally { if (id === generation) { completed = true; setChecking(false); } }
+    }
+    const visible = () => {
+      if (document.hidden) { generation++; setChecking(false); }
+      else if (!completed || Date.now() - started > 15000) void check();
+    };
+    setReachability(new Map());
+    setChecking(false);
+    void check();
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      generation++;
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [hosts, loading]);
+
   const savedHost = (alias: string) => connect({
     connectionId: crypto.randomUUID(), alias, host: alias, port: 22, username: '', authMethod: 'auto',
   });
@@ -93,7 +139,7 @@ export function ConnectionsPage({ busy = false, pending, outcome, openStudio, lo
 
   return <main className={`login-shell ${onBack ? 'connection-overlay' : ''}`}>
     <ConnectionCenter key={savedAlias} hosts={hosts} busy={busy || saving} loading={loading} message={dialog === 'manual' ? '' : message}
-      openStudio={openStudio} logs={logs}
+      openStudio={openStudio} logs={logs} reachability={reachability} checking={checking}
       pending={pending} outcome={outcome} connectedAliases={connectedAliases}
       firstHostForm={<AddHost keys={keys} disabled={busy} onSaving={setSaving} saved={afterSave}/>}
       configError={configError} onReload={loadHosts}
