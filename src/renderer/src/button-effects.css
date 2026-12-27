@@ -152,7 +152,6 @@
 [data-effects] button[data-pulse] .lucide-refresh-cw { animation: spin 380ms ease-out; }
 
 /* A second cue at the destination works for keyboard selection too. */
-[data-effects] .server-row { position: relative; }
 [data-effects] :is(.terminal-tab.active, .session-card.selected, .server-row.selected)::after {
   content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
   background: linear-gradient(108deg, transparent 30%, #ffffff73, var(--press-light) 55%, transparent 70%) 140% 0 / 240% 100%;

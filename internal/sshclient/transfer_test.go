@@ -77,10 +77,11 @@ func TestBrowseCancellationAndLinks(t *testing.T) {
 	if err := os.Symlink("missing", filepath.Join(root, "broken")); err != nil {
 		t.Fatal(err)
 	}
-	conn, ftp, _, err := c.cachedFileClient()
-	if err != nil {
+	if _, err := c.ResolveHome(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	conn, _ := c.current()
+	ftp := conn.sftp
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := c.ListFilesContext(ctx, root); !errors.Is(err, context.Canceled) {

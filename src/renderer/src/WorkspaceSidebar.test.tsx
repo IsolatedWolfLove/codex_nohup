@@ -19,6 +19,7 @@ describe('WorkspaceSidebar', () => {
       servers: [],
       sessions: [],
       terminals: [],
+      highlights: new Map(),
       selected: null,
       refreshing: false,
       canCreate: true,

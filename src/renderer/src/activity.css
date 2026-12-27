@@ -4,8 +4,20 @@
 .ai-indicator.failed { background: #ff7989; }
 .ai-indicator.done { background: #55ddb0; }
 .ai-indicator.unread { outline: 1px solid currentColor; outline-offset: 2px; }
+.session-group { position: relative; border-radius: 9px; }
+.session-highlight {
+  position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  border: 2px solid currentColor; box-shadow: inset 0 0 12px color-mix(in srgb, currentColor 28%, transparent);
+}
+.session-highlight.done { color: #55ddb0; }
+.session-highlight.waiting { color: #ffad42; }
+[data-theme=light] .session-highlight.done { color: #078458; }
+[data-theme=light] .session-highlight.waiting { color: #c46500; }
 @media (prefers-reduced-motion: no-preference) {
   @keyframes activity-pulse { from { opacity: .55; } to { opacity: 1; } }
+  @keyframes session-highlight-pulse { 50% { opacity: .18; } }
+  :root[data-effects] .session-highlight { animation: session-highlight-pulse 1.2s ease-in-out 3; }
+  :root[data-busy] .session-highlight { animation-play-state: paused; opacity: 1 !important; }
 }
 .feed-bell { position: relative; }
 .feed-bell b { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 1px 3px; border-radius: 9px; color: var(--canvas); background: var(--accent); font: 600 10px/1.2 system-ui; }

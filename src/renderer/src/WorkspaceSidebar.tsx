@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { FolderPlus, LogOut, Plus, RefreshCw, Server, SquareTerminal, Trash2, X } from 'lucide-react';
 import type { ConnectInput, PersistentSession, SessionBackend } from '../../shared/contracts';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
+import { activityLabel, phaseNames, type Activity } from './activity';
 import { Latency } from './LatencyIndicator';
 import { groupTabs, tabLabel } from './workspace';
 import { GroupButton, type Conversation } from './TabEditor';
@@ -12,6 +13,7 @@ interface SidebarProps {
   sessions: (PersistentSession & Conversation)[];
   grouping?: { collapsed: string[]; toggle: (name: string) => void; edit: () => void };
   terminals: OpenTerminal[];
+  highlights: ReadonlyMap<string, Activity>;
   selected: string | null;
   activeName?: string;
   backend?: SessionBackend;
@@ -30,10 +32,30 @@ interface SidebarProps {
   kill: (name: string) => void;
 }
 
-export function WorkspaceSidebar({ progress, servers, sessions, terminals, selected, activeName, backend,
+function highlightBorder(event: Activity) {
+  return <span key={event.at} className={`session-highlight ${event.phase}`} aria-hidden="true"/>;
+}
+
+// A summary row shows pending input first, then the most recent event.
+function priorityHighlight(previous: Activity | undefined, next: Activity | undefined) {
+  if (!previous || !next) return next ?? previous;
+  if (next.phase === previous.phase) return next.at > previous.at ? next : previous;
+  return next.phase === 'waiting' ? next : previous;
+}
+
+export function WorkspaceSidebar({ progress, servers, sessions, terminals, highlights, selected, activeName, backend,
   local, refreshing, canCreate, inert, selectServer, close, onConnect, disconnect, retry, refresh,
   create, open, kill, grouping }: SidebarProps) {
-  const tabsByName = new Map(terminals.filter(t => t.connectionId === selected).map(t => [t.name, t]));
+  const tabsByName = new Map<string, OpenTerminal>();
+  const serverHighlights = new Map<string, Activity>();
+  for (const tab of terminals) {
+    if (tab.connectionId === selected) {
+      tabsByName.set(tab.name, tab);
+      continue;
+    }
+    const event = priorityHighlight(serverHighlights.get(tab.connectionId), highlights.get(tab.id));
+    if (event) serverHighlights.set(tab.connectionId, event);
+  }
   return <aside inert={inert || undefined}>
     <header className="side-heading">
       <h2>服务器 <span className="count">{servers.length}</span></h2>
@@ -42,8 +64,10 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, selec
     </header>
     <div className="server-list">{progress}{servers.map(s => {
       const current = selected === s.input.connectionId;
+      const highlight = serverHighlights.get(s.input.connectionId);
       return <div className={`server-row ${current ? 'selected' : ''}`} key={s.input.connectionId}>
-        <button className="row-main" aria-pressed={current} onClick={() => selectServer(s.input.connectionId)}>
+        {highlight && highlightBorder(highlight)}
+        <button className="row-main" aria-pressed={current} title={highlight && activityLabel(highlight)} onClick={() => selectServer(s.input.connectionId)}>
           <span className="server-icon">{s.input.local ? <SquareTerminal size={18}/> : <Server size={18}/>}<i className={s.info ? 'online' : ''}/></span>
           <span><strong>{s.input.alias || s.input.host}</strong><small>{s.info ? `${s.info.platform === 'linux' ? 'Linux' : 'Windows'} · ${s.info.backend}` : s.status}
             {s.info && !s.input.local && <Latency id={s.input.connectionId}/>}</small></span>
@@ -62,16 +86,25 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, selec
     <div className="session-list">{groupTabs(sessions).map(({ name, items }) => {
       const folded = !!name && !!grouping?.collapsed.includes(name);
       const current = items.find(s => s.name === activeName);
+      const groupHighlight = folded && items.reduce<Activity | undefined>((previous, item) => {
+        const tab = tabsByName.get(item.name);
+        return priorityHighlight(previous, tab && highlights.get(tab.id));
+      }, undefined);
       return <div key={name ? 'group:' + name : 'single:' + items[0].name} className={name ? 'session-group' : undefined}>
+        {groupHighlight && highlightBorder(groupHighlight)}
         {name && grouping && <GroupButton name={name} count={items.length} collapsed={folded}
           current={folded && current ? current.label || current.name : undefined} waiting={folded && items.some(s => s.waiting)}
           toggle={() => grouping.toggle(name)}/>}
         {!folded && items.map(session => {
           const current = activeName === session.name;
           const tab = tabsByName.get(session.name);
+          const highlight = tab && highlights.get(tab.id);
           return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>
-            <button className="row-main" aria-current={current} onClick={() => open(session.name)}>
-              <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong><small>{tab?.label && session.name + ' · '}{session.attached ? '已连接' : '可恢复'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small></span>
+            {highlight && highlightBorder(highlight)}
+            <button className="row-main" aria-current={current} title={highlight && activityLabel(highlight)} onClick={() => open(session.name)}>
+              <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong>
+                <small>{highlight && phaseNames[highlight.phase] + ' · '}{tab?.label && session.name + ' · '}{session.attached ? '已连接' : '可恢复'}{session.windows ? ` · ${session.windows} 窗口` : ''}</small>
+              </span>
             </button>
             <button className="icon danger" title="终止会话和其中的进程" aria-label={`终止会话 ${session.name}`} onClick={() => void kill(session.name)}><Trash2 size={15}/></button>
           </div>;

@@ -2,6 +2,8 @@ package sshclient
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +16,90 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
+
+func TestAIWithEightTerminals(t *testing.T) {
+	server := startSSH(t, nil)
+	server.mu.Lock()
+	server.maxSessions = 10
+	server.scrollStream = func(ch ssh.Channel) {
+		io.WriteString(ch, "%1|100|0|24|0\n")
+		io.Copy(io.Discard, ch)
+	}
+	server.aiStream = func(ch ssh.Channel) {
+		io.WriteString(ch, "ready\n")
+		io.Copy(io.Discard, ch)
+	}
+	server.mu.Unlock()
+	c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+	defer c.Disconnect()
+	if _, err := c.Connect(inputFor(server)); err != nil {
+		t.Fatal(err)
+	}
+	var tabs []TerminalOpened
+	for i := range 8 {
+		tab, err := c.OpenSession(CreateSessionInput{Name: fmt.Sprintf("work%d", i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tabs = append(tabs, tab)
+	}
+	if _, err := c.ResolveHome(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetTerminalScrollState(tabs[0].TerminalID); err != nil {
+		t.Fatal(err)
+	}
+	// The first probe needs the idle scroll slot. The resulting listener
+	// occupies it, so the next request needs the cached directory slot.
+	if _, err := c.ConfigureAI("probe", "", ""); err != nil {
+		t.Fatal("open integrations", err)
+	}
+	if _, err := c.ConfigureAI("test", "codex", "work0"); err != nil {
+		t.Fatal("test notification", err)
+	}
+	if _, err := c.ResolveHome(t.Context()); err != nil {
+		t.Fatal("reopen directory", err)
+	}
+	conn, _ := c.current()
+	conn.browseMu.RLock()
+	_, err := c.ConfigureAI("probe", "", "")
+	conn.browseMu.RUnlock()
+	if err == nil || conn.sftp == nil {
+		t.Fatal("a directory channel in use must not be reclaimed")
+	}
+	if _, err := conn.sftp.RealPath("."); err != nil {
+		t.Fatal("active directory channel was closed", err)
+	}
+	for _, tab := range tabs {
+		if err := c.WriteTerminal(tab.TerminalID, "still here"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAIReportsSessionLimit(t *testing.T) {
+	server := startSSH(t, nil)
+	c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
+	defer c.Disconnect()
+	if _, err := c.Connect(inputFor(server)); err != nil {
+		t.Fatal(err)
+	}
+	tab, err := c.OpenSession(CreateSessionInput{Name: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	server.maxSessions = 1
+	server.mu.Unlock()
+	_, err = c.ConfigureAI("install", "codex", "")
+	var rejected *ssh.OpenChannelError
+	if !errors.As(err, &rejected) || !strings.Contains(err.Error(), "会话上限") {
+		t.Fatalf("expected actionable session error, got %v", err)
+	}
+	if err := c.WriteTerminal(tab.TerminalID, "still here"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAIIntegration(t *testing.T) {
 	if runtime.GOOS != "linux" {

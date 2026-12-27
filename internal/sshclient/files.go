@@ -45,37 +45,51 @@ func (conn *connection) fileClient() (*sftp.Client, bool, error) {
 	return ftp, conn.info.Platform == "windows", err
 }
 
-func (conn *connection) closeSFTP() {
+func (conn *connection) detachSFTP() *sftp.Client {
 	conn.sftpMu.Lock()
+	defer conn.sftpMu.Unlock()
 	ftp := conn.sftp
 	conn.sftp = nil
-	conn.sftpMu.Unlock()
-	if ftp != nil {
+	return ftp
+}
+
+func (conn *connection) closeSFTP() {
+	if ftp := conn.detachSFTP(); ftp != nil {
 		_ = ftp.Close()
 	}
 }
 
-func (c *Client) cachedFileClient() (*connection, *sftp.Client, bool, error) {
-	conn, err := c.current()
-	if err != nil {
-		return nil, nil, false, err
+// Transfers have their own clients. Only reclaim the shared directory
+// channel when no path completion or directory listing is using it.
+func (conn *connection) releaseIdleSFTP() {
+	if !conn.browseMu.TryLock() {
+		return
 	}
+	ftp := conn.detachSFTP()
+	conn.browseMu.Unlock()
+	if ftp != nil {
+		// Close can wait for the peer's EOF. Don't block the AI request on it.
+		go ftp.Close()
+	}
+}
+
+func (conn *connection) cachedFileClient() (*sftp.Client, error) {
 	if conn.local {
-		return nil, nil, false, errors.New("SFTP 文件浏览需要选择 SSH 服务器")
+		return nil, errors.New("SFTP 文件浏览需要选择 SSH 服务器")
 	}
 	conn.sftpMu.Lock()
 	defer conn.sftpMu.Unlock()
 	if conn.sftp == nil {
 		ftp, err := sftp.NewClient(conn.client)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, err
 		}
 		conn.sftp = ftp
 	}
-	return conn, conn.sftp, conn.info.Platform == "windows", nil
+	return conn.sftp, nil
 }
 
-func (c *Client) resetCachedFileClient(conn *connection, failed *sftp.Client) {
+func (conn *connection) resetCachedFileClient(failed *sftp.Client) {
 	conn.sftpMu.Lock()
 	if conn.sftp == failed {
 		conn.sftp = nil
@@ -93,24 +107,20 @@ func (c *Client) ListFiles(dir string) (RemoteDirectory, error) {
 }
 
 // Resolve only the path when a caller doesn't need directory entries.
-func (c *Client) resolveDirectory(ctx context.Context, dir string) (*sftp.Client, string, error) {
+func (conn *connection) resolveDirectory(ctx context.Context, dir string) (*sftp.Client, string, error) {
 	if dir == "" {
 		dir = "."
 	}
-	var original *connection
-	for {
+	if conn.info.Platform == "windows" {
+		dir = strings.ReplaceAll(dir, `\`, "/")
+	}
+	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
-		conn, ftp, windows, err := c.cachedFileClient()
+		ftp, err := conn.cachedFileClient()
 		if err != nil {
 			return nil, "", err
-		}
-		if original != nil && original != conn {
-			return nil, "", errors.New("原连接已关闭")
-		}
-		if windows {
-			dir = strings.ReplaceAll(dir, `\`, "/")
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -123,22 +133,33 @@ func (c *Client) resolveDirectory(ctx context.Context, dir string) (*sftp.Client
 			return ftp, resolved, nil
 		}
 		var statusErr *sftp.StatusError
-		if original != nil || errors.As(err, &statusErr) {
+		if attempt > 0 || errors.As(err, &statusErr) {
 			return nil, "", fmt.Errorf("无法定位目录：%w", err)
 		}
-		original = conn
-		c.resetCachedFileClient(conn, ftp)
+		conn.resetCachedFileClient(ftp)
 	}
 }
 
 func (c *Client) ResolveHome(ctx context.Context) (string, error) {
-	_, dir, err := c.resolveDirectory(ctx, ".")
+	conn, err := c.current()
+	if err != nil {
+		return "", err
+	}
+	conn.browseMu.RLock()
+	defer conn.browseMu.RUnlock()
+	_, dir, err := conn.resolveDirectory(ctx, ".")
 	return dir, err
 }
 
 func (c *Client) ListFilesContext(ctx context.Context, dir string) (RemoteDirectory, error) {
 	result := RemoteDirectory{Entries: []RemoteFile{}}
-	ftp, resolved, err := c.resolveDirectory(ctx, dir)
+	conn, err := c.current()
+	if err != nil {
+		return result, err
+	}
+	conn.browseMu.RLock()
+	defer conn.browseMu.RUnlock()
+	ftp, resolved, err := conn.resolveDirectory(ctx, dir)
 	if err != nil {
 		return result, err
 	}

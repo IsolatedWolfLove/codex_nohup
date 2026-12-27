@@ -5,7 +5,7 @@ import type { OpenTerminal, ServerConnection } from './use-workspace';
 import { tabLabel } from './workspace';
 import { activity, activityLabel, preferences, prefKey, shouldAlert, type Activity, type Phase, type Preferences, type Tool } from './activity';
 
-type Notice = { key: string; id: string; title: string; body: string; at: number; unread: boolean };
+type Notice = { key: string; id: string; title: string; body: string; at: number; unread: boolean; highlight?: Activity };
 export const monitorKey = (server: ServerConnection) => 'nohop.ai.enabled.' + JSON.stringify([
   server.input.connectionId, server.info?.host, server.input.port, server.input.username,
 ]);
@@ -16,6 +16,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
   const [records, setRecords] = useState<Notice[]>([]);
   const [signals, setSignals] = useState<Record<string, Activity>>({});
   const [toast, setToast] = useState<Notice>();
+  const [flash, setFlash] = useState<Activity>();
   const states = useRef<Record<string, Activity>>({});
   const lastAlert = useRef(new Map<string, number>());
   const monitored = useRef(new Set<ConnectionInfo>());
@@ -62,6 +63,11 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     const timer = setTimeout(() => setToast(undefined), 5600);
     return () => clearTimeout(timer);
   }, [toast]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [flash]);
   function open(id: string, target?: number) {
     const tab = live.current.tabs.find(t => t.id && t.id === id);
     setToast(undefined);
@@ -89,9 +95,12 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     const focused = (current === id && document.hasFocus() && document.visibilityState === 'visible') || detachedFocus.current === id;
     const input = servers.find(s => s.input.connectionId === tab.connectionId)?.input;
     const title = (input?.alias || input?.host || 'Nohop Codex') + ' · ' + tabLabel(tab);
-    const notice = { id, key: tab.key, title, body: activityLabel(event), at: now, unread: !focused };
     if (phase !== 'test' && now - (lastAlert.current.get(id) ?? 0) < 2000 && tool === 'terminal') return;
     lastAlert.current.set(id, now);
+    // Show a brief in-place status change even when popups are background-only.
+    const highlight = (phase === 'done' || phase === 'waiting') && shouldAlert(event, prefs, tab.key, false) ? event : undefined;
+    if (focused && highlight) setFlash(highlight);
+    const notice = { id, key: tab.key, title, body: activityLabel(event), at: now, unread: !focused, highlight };
     setRecords(list => [notice, ...list].slice(0, 50));
     if (!shouldAlert(event, prefs, tab.key, focused)) return;
     setToast(notice);
@@ -127,7 +136,14 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     };
     return () => { off(); click(); permission(); channel?.close(); };
   }, []);
-  return { prefs, change, records, signals, open, toast, clear: () => setRecords([]),
+  const highlights = new Map<string, Activity>();
+  for (const { id, key, unread, highlight } of records) {
+    // An unread notice may belong to an earlier turn or a disconnected terminal.
+    if (highlight && signals[id] === highlight && (unread || highlight === flash) && !prefs.quiet && !prefs.muted.includes(key)) {
+      highlights.set(id, highlight);
+    }
+  }
+  return { prefs, change, records, signals, highlights, open, toast, clear: () => setRecords([]),
     enableAndroid(enabled: boolean) {
       if (!enabled) { change({ android: false }); return; }
       if (window.nohopAlerts?.enabled()) change({ android: true });

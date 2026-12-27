@@ -7,9 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 //go:embed ai_config.py
@@ -73,7 +76,7 @@ func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error)
 	default:
 		return nil, errors.New("未知的 AI 工具操作")
 	}
-	result, err := checked(execConnectionCommand(conn, cmd))
+	result, err := conn.execAICommand(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +106,43 @@ func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error)
 		if !testable || name == "" {
 			return nil, errors.New("请启用集成并选择此服务器的终端")
 		}
-		_, err = checked(execConnectionCommand(conn, "python3 -I \"$HOME/.local/share/nohop-codex/hooks/"+tool+".py\" "+tool+" "+quoteSh(name)))
+		_, err = conn.execAICommand("python3 -I \"$HOME/.local/share/nohop-codex/hooks/" + tool + ".py\" " + tool + " " + quoteSh(name))
 	}
 	return items, err
+}
+
+func (conn *connection) execAICommand(cmd string) (commandResult, error) {
+	if conn.local {
+		return checked(execConnectionCommand(conn, cmd))
+	}
+	session, err := conn.newAISession()
+	if err != nil {
+		return commandResult{}, err
+	}
+	return checked(runSessionCommand(context.Background(), session, cmd))
+}
+
+// Retry only the channel open. An install/remove command must never be replayed.
+func (conn *connection) newAISession() (*ssh.Session, error) {
+	for attempt := 0; ; attempt++ {
+		session, err := conn.client.NewSession()
+		var rejected *ssh.OpenChannelError
+		if !errors.As(err, &rejected) || (rejected.Reason != ssh.ConnectionFailed && rejected.Reason != ssh.ResourceShortage) {
+			return session, err
+		}
+		if attempt == 2 {
+			return nil, fmt.Errorf("服务器拒绝新建 SSH 通道，可能已达会话上限。请关闭部分闲置标签或资源监控后重新检测。%w", err)
+		}
+		if !conn.scroll.releaseIdle() {
+			conn.releaseIdleSFTP()
+		}
+		// The server may still be processing a previous channel's close.
+		select {
+		case <-conn.done:
+			return nil, errors.New("原连接已关闭")
+		case <-time.After(time.Duration(attempt+1) * 100 * time.Millisecond):
+		}
+	}
 }
 
 func (c *Client) startAIListener(conn *connection) error {
@@ -133,7 +170,7 @@ func (c *Client) startAIListener(conn *connection) error {
 		}
 		reader, wait, stop = out, cmd.Wait, func() { _ = stdin.Close() }
 	} else {
-		s, err := conn.client.NewSession()
+		s, err := conn.newAISession()
 		if err != nil {
 			cancel()
 			return err

@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -183,6 +185,7 @@ type fakeServer struct {
 	listener       net.Listener
 	mu             sync.Mutex
 	rejectNext     bool
+	maxSessions    int32
 	commands       []string
 	connections    []*ssh.ServerConn
 	runCommand     func(string) (string, error)
@@ -229,20 +232,31 @@ func startSSH(t *testing.T, public ssh.PublicKey) *fakeServer {
 				f.connections = append(f.connections, conn)
 				f.mu.Unlock()
 				go ssh.DiscardRequests(reqs)
+				var sessions atomic.Int32
 				for incoming := range channels {
 					f.mu.Lock()
 					reject := f.rejectNext
+					limit := f.maxSessions
 					f.rejectNext = false
 					f.mu.Unlock()
 					if reject {
 						_ = incoming.Reject(ssh.ResourceShortage, "session limit")
 						continue
 					}
+					if limit > 0 && sessions.Load() >= limit {
+						_ = incoming.Reject(ssh.ConnectionFailed, "open failed")
+						continue
+					}
 					channel, requests, err := incoming.Accept()
 					if err != nil {
 						continue
 					}
-					go f.handle(channel, requests)
+					sessions.Add(1)
+					go func() {
+						defer channel.Close()
+						defer sessions.Add(-1)
+						f.handle(channel, requests)
+					}()
 				}
 			}()
 		}
@@ -258,9 +272,15 @@ func startSSH(t *testing.T, public ssh.PublicKey) *fakeServer {
 	return f
 }
 func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
-	defer channel.Close()
 	for req := range requests {
 		switch req.Type {
+		case "subsystem":
+			req.Reply(true, nil)
+			if server, err := sftp.NewServer(channel, sftp.ReadOnly()); err == nil {
+				defer server.Close()
+				_ = server.Serve()
+			}
+			return
 		case "pty-req", "window-change":
 			req.Reply(true, nil)
 		case "exec":
@@ -283,6 +303,8 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 				resourceStream(channel)
 			case stream != nil && cmd == "exec python3 -I -u -c "+quoteSh(aiListener):
 				stream(channel)
+			case strings.HasPrefix(cmd, "python3 -I -c "+quoteSh(aiConfig)):
+				io.WriteString(channel, `[{"tool":"codex","enabled":true}]`)
 			case runner != nil && strings.Contains(cmd, "tmux ") && !strings.Contains(cmd, "attach-session"):
 				output, err := runner(cmd)
 				if err != nil {

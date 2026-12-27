@@ -7,6 +7,7 @@ import { bindTerminalScrolling } from '../src/terminal-scrolling';
 import { runCopyTests } from './terminal-copy.browser';
 import { runAttachmentTests } from './terminal-attachments.browser';
 import { runConnectionTests } from './connections.browser';
+import { runActivityTests } from './activity.browser';
 import { runTerminalThroughput } from './terminal-throughput.browser';
 
 declare global { interface Window { runPredictionTests: () => Promise<unknown> } }
@@ -15,7 +16,8 @@ function check(value: unknown, message: string): asserts value { if (!value) thr
 
 window.runPredictionTests = async () => {
   const surface = document.querySelector<HTMLElement>('#term')!;
-  const scenarios = await runCopyTests(surface);
+  const scenarios = await runActivityTests();
+  scenarios.push(...await runCopyTests(surface));
   scenarios.push(...await runAttachmentTests());
   scenarios.push(...await runConnectionTests());
   const terminal = new Terminal({ cols: 80, rows: 20, fontSize: 16, cursorBlink: false, allowTransparency: true,

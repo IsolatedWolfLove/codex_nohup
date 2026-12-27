@@ -16,7 +16,7 @@
 .server-row:hover, .session-card:hover { background: var(--raised); }
 .server-row.selected { background: #1b304a; box-shadow: inset 0 0 0 1px #2e4d70; color: var(--text); }
 .session-card.selected { color: var(--accent); background: var(--selected); }
-.session-card, .terminal-tab { position: relative; }
+.server-row, .session-card, .terminal-tab { position: relative; }
 .session-card.selected::before, .terminal-tab.active::before {
   content: ''; position: absolute; left: 0; top: 24%; height: 52%; width: 3px;
   background: var(--accent); border-radius: 3px; pointer-events: none;

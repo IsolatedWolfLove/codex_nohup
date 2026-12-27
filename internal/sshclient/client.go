@@ -126,6 +126,7 @@ type connection struct {
 	agentMu       sync.Mutex
 	agentPath     string
 	winCmd        bool
+	browseMu      sync.RWMutex // Held for the entire directory lookup, including symlink stats.
 	sftpMu        sync.Mutex
 	aiMu          sync.Mutex
 	aiCancel      func()
@@ -442,6 +443,10 @@ func execCommandContext(ctx context.Context, client *ssh.Client, cmd string) (co
 	if err != nil {
 		return commandResult{}, err
 	}
+	return runSessionCommand(ctx, session, cmd)
+}
+
+func runSessionCommand(ctx context.Context, session *ssh.Session, cmd string) (commandResult, error) {
 	defer session.Close()
 	if err := ctx.Err(); err != nil {
 		return commandResult{}, err
@@ -453,7 +458,7 @@ func execCommandContext(ctx context.Context, client *ssh.Client, cmd string) (co
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
 	defer stop()
-	err = session.Run(cmd)
+	err := session.Run(cmd)
 	if ctx.Err() != nil {
 		return commandResult{}, ctx.Err()
 	}
