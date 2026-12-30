@@ -8,6 +8,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"log"
+	"runtime"
 )
 
 //go:embed all:out/renderer
@@ -39,6 +40,12 @@ func main() {
 		BackgroundColour: application.NewRGB(11, 15, 20), URL: "/",
 	})
 	nativeAlerts.window = mainWindow
+	if runtime.GOOS == "windows" {
+		// WebView2 can reserve Ctrl+Tab before the page receives keydown.
+		mainWindow.RegisterKeyBinding("Ctrl+Tab", func(window application.Window) {
+			window.EmitEvent("workspace:previous-tab")
+		})
+	}
 	backend.bindFileDrop(mainWindow)
 	mainWindow.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) { app.Quit() })
 	if err := app.Run(); err != nil {

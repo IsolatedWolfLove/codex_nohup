@@ -69,6 +69,10 @@ input:focus, select:focus, .search-field:focus-within { border-color: var(--acce
 .app-dialog header { margin: -4px -5px 16px 0; }
 .app-dialog footer { margin-top: 22px; justify-content: flex-end; }
 .app-dialog p { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-dialog .session-resume { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -10px 0 12px; }
+.session-resume strong { color: var(--text); font-weight: 500; }
+.session-resume button { flex: none; color: var(--accent); padding: 6px 0; }
+.session-resume button:hover { text-decoration: underline; }
 .manual-form > button { width: 100%; min-height: 41px; margin-top: 4px; }
 .danger-action { background: #ff9b9f; color: #3d0910; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; }
 .danger-action:hover { background: #ffb4b8; }

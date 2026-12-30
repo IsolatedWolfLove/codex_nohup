@@ -127,3 +127,18 @@
   .session-group-edit, .session-group .group-toggle { min-height: 40px; }
   .group-picker .group-choices button { min-height: 36px; }
 }
+
+.session-group-title { display: flex; align-items: center; }
+.session-group-title .group-toggle { min-width: 0; flex: 1; }
+.session-grip { display: grid; place-items: center; align-self: stretch; flex: 0 0 22px; border-radius: 7px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; opacity: .62; }
+.session-grip + .row-main, .session-group-title .session-grip + .group-toggle { padding-left: 4px; gap: 7px; }
+.session-grip:is(:hover,:focus-visible), .lifted .session-grip { color: var(--accent); opacity: 1; background: var(--selected); }
+.session-list.reordering { overflow-anchor: none; user-select: none; cursor: grabbing; }
+.session-list .sorting { position: relative; }
+.session-list .lifted { z-index: 4; background: var(--surface); border-radius: 10px; outline: 1px solid var(--accent); box-shadow: 0 8px 20px #0004; }
+.session-list .lifted .session-grip { cursor: grabbing; }
+@media (pointer: coarse) { .session-grip { flex-basis: 32px; min-height: 40px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .session-list .sorting:not(.lifted) { transition: translate 190ms cubic-bezier(.2,.8,.2,1); }
+  .session-list .lifted { scale: 1.018; transition: scale 140ms ease-out, box-shadow 160ms ease-out; }
+}

@@ -10,6 +10,13 @@ const pdfRoot = resolve('node_modules/pdfjs-dist');
 export default defineConfig({
   root: 'src/renderer',
   plugins: [react(), {
+    // The Android launcher and native app already have their own icons.
+    // public/ only contains the desktop title bar icon.
+    name: 'android-native-icon',
+    apply: (_, env) => env.mode === 'android',
+    config: () => ({ build: { copyPublicDir: false } }),
+    transformIndexHtml: html => html.replace('<link rel="icon" href="./appicon.png" />', ''),
+  }, {
     name: 'local-pdf-assets',
     async writeBundle(options) {
       if (!options.dir) return;
@@ -27,6 +34,12 @@ export default defineConfig({
     },
   }],
   base: './',
-  build: { outDir: '../../out/renderer', emptyOutDir: true },
+  build: {
+    outDir: '../../out/renderer', emptyOutDir: true,
+    rolldownOptions: { input: {
+      index: resolve('src/renderer/index.html'),
+      practice: resolve('src/renderer/practice.html'),
+    } },
+  },
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
 });

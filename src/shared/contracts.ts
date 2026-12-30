@@ -10,6 +10,8 @@ export interface ConnectInput {
   authMethod: AuthMethod;
   password?: string;
   privateKeyPath?: string;
+  privateKeyPaths?: string[];
+  proxyJump?: string;
   passphrase?: string;
   proxyJumpHost?: string;
   proxyJumpPort?: number;
@@ -80,7 +82,7 @@ export interface TerminalDrop { id: string; request: string; file: string; numbe
 
 export type TerminalEvent =
   | { type: 'latency'; terminalId: string; connectionId: string; latencyMs: number }
-  | { type: 'ai'; terminalId: string; connectionId: string; tool: AITool; phase: AIPhase }
+  | { type: 'ai'; terminalId: string; connectionId: string; tool: AITool; phase: AIPhase | 'idle' }
   | { type: 'resource-error'; connectionId: string; terminalId: string; message: string }
   | { type: 'ai-offline'; terminalId: string; connectionId: string }
   | { type: 'disconnected'; connectionId: string; terminalId: string }

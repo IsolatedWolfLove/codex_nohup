@@ -5,12 +5,13 @@ import { PendingConnections, type ConnectionOutcome, type PendingConnection } fr
 import { LiveIsland } from './LiveIsland';
 import { connectionStage } from './connection-progress';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, FilePenLine, KeyRound, LayoutGrid, List,
+import { ArrowLeft, ArrowRight, BookOpen, FilePenLine, KeyRound, LayoutGrid, List,
   LoaderCircle, Network, Pin, Plus, RefreshCw, Search, Server, SquareTerminal, X, Zap } from 'lucide-react';
 import type { SSHHost, HostReachability } from '../../shared/contracts';
 import type { StudioPage } from './WorkspaceStudio';
 
 interface Props {
+  onGuide?: () => void;
   logs?: () => void;
   openStudio?: (page: StudioPage) => void;
   updateButton?: ReactNode;
@@ -78,7 +79,7 @@ function HostEntry({ host, pinned, toggle, busy, pending, connected, connect, st
   return <li className={`host-item${route ? ' routed' : ''}${offline ? ' offline' : ''}${pending ? ' connecting' : connected ? ' connected' : ''}`}
     onPointerMove={offline ? undefined : trackLight}>
     {pending && <i className="loading-edge" aria-hidden="true"/>}
-    <button className="host-card" disabled={busy || !!pending || offline} aria-busy={!!pending} onClick={connect} title={[host.alias, endpoint, detail].filter(Boolean).join(' · ')}>
+    <button data-guide="host" className="host-card" disabled={busy || !!pending || offline} aria-busy={!!pending} onClick={connect} title={[host.alias, endpoint, detail].filter(Boolean).join(' · ')}>
       <span className="host-icon">{route ? <Network size={19}/> : <Server size={18}/>}</span>
       <strong>{host.alias}</strong>
       <code>{endpoint}</code>
@@ -101,7 +102,7 @@ function HostEntry({ host, pinned, toggle, busy, pending, connected, connect, st
   </li>;
 }
 
-function ConnectionHeader({ onBack, busy, pending, updateButton, version, onManual, onLocal, onKeys }: Props) {
+function ConnectionHeader({ onBack, busy, pending, updateButton, version, onManual, onLocal, onKeys, onGuide }: Props) {
   return <header className="connection-hero">
     <div className="hero-sky" aria-hidden="true"><i/><i/><i/></div>
     <div className="hero-actions">
@@ -112,9 +113,10 @@ function ConnectionHeader({ onBack, busy, pending, updateButton, version, onManu
     <h1>Nohop Codex<span aria-hidden="true"/>{version && <small>v{version.replace(/^v/, '')}</small>}</h1>
     <p>连接{!onKeys && '本机或'}远程主机，继续上次的会话。</p>
     <div className="entry-points">
-      <button className="primary" disabled={busy} onPointerMove={trackLight} onClick={onManual}><Zap size={17}/>快速连接</button>
+      <button className="primary" disabled={busy} onPointerMove={trackLight} onClick={onManual}><Zap size={17}/>临时链接</button>
       {onKeys ? <button disabled={busy} onPointerMove={trackLight} onClick={onKeys}><KeyRound size={17}/>密钥管理</button>
         : <button disabled={busy || pending?.some(item => item.key === 'local')} onPointerMove={trackLight} onClick={onLocal}><SquareTerminal size={17}/>本机终端</button>}
+      {onGuide && <button className="guide-entry" onClick={onGuide}><BookOpen size={17}/>使用引导</button>}
     </div>
   </header>;
 }
@@ -219,7 +221,7 @@ export function ConnectionCenter(props: Props) {
       summary={{ icon: SquareTerminal, title: '连接中心', detail: loading ? '读取中' : hosts.length + ' 台主机', tone: 'idle' }}>
       {close => <><div className="island-actions">
         {populated && <button onClick={() => { close(); search.current?.focus(); search.current?.select(); }}><Search size={15}/>搜索主机</button>}
-        <button disabled={busy} onClick={() => { close(); props.onManual(); }}><Zap size={15}/>快速连接</button>
+        <button disabled={busy} onClick={() => { close(); props.onManual(); }}><Zap size={15}/>临时链接</button>
         {onBack ? <button onClick={() => { close(); onBack(); }}><ArrowLeft size={15}/>工作区</button>
           : <button disabled={busy} onClick={() => { close(); onEdit(); }}><FilePenLine size={15}/>编辑配置</button>}
       </div>
@@ -242,7 +244,7 @@ export function ConnectionCenter(props: Props) {
         {onReload && populated && <button className="icon reload-hosts" disabled={busy || loading} onClick={onReload}
           title="刷新 SSH 主机并重新检测端口" aria-label="刷新 SSH 主机"><RefreshCw className={loading || props.checking ? 'spin' : ''} size={16}/></button>}
         <button className="secondary" disabled={busy} onClick={onEdit} title="编辑 ~/.ssh/config"><FilePenLine size={15}/>编辑配置</button>
-        {populated && <button className="primary" disabled={busy} onClick={onAdd}><Plus size={17}/>添加主机</button>}
+        {populated && <button data-guide="add" className="primary" disabled={busy} onClick={onAdd}><Plus size={17}/>添加主机</button>}
       </div>
       {populated && <div className="host-tools">
         <div className="search-field">

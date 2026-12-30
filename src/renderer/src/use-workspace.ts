@@ -1,10 +1,13 @@
 import { connectionLog } from './diagnostics';
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { desktop } from './desktop-api';
+import { connectionHandle } from './connection-handle';
 import { connectionStage, isNextStage } from './connection-progress';
 import { errorMessage } from './error-message';
+import { defaultCloseMinutes, idleTabs } from './idle-tabs';
+import { labelKey, SessionLabels } from './session-labels';
 import { setLatency } from './latency';
-import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
+import { indexSessions, RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import { invalidateDirectories } from './directory-requests';
 import type { ConnectInput, ConnectionInfo, ConnectionProgress, PersistentSession } from '../../shared/contracts';
 import { changeLayout, focusedPane, leaves, paneGeometry, paneLayout, removePanes, selectPane, singlePane, type PaneView } from './panes';
@@ -15,7 +18,17 @@ import type { mergePreset } from './workspace-presets';
 export interface OpenTerminal extends SavedTab { parked?: boolean; ended?: boolean; restoreError?: string; id: string; backend: string; local?: boolean; cols?: number; rows?: number }
 export interface ServerConnection { input: ConnectInput; info: ConnectionInfo | null; status: string; error?: string; recoveredAt?: number }
 
-export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined, detached?: ReadonlySet<string>) {
+const inactive = (tab: OpenTerminal) => !tab.id || tab.ended || tab.parked;
+
+// A single pane is covered by the launcher when browsing a server with no
+// open tab. In split mode all occupied panes stay on screen across servers.
+function visibleTabs(view: PaneView, tabs: OpenTerminal[], selected: string | null) {
+  const visible = new Set(leaves(view.root).map(p => p.key));
+  if (paneLayout(view) === 'single' && !tabs.some(t => visible.has(t.key) && t.connectionId === selected)) visible.clear();
+  return visible;
+}
+
+export function useWorkspace(report: (message: string) => void, estimateGrid?: () => { cols: number; rows: number } | undefined, detached?: ReadonlySet<string>, idleMinutes = defaultCloseMinutes) {
   const [servers, setServers] = useState<ServerConnection[]>([]);
   const [terminals, setTerminalState] = useState<OpenTerminal[]>([]);
   // Native calls can resolve between a close action and React's next render.
@@ -118,18 +131,51 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     if (currentView.current === after && leaves(before.root).every(p => !p.key || tabs.current.some(t => t.key === p.key))) showView(before);
     else if (!tab) report('分屏已改变，原会话仍保留在标签栏');
   }
-  function closeTab(key: string) {
+  async function closeTabs(closing: OpenTerminal[], automatic = false) {
+    if (!closing.length) return;
+    const groups = closing.flatMap(({ connectionId, name, group }) => group ? [{ connectionId, name, group }] : []);
+    if (groups.length) setUnopened(old => [...old, ...groups]);
+    removeTabs(new Set(closing.map(t => t.key)), { preserveUndo: automatic });
+    // Closing a tab only releases our attachment, including parked notification routes.
+    await Promise.all(closing.map(tab => tab.id && desktop.closeTerminal(tab.id).catch(() => {})));
+  }
+
+  async function closeTab(key: string) {
     const tab = tabs.current.find(t => t.key === key);
     if (!tab) return;
     const before = currentView.current;
-    if (tab.group) {
-      const { connectionId, name, group } = tab;
-      setUnopened(old => [...old, { connectionId, name, group }]);
-    }
-    removeTabs(new Set([key]));
+    const released = closeTabs([tab]);
     if (tab.backend !== 'local' && tab.id) setUndo({ label: '已关闭 ' + (tab.label || tab.name), before, after: currentView.current, tab });
+    await released;
   }
+
+  async function closeOthers(key: string) {
+    if (!tabs.current.some(t => t.key === key)) return;
+    const released = closeTabs(tabs.current.filter(t => t.key !== key));
+    showView(singlePane(key));
+    await released;
+  }
+
+  // Only one deadline per workspace. Output, heartbeats and PTY parking do
+  // not reset it. Recheck the live pane tree before acting on a delayed timer.
+  const hiddenSince = useRef(new Map<string, number>());
+  useEffect(() => {
+    let timer: number | undefined;
+    function schedule() {
+      const visible = visibleTabs(currentView.current, tabs.current, selected);
+      const { hidden, expired, delay } = idleTabs(tabs.current, visible, detached, hiddenSince.current, idleMinutes, Date.now());
+      hiddenSince.current = hidden;
+      if (expired.length) void closeTabs(expired, true);
+      if (Number.isFinite(delay)) timer = window.setTimeout(schedule, delay);
+    }
+    schedule();
+    return () => clearTimeout(timer);
+  }, [terminals, view.root, selected, detached, idleMinutes]);
+
   const [unopened, setUnopened] = useState<SessionGroup[]>([]);
+  const labels = useRef(new Map<string, SessionLabels>());
+  const labelFor = (id: string, name: string) => labels.current.get(id)?.get(name);
+  const forgetLabel = (id: string, name: string) => labels.current.get(id)?.set(name);
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const members = useMemo(() => [...unopened, ...terminals], [terminals, unopened]);
   const groups = useMemo(() => groupNames(members), [members]);
@@ -145,7 +191,11 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setUnopened(next.unopened);
   }
   function editTab(tab: OpenTerminal, label: string, group: string, whole: boolean) {
-    setTerminals(items => updateTab(items, tab.key, label, group, whole));
+    const store = labels.current.get(tab.connectionId);
+    store?.set(tab.name, label);
+    const updated = updateTab(tabs.current, tab.key, label, group, whole);
+    setTerminals(store ? updated.map(t => t.name === tab.name && labels.current.get(t.connectionId) === store
+      ? { ...t, label: store.get(t.name) } : t) : updated);
     if (whole && tab.group) {
       const next = groupName(group);
       setUnopened(old => old.flatMap(item => item.group !== tab.group ? [item] : next ? [{ ...item, group: next }] : []));
@@ -164,13 +214,14 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   }, [groups, expandedGroups]);
   const connections = useRef(new Map<string, ConnectionInfo>());
   const recoveredLists = useRef(new WeakMap<ConnectionInfo, PersistentSession[]>());
-  const takeRecoveredList = useCallback((info: ConnectionInfo) => {
-    const sessions = recoveredLists.current.get(info);
-    recoveredLists.current.delete(info);
-    return sessions;
-  }, []);
+  const [sessions, setSessions] = useState<PersistentSession[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshId = useRef(0);
+  const selectedInfo = servers.find(s => s.input.connectionId === selected)?.info;
+  const listings = useRef(new WeakMap<ConnectionInfo, { at: number; pending: boolean; recheck: boolean }>());
+  const exitChecks = useRef(new Map<ConnectionInfo, number>());
   const [initialized, setInitialized] = useState(false);
-  const state = useRef({ servers, selected, activeId }); state.current = { servers, selected, activeId };
+  const state = useRef({ servers, selected, activeId, undo }); state.current = { servers, selected, activeId, undo };
   const jobs = useRef(new Map<string, RecoveryJob>());
   const mounted = useRef(false);
   const isCurrentConnection = useCallback((id: string, info: ConnectionInfo) =>
@@ -186,9 +237,105 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       ? current.map(s => s.info === info ? { ...s, error, recoveredAt } : s) : current);
   }, []);
 
+  function cancelExitCheck(info: ConnectionInfo) {
+    clearTimeout(exitChecks.current.get(info));
+    exitChecks.current.delete(info);
+  }
+
+  // Only reconcile attachments that were already inactive when the request
+  // started. SSH can acknowledge a new PTY before tmux has created its session.
+  const readSessions = useCallback(async (info: ConnectionInfo, passive = false) => {
+    const id = info.connectionId;
+    cancelExitCheck(info);
+    const request = { at: Date.now(), pending: true, recheck: false };
+    listings.current.set(info, request);
+    const server = state.current.servers.find(s => s.input.connectionId === id);
+    const closed = state.current.undo?.tab;
+    const candidates = new Map<string, OpenTerminal>();
+    if (server && !server.input.local && info.backend !== 'none' && info.backend !== 'local') {
+      for (const tab of tabs.current) if (tab.connectionId === id && inactive(tab)) candidates.set(tab.key, tab);
+    }
+    try {
+      const items = await desktop.listSessions(connectionHandle(id, info.instanceId), passive);
+      if (!isCurrentConnection(id, info) || listings.current.get(info) !== request) return items;
+      if (state.current.selected === id) setSessions(items);
+      const store = labels.current.get(id);
+      if (store) store.reconcile(items, new Set(tabs.current.filter(t =>
+        labels.current.get(t.connectionId) === store && !inactive(t)).map(t => t.name)));
+      if (candidates.size || closed?.connectionId === id) {
+        const live = indexSessions(items);
+        // A reused name must not let Undo target the replacement session.
+        // A newer close action may already own the undo button.
+        if (closed?.connectionId === id && !live.has(closed.name)) {
+          setUndo(current => current?.tab === closed ? undefined : current);
+        }
+        const missing = tabs.current.filter(tab => {
+          const before = candidates.get(tab.key);
+          return before && tab.connectionId === id && before.id === tab.id && before.name === tab.name &&
+            inactive(tab) && !live.has(tab.name);
+        });
+        if (missing.length) {
+          removeTabs(new Set(missing.map(t => t.key)), { preserveUndo: true });
+          for (const tab of missing) if (tab.id) void desktop.closeTerminal(tab.id).catch(() => {});
+        }
+      }
+      return items;
+    } finally {
+      request.pending = false;
+      if (request.recheck && listings.current.get(info) === request && isCurrentConnection(id, info)) scheduleExitCheck(info);
+    }
+  }, []);
+
+  // Batch exits on one host. An exit during a list needs one newer snapshot.
+  function scheduleExitCheck(info: ConnectionInfo) {
+    if (exitChecks.current.has(info)) return;
+    const current = listings.current.get(info);
+    if (current?.pending) { current.recheck = true; return; }
+    exitChecks.current.set(info, window.setTimeout(() => {
+      exitChecks.current.delete(info);
+      if (!isCurrentConnection(info.connectionId, info) ||
+          !tabs.current.some(t => t.connectionId === info.connectionId && t.ended)) return;
+      void readSessions(info, true).catch(() => {});
+    }, 150));
+  }
+
+  // Sleeping tabs no longer have a PTY to emit exit. Use the existing SSH
+  // heartbeat as a clock, only while visible and only for affected hosts.
+  function checkDormant(id: string, interval: number) {
+    const info = connections.current.get(id);
+    if (document.hidden || !info || info.backend === 'none' || info.backend === 'local' || exitChecks.current.has(info)) return;
+    const last = listings.current.get(info);
+    if (last && (last.pending || Date.now() - last.at < interval)) return;
+    if (tabs.current.some(t => t.connectionId === id && !t.local && inactive(t) && (t.id || t.restoreError))) {
+      void readSessions(info, true).catch(() => {});
+    }
+  }
+
+  const refresh = useCallback(async () => {
+    if (!selected || !selectedInfo || state.current.selected !== selected || !isCurrentConnection(selected, selectedInfo)) return;
+    const id = ++refreshId.current;
+    const current = () => id === refreshId.current && state.current.selected === selected && isCurrentConnection(selected, selectedInfo);
+    setRefreshing(true);
+    try {
+      await readSessions(selectedInfo);
+      if (current()) setSessionError(selectedInfo);
+    } catch (error) { if (current()) setSessionError(selectedInfo, errorMessage(error)); }
+    finally { if (current()) setRefreshing(false); }
+  }, [selected, selectedInfo, readSessions, isCurrentConnection, setSessionError]);
+
+  useEffect(() => {
+    const snapshot = selectedInfo && recoveredLists.current.get(selectedInfo);
+    if (selectedInfo) recoveredLists.current.delete(selectedInfo);
+    setRefreshing(false);
+    setSessions(snapshot ?? []);
+    if (!snapshot) void refresh();
+  }, [selectedInfo, refresh]);
+
   function cancelRecovery(id: string) {
     const job = jobs.current.get(id);
     if (job) { job.cancel(); jobs.current.delete(id); }
+    const info = connections.current.get(id);
+    if (info) cancelExitCheck(info);
     connections.current.delete(id);
     invalidateDirectories(id);
     setLatency(id);
@@ -204,7 +351,8 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       opened: (tab, result) => {
         const previous = tabs.current.find(t => t.key === tab.key);
         setTerminals(items => items.map(t => t.key === tab.key
-          ? { ...t, ...grid, id: result.terminalId, parked: false, ended: false, name: result.sessionName, backend: result.backend, local: input.local, restoreError: undefined } : t));
+          ? { ...t, ...grid, id: result.terminalId, parked: false, ended: false, name: result.sessionName,
+            label: labelFor(input.connectionId, result.sessionName) ?? t.label, backend: result.backend, local: input.local, restoreError: undefined } : t));
         if (previous?.ended && previous.id !== result.terminalId) void desktop.closeTerminal(previous.id).catch(() => {});
       },
       failed: (tab, error) => {
@@ -221,7 +369,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     setTerminals(items => items.map(t => t.key === tab.key ? { ...t, restoreError: undefined } : t));
     if (tab.parked) return; // Visibility effect retries an exact, existing-only attach.
     try {
-      const sessions = await desktop.listSessions(tab.connectionId);
+      const sessions = await readSessions(info);
       setSessionError(info);
       await attach(input, info, [tab], sessions);
     } catch (error) {
@@ -258,7 +406,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   const background = useRef(new Set<string>());
   const revision = useRef(0);
   useEffect(() => {
-    const shown = new Set(leaves(view.root).map(p => p.key));
+    const shown = visibleTabs(view, terminals, selected);
     const next = new Set<string>();
     for (const tab of terminals) {
       if (!tab.id || tab.ended || tab.local || (tab.backend !== 'tmux' && tab.backend !== 'screen')) continue;
@@ -274,7 +422,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       }
     }
     background.current = next;
-  }, [terminals, view, detached]);
+  }, [terminals, view, selected, detached]);
 
   // Two aliases or manual logins can lead to the same verified route.
   // Only the first live login owns its listeners. Otherwise a second
@@ -288,7 +436,22 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
     return info;
   }
 
-  function restoreForwards(input: ConnectInput, info: ConnectionInfo) {
+  function registerConnection(input: ConnectInput, info: ConnectionInfo) {
+    const id = input.connectionId;
+    connections.current.set(id, info);
+    if (info.backend !== 'none' && info.backend !== 'local') {
+      const key = labelKey(input, info);
+      const store = [...labels.current.values()].find(s => s.key === key) ?? new SessionLabels(key, report);
+      const previous = labels.current.get(id);
+      labels.current.set(id, store);
+      // Import labels saved by versions which only kept them on open tabs.
+      if (!previous) for (const tab of tabs.current) {
+        if (tab.connectionId === id && tab.label && !store.get(tab.name)) store.set(tab.name, tab.label);
+      }
+      if (previous && previous !== store) {
+        setTerminals(items => items.map(t => t.connectionId === id ? { ...t, label: store.get(t.name) } : t));
+      }
+    }
     if (input.local || !info.serverIdentity || forwardingConnection(info) !== info) return;
     const current = () => isCurrentConnection(input.connectionId, info);
     void portForwardStore.restore(info, () => !current())
@@ -345,11 +508,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       } finally { unsubscribe(); }
       if (job.cancelled) return;
       updateStatus('正在读取会话…');
-      connections.current.set(id, info);
-      restoreForwards(input, info);
+      registerConnection(input, info);
       let sessions: PersistentSession[] = [];
       let listError = '';
-      try { sessions = await desktop.listSessions(id); }
+      try { sessions = await readSessions(info); }
       catch (error) { listError = '读取会话失败 · ' + errorMessage(error); }
       if (job.cancelled) return;
       // The selected sidebar can use the reply immediately. Other servers
@@ -380,7 +542,7 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       }
       const restoredServers = saved.servers.map(input => ({ input, info: null, status: '等待恢复…' }));
       const restoredTabs = saved.tabs.map(tab => ({ ...tab, id: '', backend: 'none' }));
-      state.current = { servers: restoredServers, selected: saved.selected, activeId: saved.active };
+      state.current = { servers: restoredServers, selected: saved.selected, activeId: saved.active, undo: undefined };
       setServers(restoredServers); setTerminals(restoredTabs);
       setSelected(saved.selected);
       updateView(saved.view);
@@ -402,15 +564,22 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         return;
       }
       if (event.type === 'exit') {
-        // Keep the old xterm readable until a new PTY actually opens. A late
-        // exit from a previous attachment must never close the new one.
-        if (event.terminalId && tabs.current.some(t => t.id === event.terminalId && !t.ended)) {
+        // Detaching a client also exits its PTY. Keep its output readable
+        // unless the server confirms the persistent session is gone.
+        const tab = event.terminalId && tabs.current.find(t => t.id === event.terminalId);
+        if (tab && !tab.ended) {
           setTerminals(items => items.map(t => t.id === event.terminalId
             ? { ...t, ended: true, restoreError: '终端已退出，可尝试重新进入原会话。' } : t));
+          const info = connections.current.get(tab.connectionId);
+          if (info && (!tab.local || state.current.selected === tab.connectionId)) scheduleExitCheck(info);
         }
         return;
       }
-      if (event.type === 'latency') { setLatency(event.connectionId, event.latencyMs); return; }
+      if (event.type === 'latency') {
+        setLatency(event.connectionId, event.latencyMs);
+        checkDormant(event.connectionId, 60_000);
+        return;
+      }
       if (event.type !== 'disconnected') return;
       if (!connections.current.has(event.connectionId) && !jobs.current.has(event.connectionId)) return;
       cancelRecovery(event.connectionId);
@@ -420,8 +589,14 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
         recover(server.input);
       }
     });
+    const onVisible = () => {
+      if (!document.hidden) connections.current.forEach((_, id) => checkDormant(id, 5000));
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       mounted.current = false; off();
+      document.removeEventListener('visibilitychange', onVisible);
+      exitChecks.current.forEach(timer => clearTimeout(timer)); exitChecks.current.clear();
       jobs.current.forEach(job => job.cancel()); jobs.current.clear();
       connections.current.forEach((_, id) => { invalidateDirectories(id); setLatency(id); }); connections.current.clear();
     };
@@ -461,13 +636,12 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   }, [servers, terminals, selected, view, unopened, expandedGroups, collapsedGroups, initialized]);
 
   function addServer(input: ConnectInput, info: ConnectionInfo, select: boolean) {
-    connections.current.set(input.connectionId, info);
-    restoreForwards(input, info);
+    registerConnection(input, info);
     setServers(current => [...current, { input: safeConnection(input), info, status: '已连接' }]);
     setSelected(previous => select ? input.connectionId : previous ?? input.connectionId);
   }
-  function removeTabs(keys: Set<string>, disconnected?: string) {
-    setUndo(undefined);
+  function removeTabs(keys: Set<string>, { disconnected, preserveUndo }: { disconnected?: string; preserveUndo?: boolean } = {}) {
+    if (!preserveUndo) setUndo(undefined);
     const before = currentView.current;
     const ordered = groupTabs(tabs.current).flatMap(section => section.items);
     const active = focusedPane(before).key;
@@ -492,9 +666,10 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
   }
   async function removeServer(id: string) {
     cancelRecovery(id);
+    labels.current.delete(id);
     setUnopened(old => old.filter(item => item.connectionId !== id));
     setServers(current => current.filter(s => s.input.connectionId !== id));
-    removeTabs(new Set(tabs.current.filter(t => t.connectionId === id).map(t => t.key)), id);
+    removeTabs(new Set(tabs.current.filter(t => t.connectionId === id).map(t => t.key)), { disconnected: id });
     await desktop.disconnect(id);
   }
   function applyPreset(plan: ReturnType<typeof mergePreset>) {
@@ -519,12 +694,12 @@ export function useWorkspace(report: (message: string) => void, estimateGrid?: (
       }
       const batch = plan.missing.filter(t => t.connectionId === input.connectionId);
       if (!batch.length) continue;
-      void desktop.listSessions(input.connectionId).then(list => attach(input, info, batch, list)).catch(error => {
+      void readSessions(info).then(list => attach(input, info, batch, list)).catch(error => {
         if (!isCurrentConnection(input.connectionId, info)) return;
         setTerminals(items => items.map(t => !t.id && batch.some(b => b.key === t.key) ? { ...t, restoreError: errorMessage(error) } : t));
       });
     }
   }
-  return { undo, undoClose, closeTab, reconnect, forwardingConnection, view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, geometry, panes: geometry.boxes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
-    members, groups, unopened, collapsedGroups, groupFor, toggleGroup, assignGroup, editTab, takeRecoveredList, isCurrentConnection, setSessionError, addServer, removeServer, recover, retryTab };
+  return { undo, undoClose, closeTab, closeOthers, reconnect, forwardingConnection, view, showView, applyPreset, servers, terminals, setTerminals, selected, selectServer, activeId, selectTab, layout, setLayout, geometry, panes: geometry.boxes, focusedId: view.focus, focusPane, hidePane, removeTabs, placeOpenedTab,
+    members, groups, unopened, collapsedGroups, groupFor, labelFor, forgetLabel, toggleGroup, assignGroup, editTab, sessions, refreshing, refresh, readSessions, isCurrentConnection, setSessionError, addServer, removeServer, recover, retryTab };
 }

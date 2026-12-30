@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { resizePair, type Divider, type PaneView } from './panes';
 import { haptic } from './feedback';
+import { guideAction } from './guide/events';
 
 export function PaneDividers({ view, handles, commit }: { view: PaneView; handles: Divider[]; commit: (next: PaneView) => void }) {
   const drag = useRef<{ origin: number; pixels: number; root: PaneView['root']; value: number; pointer: number }>(undefined);
@@ -11,7 +12,7 @@ export function PaneDividers({ view, handles, commit }: { view: PaneView; handle
       return Math.min(1 - min, Math.max(min, v));
     };
     function apply(value: number) {
-      if (value !== ratio) commit(resizePair(view, d, value));
+      if (value !== ratio) { commit(resizePair(view, d, value)); guideAction('resized'); }
     }
     function end(el: HTMLElement, save: boolean) {
       const start = drag.current;

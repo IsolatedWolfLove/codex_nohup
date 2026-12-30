@@ -5,6 +5,7 @@ type ConnectInput struct {
 	Local           bool      `json:"local"`
 	ConnectionID    string    `json:"connectionId"`
 	PrivateKeyPaths []string  `json:"privateKeyPaths,omitempty"`
+	ProxyJump       string    `json:"proxyJump,omitempty"`
 	ProxyJumpKeys   []string  `json:"proxyJumpKeys,omitempty"`
 	Alias           string    `json:"alias"`
 	Host            string    `json:"host"`

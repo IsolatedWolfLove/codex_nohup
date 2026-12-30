@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, Columns2, Eye, EyeOff, Layers, LayoutGrid, Network, Plus, Rows2, SquareTerminal, Trash2 } from 'lucide-react';
 import { Dialog } from './TerminalTools';
+import { guideAction } from './guide/events';
 import { trackLight } from './button-effects';
 import type { OpenTerminal, ServerConnection, useWorkspace } from './use-workspace';
 import { activityLabel, type Activity } from './activity';
@@ -90,6 +91,7 @@ function Overview(props: Props) {
   function pair(a: string, b: string) {
     if (a === b || ![a, b].every(key => !detached.has(key) && terminals.some(t => t.key === key))) return;
     arrange({ root: { axis, children: [{ id: 0, key: a }, { id: 1, key: b }] }, focus: 0 });
+    guideAction('paired');
     revealSession();
   }
   return <>
@@ -129,7 +131,11 @@ function Layouts(props: Props) {
   const [error, report] = useState('');
   const [removing, remove] = useState<string>();
   function persist(next: Preset[]) {
-    try { writePresets(next); setEntries(next); report(''); rename(''); remove(undefined); }
+    try {
+      writePresets(next);
+      if (next.length > entries.length) guideAction('snapshot');
+      setEntries(next); report(''); rename(''); remove(undefined);
+    }
     catch { report('本地存储不可用，快照未保存'); }
   }
   return <>
@@ -154,7 +160,7 @@ function Layouts(props: Props) {
         <button onClick={() => remove(undefined)}>取消</button>
         <button className="secondary" onClick={() => persist(entries.filter(entry => entry.name !== name))}>确认删除</button>
       </> : <>
-        <button className="secondary" disabled={props.pending} onClick={() => {
+        <button data-guide="restore" className="secondary" disabled={props.pending} onClick={() => {
           props.applyPreset(mergePreset(saved, props.servers, props.terminals));
         }}>恢复</button>
         <button className="icon" aria-label={'删除快照 ' + name} onClick={() => remove(name)}><Trash2 size={16}/></button>
@@ -168,7 +174,7 @@ export function WorkspaceStudio(props: Props) {
   const [page, choose] = useState(props.initial);
   return <Dialog title="工作区" className="workspace-studio" close={props.close} focusInput={false}>
     <nav>{([['tabs', '会话总览', LayoutGrid], ['map', '服务器星图', Network], ['layouts', '工作区快照', Layers]] as const)
-      .map(([key, label, Icon]) => <button key={key} aria-pressed={page === key} onClick={() => choose(key)}><Icon size={16}/>{label}</button>)}</nav>
+      .map(([key, label, Icon]) => <button key={key} data-guide={key} aria-pressed={page === key} onClick={() => choose(key)}><Icon size={16}/>{label}</button>)}</nav>
     {page === 'tabs' ? <Overview {...props}/> : page === 'map' ? <HostMap servers={props.servers} selectHost={props.selectHost}
       connectHost={props.connectHost}/> : <Layouts {...props}/>}
   </Dialog>;

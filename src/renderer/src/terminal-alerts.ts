@@ -1,10 +1,11 @@
 import type { Terminal } from '@xterm/xterm';
 import { terminalSignal } from './activity';
+import { practicing } from './guide/events';
 
 // Share only status codes with the workspace, including for a detached terminal.
 // Ignore remote-controlled notification titles, URLs and arbitrary text.
 export function bindTerminalAlerts(t: Terminal, id: string) {
-  const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nohop:activity');
+  const channel = practicing || typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nohop:activity');
   const detached = new URLSearchParams(location.search).has('terminal');
   const focus = () => channel?.postMessage({ id, focused: document.hasFocus() });
   if (detached) {

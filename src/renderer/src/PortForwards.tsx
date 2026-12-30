@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Network, Plus, RefreshCw, Square } from 'lucide-
 import type { ConnectionInfo, PortForwardInput } from '../../shared/contracts';
 import type { SavedForward } from './persistent-forwards';
 import { portForwardStore } from './port-forward-store';
+import { guideAction } from './guide/events';
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 function address(host: string, port: number) { return `${host.includes(':') ? `[${host}]` : host}:${port}`; }
@@ -35,14 +36,17 @@ export function PortForwards({ info, serverName, onBack }: { info: ConnectionInf
     return () => { mounted.current = false; generation.current++; window.clearInterval(timer); };
   }, [info]);
 
-  async function change(action: () => Promise<unknown>, success: string) {
+  async function change(action: () => Promise<unknown>, success: string, outcome: 'forward-started' | 'forward-stopped' = 'forward-started') {
     if (operation.current) return;
     operation.current = true;
     generation.current++;
     setBusy(true); setError(''); setStatus('');
     try {
       await action();
-      if (mounted.current) { setStatus(success); await load(); }
+      if (mounted.current) {
+        setStatus(success); await load();
+        if (mounted.current) guideAction(outcome);
+      }
     } catch (error) { if (mounted.current) { setError(message(error)); await load(); } }
     finally { operation.current = false; if (mounted.current) setBusy(false); }
   }
@@ -87,7 +91,7 @@ export function PortForwards({ info, serverName, onBack }: { info: ConnectionInf
           </div>
           <div className="forward-actions">
             {!forward.running && <button disabled={busy} onClick={() => void change(() => portForwardStore.start(info, forward), '转发已恢复')}><RefreshCw size={14} />{forward.legacy ? '确认并启用' : '重试'}</button>}
-            <button disabled={busy} aria-label={`停止 ${address(forward.listenHost, forward.listenPort)} 转发`} onClick={() => void change(() => portForwardStore.stop(info, forward.id), '转发已停止，保存的规则已移除')}><Square size={14} />{forward.legacy ? '移除' : '停止'}</button>
+            <button disabled={busy} aria-label={`停止 ${address(forward.listenHost, forward.listenPort)} 转发`} onClick={() => void change(() => portForwardStore.stop(info, forward.id), '转发已停止，保存的规则已移除', 'forward-stopped')}><Square size={14} />{forward.legacy ? '移除' : '停止'}</button>
           </div>
         </div>)}
         {!loading && forwards.length === 0 && <p className="empty">还没有保存的转发，请在上方创建。</p>}

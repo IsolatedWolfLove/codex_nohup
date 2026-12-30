@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -34,6 +35,7 @@ func validTool(tool string) bool { return tool == "codex" || tool == "claude" ||
 //
 //go:embed ai_listener.py
 var aiListener string
+var screenWithPID = regexp.MustCompile(`^\d+\.`)
 
 // ConfigureAI serializes configuration changes per connection. A probe reads only
 // installation flags, never the user's hook commands, prompts or server credentials.
@@ -192,6 +194,10 @@ func (c *Client) dispatchAI(conn *connection, raw []byte) {
 		return
 	}
 	switch event[2] {
+	case "idle":
+		if event[1] != "codex" {
+			return
+		}
 	case "running", "background", "waiting", "done", "failed", "cancelled", "test":
 	default:
 		return
@@ -203,7 +209,7 @@ func (c *Client) dispatchAI(conn *connection, raw []byte) {
 	}
 	send := func(id, name string) {
 		_, screenName, hasPID := strings.Cut(name, ".")
-		if name == event[0] || (conn.info.Backend == "screen" && hasPID && screenName == event[0] && screenSession.MatchString(name)) {
+		if name == event[0] || (conn.info.Backend == "screen" && hasPID && screenName == event[0] && screenWithPID.MatchString(name)) {
 			c.emit(TerminalEvent{Type: "ai", TerminalID: id, Tool: event[1], Phase: event[2]})
 		}
 	}

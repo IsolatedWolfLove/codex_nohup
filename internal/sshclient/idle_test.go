@@ -70,6 +70,9 @@ func TestIdleChannelPriority(t *testing.T) {
 		t.Fatal("listing should only release the idle SFTP client")
 	}
 	ninth := open(8)
+	if _, err := c.ProbeSessions(); !channelRejected(err) || len(events) != 0 {
+		t.Fatalf("a passive session check must not evict a terminal: %v", err)
+	}
 	for range 5 {
 		if _, err := c.GetTerminalScrollState(ids[0]); !errors.Is(err, errScrollPressure) {
 			t.Fatalf("passive poll opened a fallback or detached a tab: %v", err)

@@ -2,6 +2,7 @@ import { PaneDividers } from './PaneDividers';
 import { hostOrigin } from './button-effects';
 import { haptic } from './feedback';
 import { useThemeChange } from './Appearance';
+import { useSessionOrder } from './session-order';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { WorkspaceIsland } from './LiveIsland';
 import { PendingConnections, usePendingConnections } from './PendingConnections';
@@ -10,14 +11,14 @@ import { CredentialPrompt } from './CredentialPrompt';
 import { dropPane, type PaneBox } from './panes';
 import { SessionList, SessionSwitcher, WorkspaceStart } from './SessionSwitcher';
 import { Dialog, TerminalTools } from './TerminalTools';
-import { groupName, groupTabs, serverKey, newSessionName, suggestSessionName, tabDescription, tabLabel } from './workspace';
+import { groupName, groupTabs, serverKey, newSessionName, sessionNamePlan, tabDescription, tabLabel } from './workspace';
 import { ConversationGroups, GroupPicker, TabEditor, GroupButton } from './TabEditor';
 import { useUpdates } from './Updates';
 import { TerminalTab } from './TerminalTab';
 import { ActivityIcon, ActivityPanel } from './ActivityPanel';
 import { useActivity } from './use-activity';
 import { activityLabel } from './activity';
-import { detachTerminal, syncDetached } from './native-runtime';
+import { guideAction, mobile, practicing } from './guide/events';
 import { RemotePathInput } from './RemotePathInput';
 import { sessionDirectory } from './path-completion';
 import { homePath } from './directory-requests';
@@ -35,9 +36,9 @@ import { desktop } from './desktop-api';
 import { useWorkspace, type OpenTerminal } from './use-workspace';
 import { useTerminalSettings } from './use-terminal-settings';
 import { estimateTerminalGrid } from './terminal-layout';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpRight, Ellipsis, LayoutGrid, Maximize, Minimize, PanelLeft, Pencil, Search, Plus, X } from 'lucide-react';
-import type { ConnectInput, ConnectionInfo, PersistentSession } from '../../shared/contracts';
+import type { ConnectInput, ConnectionInfo } from '../../shared/contracts';
 import { errorMessage } from './error-message';
 import { Latency } from './LatencyIndicator';
 import { openTerminalFiles, quotePaths } from './terminal-attachments';
@@ -53,21 +54,26 @@ function paneStyle({ x, y, width, height }: PaneBox) {
   return { left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` };
 }
 
-export function App() {
+export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
+  onGuide?: () => void; coveredByPractice?: boolean; sampleDownload?: string;
+} = {}) {
   const changeTheme = useThemeChange();
   const [logs, showLogs] = useState(false);
   const swipe = useRef<{ x: number; y: number; at: number }>(undefined);
   const [detached, setDetached] = useState<Set<string>>(new Set());
   const detaching = useRef(new Set<string>());
-  useEffect(() => window.runtime.EventsOn('terminal:docked', (key: string) => {
-    setDetached(current => { const next = new Set(current); next.delete(key); return next; });
-    selectTab(key);
-  }), []);
+  useEffect(() => {
+    if (import.meta.env.MODE === 'android' || practicing) return;
+    return window.runtime.EventsOn('terminal:docked', (key: string) => {
+      setDetached(current => { const next = new Set(current); next.delete(key); return next; });
+      selectTab(key);
+    });
+  }, []);
   async function detach(item: OpenTerminal) {
-    if (detaching.current.has(item.key) || item.parked || !item.id) return;
+    if (import.meta.env.MODE === 'android' || practicing || detaching.current.has(item.key) || item.parked || !item.id) return;
     detaching.current.add(item.key);
     setDetached(current => new Set(current).add(item.key));
-    try { await detachTerminal(JSON.stringify({ ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) })); }
+    try { await (await import('./native-runtime')).detachTerminal(JSON.stringify({ ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) })); }
     catch (error) { setDetached(current => { const next = new Set(current); next.delete(item.key); return next; }); setMessage(errorMessage(error)); }
     finally { detaching.current.delete(item.key); }
   }
@@ -85,20 +91,26 @@ export function App() {
   const pinch = useRef(0);
   const [organizing, setOrganizing] = useState<ConnectionInfo>();
   const [newGroup, setNewGroup] = useState('');
-  const [creating, setCreating] = useState<{ slot: number }>();
+  const [creating, setCreating] = useState<{ slot: number; checking?: boolean }>();
   const [switching, setSwitching] = useState<{ slot?: number }>();
-  const { fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
+  const { idleMinutes, setIdleMinutes, fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
     wallpaperShade, setWallpaperShade, predictionMode, changePredictionMode } = useTerminalSettings();
   const stackRef = useRef<HTMLDivElement>(null);
   const estimateGrid = useCallback(() => estimateTerminalGrid(stackRef.current), []);
   const [notice, setMessage] = useState('');
-  const { undo, undoClose, closeTab, reconnect, forwardingConnection, servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
+  const { undo, undoClose, closeTab, closeOthers, reconnect, forwardingConnection, servers, terminals, setTerminals, selected, selectServer: chooseServer, activeId, selectTab,
     view, showView, applyPreset, layout, setLayout, geometry, panes, focusedId, focusPane, hidePane, removeTabs, placeOpenedTab,
-    takeRecoveredList, isCurrentConnection, setSessionError, retryTab, members, groups, unopened, groupFor, toggleGroup, editTab, assignGroup, collapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid, detached);
+    sessions, refreshing, refresh, readSessions, isCurrentConnection, setSessionError, retryTab, members, groups, unopened, groupFor, labelFor, forgetLabel, toggleGroup, editTab, assignGroup, collapsedGroups, addServer, removeServer, recover } = useWorkspace(setMessage, estimateGrid, detached, idleMinutes);
   const queue = useTransfers(servers);
+  const initialDownload = useRef(sampleDownload);
+  useEffect(() => {
+    if (!practicing || !initialDownload.current || !servers[0]?.info) return;
+    queue.download(transferServer(servers[0]), [{ path: initialDownload.current, isDir: false }]);
+    initialDownload.current = undefined;
+  }, [servers, queue]);
   const [editingTab, setEditingTab] = useState<string>();
   const editing = terminals.find(tab => tab.key === editingTab);
-  const updates = useUpdates(focusTerminal);
+  const updates = useUpdates(focusTerminal, practicing || coveredByPractice);
   const closeEditor = () => { setEditingTab(undefined); focusTerminal(); };
   function copyScope(id: string) {
     const server = servers.find(s => s.input.connectionId === id);
@@ -109,9 +121,10 @@ export function App() {
     return import.meta.env.MODE !== 'android' && predictionMode === 'auto' && servers.some(s => s.input.connectionId === item.connectionId && !s.input.local && s.info !== null);
   }
   useEffect(() => {
+    if (import.meta.env.MODE === 'android' || practicing) return;
     detached.forEach(key => {
       const item = terminals.find(t => t.key === key);
-      void syncDetached(JSON.stringify(item ? { ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) } : { key, closed: true })).catch(error => setMessage(errorMessage(error)));
+      void import('./native-runtime').then(api => api.syncDetached(JSON.stringify(item ? { ...item, server: serverLabel(item.connectionId), scope: copyScope(item.connectionId), fontSize, lowLatency, renderer, wallpaperShade, predictionEnabled: predictionAllowed(item) } : { key, closed: true }))).catch(error => setMessage(errorMessage(error)));
     });
   }, [terminals, detached, servers, predictionMode, fontSize, lowLatency, renderer, wallpaperShade]);
   const server = servers.find(s => s.input.connectionId === selected);
@@ -122,8 +135,14 @@ export function App() {
   const active = terminals.find(t => t.key === activeId && t.connectionId === selected);
   const activeKeyRef = useRef(active?.key);
   activeKeyRef.current = active?.key;
-  const [refreshing, setRefreshing] = useState(false);
-  const [sessions, setSessions] = useState<PersistentSession[]>([]);
+  // Remember tab keys, not PTY IDs. A parked tab gets a new PTY on resume.
+  const recent = useRef<string[]>([]);
+  useEffect(() => {
+    const open = new Set(terminals.filter(t => !detached.has(t.key)).map(t => t.key));
+    const keys = recent.current.filter(key => open.has(key) && key !== active?.key);
+    if (active && open.has(active.key)) keys.unshift(active.key);
+    recent.current = keys;
+  }, [active?.key, terminals, detached]);
   const [toolsShown, setToolsShown] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
   const activity = useActivity(servers, terminals, showConnections || fileServer || forwardServer || (active && detached.has(active.key)) ? undefined : active?.id,
@@ -134,10 +153,12 @@ export function App() {
     }, setMessage);
   const grouping = { collapsed: collapsedGroups, toggle: toggleGroup };
   const openByName = new Map(terminals.filter(t => t.connectionId === selected).map(t => [t.name, t]));
-  const conversations = sessions.map(session => {
+  const order = useSessionOrder(server?.input, sessions, setMessage);
+  const conversations = order.sorted.map(session => {
     const tab = openByName.get(session.name);
     return { ...session, group: selected ? groupFor(selected, session.name) : undefined,
-      label: tab?.label, waiting: !!tab && activity.signals[tab.id]?.phase === 'waiting' };
+      label: tab?.label ?? (selected ? labelFor(selected, session.name) : undefined),
+      waiting: !!tab && activity.signals[tab.id]?.phase === 'waiting' };
   });
   const [busy, setBusy] = useState(false);
   const directoryRequest = useRef(0);
@@ -145,41 +166,12 @@ export function App() {
   function editDirectory(value: string) {
     directoryRequest.current++; setReadingDirectory(false); setCwd(value);
   }
-  const [newName, setNewName] = useState('nohop-work'); const [cwd, setCwd] = useState('~');
+  const [editedName, setEditedName] = useState<string>();
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [cwd, setCwd] = useState('~');
   useEffect(() => { editDirectory('~'); }, [selected, connected]);
-  const isAndroid = import.meta.env.MODE === 'android';
+  const isAndroid = mobile;
   const selectedRef = useRef(selected); selectedRef.current = selected;
-  const refreshId = useRef(0);
-  const refresh = useCallback(async () => {
-    if (selected !== selectedRef.current || (connected && selected && !isCurrentConnection(selected, connected))) return;
-    const id = ++refreshId.current;
-    if (!connected) { setSessions([]); setRefreshing(false); return; }
-    setRefreshing(true);
-    try {
-      const items = await desktop.listSessions(selected!);
-      if (id === refreshId.current && selectedRef.current === selected) {
-        setSessions(items);
-        setSessionError(connected);
-      }
-    } catch (error) {
-      if (id === refreshId.current && selectedRef.current === selected) setSessionError(connected, errorMessage(error));
-    } finally {
-      if (id === refreshId.current) setRefreshing(false);
-    }
-  }, [connected, selected, isCurrentConnection, setSessionError]);
-
-  useEffect(() => {
-    const snapshot = connected && takeRecoveredList(connected);
-    if (snapshot) {
-      refreshId.current++;
-      setSessions(snapshot); setRefreshing(false);
-    } else {
-      setSessions([]); void refresh();
-    }
-  }, [refresh, connected, takeRecoveredList]);
-
-  const endedIds = terminals.filter(t => t.ended && t.connectionId === selected).map(t => t.id).join(',');
-  useEffect(() => { if (endedIds) void refresh(); }, [endedIds, refresh]);
 
   const connections = usePendingConnections(setMessage);
   async function connect(input: ConnectInput) {
@@ -201,6 +193,7 @@ export function App() {
     const { info, select } = result;
     addServer(input, info, select);
     if (!select) return;
+    guideAction('connected');
     setShowConnections(false); fly?.();
     try {
       const { connectionId } = input;
@@ -216,12 +209,12 @@ export function App() {
         await desktop.closeTerminal(opened.terminalId).catch(() => undefined);
         return;
       }
-      const item = { key: crypto.randomUUID(), connectionId, local: true, cwd: '', id: opened.terminalId, name: opened.sessionName, backend: opened.backend, cols: grid?.cols, rows: grid?.rows };
+      const item = { key: crypto.randomUUID(), connectionId, local: true, cwd: '', id: opened.terminalId, name: opened.sessionName,
+        label: labelFor(connectionId, opened.sessionName), backend: opened.backend, cols: grid?.cols, rows: grid?.rows };
       setTerminals(current => [...current, item]);
       if (selectedRef.current === connectionId || selectedRef.current === selected) placeOpenedTab(item.key, focusedId);
       setMessage('');
-      const currentSessions = await desktop.listSessions(connectionId);
-      if (selectedRef.current === connectionId && isCurrentConnection(connectionId, info)) setSessions(currentSessions);
+      await readSessions(info);
     } catch (error) { setSessionError(info, errorMessage(error)); }
   }
 
@@ -229,6 +222,13 @@ export function App() {
     return connect({ connectionId: crypto.randomUUID(), local: true, alias: '本机', host: '本机', port: 22, username: '', authMethod: 'auto' });
   }
 
+  const plan = creating && editedName === undefined ? sessionNamePlan(sessions, openByName.values()) : undefined;
+  const checkingName = !!plan && (creating?.checking || refreshing);
+  const resumeName = !checkingName && plan?.resume?.name;
+  const newName = editedName ?? plan?.name ?? '';
+  useEffect(() => {
+    if (plan && nameInput.current === document.activeElement) nameInput.current?.select();
+  }, [plan?.name]);
   const proposed = newSessionName(newName, connected?.backend);
   const sessionExists = creating && (sessions.some(s => s.name === proposed.name)
     || terminals.some(t => t.connectionId === selected && t.name === proposed.name && !t.restoreError));
@@ -283,21 +283,60 @@ export function App() {
       });
     }
     setNewGroup('');
-    setNewName(suggestSessionName([...sessions, ...terminals.filter(t => t.connectionId === selected)].map(t => t.name)));
+    setEditedName(undefined);
     setMessage('');
-    setSidebarOpen(false); setCreating({ slot });
+    const checking = !refreshing && sessionNamePlan(sessions, openByName.values()).verify;
+    const dialog = { slot, checking };
+    setSidebarOpen(false); setCreating(dialog);
+    if (checking) {
+      // A lower number may have been released on another device. A failed
+      // passive check keeps the conservative suggestion from the last list.
+      void readSessions(connected, true).catch(() => {}).finally(() =>
+        setCreating(current => current === dialog ? { slot } : current));
+    }
   }
   function cancelSession() {
     directoryRequest.current++; setReadingDirectory(false);
     setCreating(undefined); setMessage(''); focusTerminal();
   }
+  const shortcutsBlocked = () => fileServer || forwardServer || showConnections || !servers.length ||
+    document.querySelector('dialog[open], .modal-backdrop, .tab-context-menu, .terminal-context-menu');
+  const previousTab = useEffectEvent(() => {
+    if (shortcutsBlocked()) return;
+    const target = recent.current.find(key => key !== active?.key);
+    const tab = terminals.find(t => t.key === target)
+      ?? terminals.find(t => t.key !== active?.key && !detached.has(t.key));
+    if (tab) activate(tab);
+  });
+  useEffect(() => {
+    if (!window.runtime.nativeCtrlTab) return;
+    let composing = false;
+    const start = () => { composing = true; };
+    const stop = () => { composing = false; };
+    window.addEventListener('compositionstart', start, true);
+    window.addEventListener('compositionend', stop, true);
+    window.addEventListener('blur', stop);
+    const off = window.runtime.EventsOn('workspace:previous-tab', () => { if (!composing) previousTab(); });
+    return () => {
+      off();
+      window.removeEventListener('compositionstart', start, true);
+      window.removeEventListener('compositionend', stop, true);
+      window.removeEventListener('blur', stop);
+    };
+  }, []);
   useEffect(() => {
     if (fileServer || forwardServer || showConnections || !servers.length) return;
     const shortcuts = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       const dismiss = sidebarOpen && event.key === 'Escape';
-      if (!dismiss && (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey)) return;
-      if (document.querySelector('dialog[open], .modal-backdrop, .tab-context-menu, .terminal-context-menu')) return;
+      if (!dismiss && (!event.ctrlKey || event.altKey || event.metaKey)) return;
+      if (!event.shiftKey && (event.key === 'Tab' || event.code === 'Tab')) {
+        if (shortcutsBlocked()) return;
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat && !window.runtime.nativeCtrlTab) previousTab();
+        return;
+      }
+      if ((!dismiss && !event.shiftKey) || shortcutsBlocked()) return;
       if (dismiss) {
         event.preventDefault(); event.stopPropagation(); setSidebarOpen(false); focusTerminal(); return;
       }
@@ -356,7 +395,10 @@ export function App() {
       }
       setSessionError(connected, undefined, '进入会话');
       const group = create ? groupName(newGroup) : groupFor(selected, name);
-      const item = { key: existing?.key ?? crypto.randomUUID(), group, connectionId: selected, local: server?.input.local, cwd: workingDirectory, id: result.terminalId, name: result.sessionName, backend: result.backend, cols: grid?.cols, rows: grid?.rows };
+      if (create) forgetLabel(selected, result.sessionName);
+      const item = { key: existing?.key ?? crypto.randomUUID(), group, connectionId: selected, local: server?.input.local,
+        cwd: workingDirectory, id: result.terminalId, name: result.sessionName, label: labelFor(selected, result.sessionName),
+        backend: result.backend, cols: grid?.cols, rows: grid?.rows };
       if (existing) {
         // Only an explicit creation may replace a vanished session.
         if (!tabsRef.current.some(t => t.key === existing.key && t.id === existing.id && t.restoreError)) {
@@ -368,6 +410,7 @@ export function App() {
       } else setTerminals(current => [...current, item]);
       setCreating(undefined);
       if (placeOpenedTab(item.key, slot, selectedRef.current === selected)) focusTerminal();
+      guideAction('opened');
       window.setTimeout(() => void refresh(), 500);
     } catch (error) {
       setSessionError(connected, errorMessage(error), '进入会话');
@@ -385,6 +428,7 @@ export function App() {
       if (!isCurrentConnection(connectionId, info)) throw Error('连接已更换，请重新确认会话');
       await desktop.killSession(connectionHandle(connectionId, info.instanceId), name);
       if (!isCurrentConnection(connectionId, info)) return;
+      forgetLabel(connectionId, name);
       const closed = terminals.filter((item) => item.name === name && item.connectionId === connectionId);
       await Promise.all(closed.map((item) => desktop.closeTerminal(item.id).catch(() => undefined)));
       assignGroup(connectionId, [name], '');
@@ -394,11 +438,8 @@ export function App() {
     catch (error) { setMessage(errorMessage(error)); }
   }
 
-  async function closeTerminal(key: string) {
-    const id = terminals.find(t => t.key === key)?.id;
-    if (id) await desktop.closeTerminal(id).catch(() => undefined);
-    closeTab(key);
-    void refresh();
+  function closeTerminal(key: string) {
+    void closeTab(key).then(refresh);
   }
 
   async function disconnect() {
@@ -406,17 +447,18 @@ export function App() {
     setSidebarOpen(false);
     try {
       await removeServer(selected);
+      guideAction('disconnected');
     } catch (error) { setMessage(errorMessage(error)); return; }
     setMessage(server?.input.local ? (connected?.backend === 'local' ? '已断开本机，本地控制台已结束。' : '已断开本机，tmux / screen 会话继续运行。') : '已断开；持久会话仍在服务器运行。');
   }
 
-  const login = <ConnectionsPage pending={connections.pending} outcome={connections.outcome}
+  const login = <ConnectionsPage onGuide={onGuide} pending={connections.pending} outcome={connections.outcome}
     openStudio={openStudio} logs={() => showLogs(true)}
     onBrowse={connections.stayHere} message={notice} report={setMessage}
     connectedAliases={new Set(servers.flatMap(s => s.info && !s.input.local && s.input.alias ? [s.input.alias.toLowerCase()] : []))}
     onBack={servers.length ? () => { connections.stayHere(); setMessage(''); setShowConnections(false); focusTerminal(); } : undefined}
     onLocal={connectLocal} connect={connect} version={updates.version}
-    actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{updates.button}</>}/>;
+    actions={<>{!servers.length && <TransferButton queue={queue} open={showTransfers} pendingOnly/>}{!practicing && updates.button}</>}/>;
 
   const remote = !!server && !!connected && !server.input.local;
   useEffect(() => {
@@ -464,7 +506,7 @@ export function App() {
       ...terminals.filter(item => slot === undefined || (!panes.some(p => p.key === item.key) && !detached.has(item.key)))
         .map(item => ({ server: serverLabel(item.connectionId), name: tabDescription(item), group: item.group, opened: true, select: () => activate(item, slot) })),
       ...conversations.filter(session => !openByName.has(session.name))
-        .map(session => ({ server: serverName, name: [session.group, session.name].filter(Boolean).join(' · '), group: session.group, opened: false, select: () => void open(session.name, false, slot) })),
+        .map(session => ({ server: serverName, name: tabDescription(session), group: session.group, opened: false, select: () => void open(session.name, false, slot) })),
     ];
   }
   function removePane(id: number) {
@@ -499,7 +541,7 @@ export function App() {
       panes={panes.length} online={!!connected} message={message || sessionStatus} queue={queue} transfers={showTransfers} activity={activity}
       switchSession={() => setSwitching({})} connect={showConnectionCenter}/>}
     <button className="sidebar-shade" aria-label="关闭服务器列表" onClick={() => setSidebarOpen(false)}/>
-    <WorkspaceSidebar progress={!showConnections && <PendingConnections items={connections.pending}/>}
+    <WorkspaceSidebar reorder={order.save} progress={!showConnections && <PendingConnections items={connections.pending}/>}
       grouping={{ ...grouping, edit: () => { if (connected) setOrganizing(connected); } }}
       servers={servers} terminals={terminals} sessions={conversations} selected={selected} highlights={activity.highlights} signals={activity.signals}
       activeName={active?.name} backend={connected?.backend} local={server?.input.local}
@@ -534,20 +576,22 @@ export function App() {
               const title = `${serverLabel(item.connectionId)} · ${tabDescription(item)}` + (state ? ' · ' + activityLabel(state) : '');
               const edit = () => setEditingTab(item.key);
               return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id && !item.ended && !item.parked} onDetach={() => void detach(item)}
-                onClose={() => void closeTerminal(item.key)} onKill={() => void kill(item.name, item.connectionId)}>
+                onClose={() => closeTerminal(item.key)}
+                onCloseOthers={terminals.length > 1 ? () => { void closeOthers(item.key).then(refresh); focusTerminal(); } : undefined}
+                onKill={() => void kill(item.name, item.connectionId)}>
                 <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)} onDoubleClick={edit}>
                   <ActivityIcon value={state} unread={activity.records.some(n => n.id === item.id && n.unread)}/>
                   <span><span className="tab-server">{serverLabel(item.connectionId)} · </span>
                     {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}{item.restoreError ? ' · 恢复失败' : item.parked && ' · 休眠'}</span>
                 </button>
                 {active?.key === item.key && <button className="tab-action" title="标签命名与分组" aria-label="标签命名与分组" onClick={edit}><Pencil size={14}/></button>}
-                {!isAndroid && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id || item.ended || item.parked} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
+                {!isAndroid && !practicing && <button className="tab-action" title="脱出为独立窗口" aria-label="脱出为独立窗口" disabled={!item.id || item.ended || item.parked} onClick={() => void detach(item)}><ArrowUpRight size={15}/></button>}
                 <button className="tab-action" title="关闭标签，会话继续运行" aria-label={`关闭标签 ${tabLabel(item)}`} onClick={() => void closeTerminal(item.key)}><X size={15}/></button>
               </TerminalTab>;
             })}
           </Fragment>;
         })}</nav>
-        <button className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
+        <button data-guide="new" className="icon" title="新建会话 (Ctrl+Shift+T)" aria-label="新建会话" disabled={!canCreate} onClick={() => startSession()}><Plus size={18}/></button>
         <button className="icon" title="会话总览 (Ctrl+Shift+O)" aria-label="会话总览" onClick={() => openStudio('tabs')}><LayoutGrid size={17}/></button>
         <button className="icon switch-button" title="切换会话 (Ctrl+Shift+P)" aria-label="切换会话" onClick={() => setSwitching({})}><Search size={16}/><span>切换会话</span><kbd>Ctrl ⇧ P</kbd></button>
         <button type="button" className="icon compact-toggle" aria-label="工具和连接状态" aria-expanded={toolsShown}
@@ -556,7 +600,7 @@ export function App() {
         </button>
         <TransferButton queue={queue} open={showTransfers} pendingOnly/>
       </div>
-      <TerminalTools server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !active.ended && !active.parked && !detached.has(active.key) ? active.id : undefined}
+      <TerminalTools onGuide={onGuide} idleMinutes={idleMinutes} setIdleMinutes={setIdleMinutes} server={serverName} scope={selected ? copyScope(selected) : ''} terminalId={active && !active.ended && !active.parked && !detached.has(active.key) ? active.id : undefined}
         activity={<ActivityPanel feed={activity} server={server} active={active} onReturn={focusTerminal}/>}
         monitor={() => setMonitorId(selected!)}
         remote={remote} layout={layout} setLayout={setLayout} removePane={() => hidePane(focusedId)} onReturn={focusTerminal}
@@ -624,7 +668,7 @@ export function App() {
         <TransferButton queue={queue} open={showTransfers}/>
         <button className="icon zen-control" aria-label="专注模式" title="专注模式 · 双击终端空白处" disabled={!active} onClick={toggleZen}><Maximize size={14}/></button>
         <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>
-        {updates.button}
+        {!practicing && updates.button}
       </div>
     </section>
     {!covered && undo && <div className="undo-close" role="status"><span>{undo.label}</span>
@@ -632,17 +676,23 @@ export function App() {
     {organizing && organizing === connected && selected && <ConversationGroups server={serverName} conversations={conversations}
       groups={groups} close={() => setOrganizing(undefined)} save={(names, group) => {
         assignGroup(selected, names, group);
+        if (names.length >= 2 && group.trim()) guideAction('grouped');
         setOrganizing(undefined);
       }}/>}
     {editing && <TabEditor key={editing.key} tab={editing} tabs={members} server={serverLabel(editing.connectionId)} close={closeEditor}
       save={(label, group, whole) => {
         editTab(editing, label, group, whole);
+        if (label.trim()) guideAction('renamed');
         closeEditor();
       }}/>}
     {creating && <Dialog title="新建会话" busy={busy} close={cancelSession}>
-      <form onSubmit={event => { event.preventDefault(); if (canCreate && !proposed.error && (sessionExists || !readingDirectory) && proposed.name) void open(proposed.name, !sessionExists, creating.slot); }}>
+      <form onSubmit={event => { event.preventDefault(); if (canCreate && !checkingName && !proposed.error && (sessionExists || !readingDirectory) && proposed.name) void open(proposed.name, !sessionExists, creating.slot); }}>
         <p>{serverName} · {connected?.backend}</p>
-        <label>会话名称<input required value={newName} onChange={e => setNewName(e.target.value)} /></label>
+        <label>会话名称<input ref={nameInput} required value={newName} onChange={e => setEditedName(e.target.value)} /></label>
+        {resumeName && <p className="session-resume">
+          <span>关闭标签会保留会话 <strong>{resumeName}</strong></span>
+          <button type="button" disabled={!canCreate} onClick={() => void open(resumeName, false, creating.slot)}>重新进入</button>
+        </p>}
         {proposed.error ? <p className="message" role="alert">{proposed.error}</p> :
           proposed.changed && <p role="status">tmux 会将点替换为下划线，实际名称为 <code>{proposed.name}</code></p>}
         {sessionExists ? <p role="status">此会话已存在，可以直接进入。</p> : <label>工作目录{readingDirectory && ' · 正在读取当前目录…'}{server?.input.local
@@ -651,7 +701,7 @@ export function App() {
         {!sessionExists && <GroupPicker groups={groups} group={newGroup} setGroup={setNewGroup}/>}
         {message && <p className="message" role="status">{message}</p>}
         <footer><button className="secondary" type="button" disabled={busy} onClick={cancelSession}>取消</button>
-          <button className="primary" disabled={!canCreate || !!proposed.error || (!sessionExists && readingDirectory) || !proposed.name}>{busy ? '正在进入…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
+          <button data-guide="create" className="primary" disabled={!canCreate || checkingName || !!proposed.error || (!sessionExists && readingDirectory) || !proposed.name}>{busy ? '正在进入…' : checkingName ? '核对会话名…' : sessionExists ? '进入已有会话' : '创建并进入'}</button></footer>
       </form>
     </Dialog>}
     {switching && <SessionSwitcher grouping={grouping} commands={switching.slot !== undefined ? undefined : [
@@ -698,7 +748,7 @@ export function App() {
     </div>
     {transfersOpen && <TransferCenter queue={queue} close={() => { setTransfersOpen(false); if (!fileServer) focusTerminal(); }}/>}
     {monitoring && <Monitor id={monitorId} name={serverName} dismiss={() => setMonitorId(undefined)} close={() => { setMonitorId(undefined); focusTerminal(); }}/>}
-    <CredentialPrompt report={setMessage}/>
+    <CredentialPrompt report={setMessage} suspended={coveredByPractice}/>
     {updates.dialog}
   </>;
 }

@@ -1,19 +1,22 @@
 import { focusedPane, restorePanes, type PaneView } from './panes';
-import type { ConnectInput } from '../../shared/contracts';
+import type { ConnectInput, PersistentSession } from '../../shared/contracts';
+import { indexSessions } from './recovery';
 
 export type Layout = 'single' | 'columns' | 'rows' | 'grid';
 export interface SavedTab { key: string; connectionId: string; name: string; cwd: string; label?: string; group?: string }
-export const tabLabel = (tab: SavedTab) => tab.label || tab.name;
-export const tabDescription = (tab: SavedTab) => [tab.group, tab.label, tab.name].filter(Boolean).join(' · ');
+export const tabLabel = (tab: Pick<SavedTab, 'name' | 'label'>) => tab.label || tab.name;
+export const tabDescription = (tab: Pick<SavedTab, 'name' | 'label' | 'group'>) => [tab.group, tab.label, tab.name].filter(Boolean).join(' · ');
 
 function field(value: unknown, limit: number) {
   if (typeof value !== 'string') return undefined;
   return value.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, limit) || undefined;
 }
 
+export const sessionLabel = (value: unknown) => field(value, 48);
+
 export function savedTab(tab: SavedTab): SavedTab {
   const { key, connectionId, name, cwd } = tab;
-  return { key, connectionId, name, cwd, label: field(tab.label, 48), group: field(tab.group, 24) };
+  return { key, connectionId, name, cwd, label: sessionLabel(tab.label), group: field(tab.group, 24) };
 }
 
 // Keep terminal and pane identities stable. Only reorder the headers in the tab bar.
@@ -37,7 +40,7 @@ export function updateTab<T extends SavedTab>(tabs: T[], key: string, label: str
   if (!target) return tabs;
   const next = field(group, 24);
   return tabs.map(tab => {
-    if (tab.key === key) return { ...tab, label: field(label, 48), group: next };
+    if (tab.key === key) return { ...tab, label: sessionLabel(label), group: next };
     if (wholeGroup && target.group && tab.group === target.group) return { ...tab, group: next };
     return tab;
   });
@@ -84,11 +87,18 @@ export function serverKey(input: ConnectInput) {
   return input.alias ? 'ssh:' + input.alias.toLowerCase() : 'manual:' + input.connectionId;
 }
 
+export function sessionHostKey(input: ConnectInput) {
+  return input.local || input.alias ? serverKey(input)
+    : JSON.stringify([input.username, input.host, input.port, input.proxyJump ?? input.proxyJumpHost]);
+}
+
 // Explicit allowlist: passwords and passphrases must never reach localStorage.
 export function safeConnection(input: ConnectInput): ConnectInput {
   return { local: input.local === true, connectionId: input.connectionId, alias: input.alias, host: input.host,
     port: input.port, username: input.username, authMethod: input.authMethod,
     privateKeyPath: input.privateKeyPath, proxyJumpHost: input.proxyJumpHost,
+    privateKeyPaths: Array.isArray(input.privateKeyPaths) ? input.privateKeyPaths.filter(p => typeof p === 'string') : undefined,
+    proxyJump: typeof input.proxyJump === 'string' ? input.proxyJump : undefined,
     proxyJumpPort: input.proxyJumpPort, proxyJumpUser: input.proxyJumpUser, proxyJumpKey: input.proxyJumpKey };
 }
 export function readWorkspace(raw: string | null, snapshot = false): (SavedWorkspace & { mergedIds: Map<string, string> }) | null {
@@ -159,4 +169,27 @@ export function suggestSessionName(names: string[]) {
   let name = 'nohop-work';
   for (let i = 2; taken.has(name); i++) name = `nohop-work-${i}`;
   return name;
+}
+
+// A tab with an exited PTY is not evidence that the name is still occupied.
+// Conversely, an attached PTY can be newer than the last list from the host.
+export function sessionNamePlan(sessions: PersistentSession[], tabs: Iterable<{
+  name: string; backend: string; ended?: boolean; restoreError?: string; parked?: boolean;
+}>) {
+  const listed = indexSessions(sessions);
+  const attached: string[] = [], open: string[] = [];
+  for (const tab of tabs) {
+    if (tab.ended || tab.restoreError) continue;
+    const name = tab.backend === 'screen' ? tab.name.replace(/^\d+\./, '') : tab.name;
+    open.push(name);
+    if (!tab.parked) attached.push(name);
+  }
+  const name = suggestSessionName([...listed.keys(), ...open]);
+  const earlier = listed.get(suggestSessionName(open));
+  return {
+    name,
+    // Recheck only if a lower number depends on a cached or sleeping session.
+    verify: name !== suggestSessionName(attached),
+    resume: earlier?.length === 1 ? earlier[0] : undefined,
+  };
 }

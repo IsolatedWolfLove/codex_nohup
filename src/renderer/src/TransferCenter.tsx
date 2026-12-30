@@ -161,8 +161,8 @@ function TransferItem({ queue, task, saving }: { queue: TransferQueue; task: Tra
     </div>}
     {!confirm && <div className="transfer-actions">
       {(state === 'running' || state === 'queued' || state === 'saving') &&
-        <button className="secondary" onClick={() => void queue.pause(id)}><Pause size={14}/>{state === 'saving' ? '取消保存' : kind === 'folder' ? '停止打包' : '暂停'}</button>}
-      {paused && <button disabled={!online} className="secondary" onClick={() => queue.retry(id)}><Play size={14}/>{kind === 'folder' ? '重新打包' : '继续传输'}</button>}
+        <button data-guide="pause" className="secondary" onClick={() => void queue.pause(id)}><Pause size={14}/>{state === 'saving' ? '取消保存' : kind === 'folder' ? '停止打包' : '暂停'}</button>}
+      {paused && <button data-guide="resume" disabled={!online} className="secondary" onClick={() => queue.retry(id)}><Play size={14}/>{kind === 'folder' ? '重新打包' : '继续传输'}</button>}
       {state === 'ready' && <button disabled={saving} className="primary" onClick={() => void queue.save(id)}><ArrowDownToLine size={15}/>另存为</button>}
       {!active && state !== 'discarding' && <button className="icon" title="移除记录" aria-label={'移除 ' + transferName(task)}
         onClick={() => state === 'done' ? void queue.discard(id) : setConfirm(true)}>{state === 'done' ? <X size={16}/> : <Trash2 size={15}/>}</button>}

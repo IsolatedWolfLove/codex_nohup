@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConnectionInfo } from '../../shared/contracts';
 import { desktop } from './desktop-api';
+import { practicing } from './guide/events';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
-import { tabLabel } from './workspace';
+import { groupTabs, tabLabel } from './workspace';
 import { activity, activityLabel, toolNames, preferences, prefKey, shouldAlert, type Activity, type Phase, type Preferences, type Tool } from './activity';
 
 type Notice = { key: string; id: string; title: string; body: string; at: number; unread: boolean; highlight?: Activity };
@@ -21,6 +22,8 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
   const lastAlert = useRef(new Map<string, number>());
   const monitored = useRef(new Set<ConnectionInfo>());
   const detachedFocus = useRef('');
+  const lastWaiting = useRef<string>(undefined);
+  useEffect(() => { lastWaiting.current = undefined; }, [current]);
   const live = useRef({ servers, tabs, current, visit, report, prefs });
   live.current = { servers, tabs, current, visit, report, prefs };
   const change = (patch: Partial<Preferences>) => {
@@ -94,12 +97,19 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     if (tab) live.current.visit(tab, target);
     else live.current.report('该终端已关闭或重新连接');
   }
-  function receive(id: string, tool: Tool, phase: Phase) {
+  function receive(id: string, tool: Tool, phase: Phase | 'idle') {
     const { tabs, servers, current, prefs, report } = live.current;
     const tab = tabs.find(t => t.id && t.id === id);
-    if (!tab || (tool === 'terminal' && phase !== 'test' && !prefs.terminal)) return;
+    if (!tab || tab.ended || (tool === 'terminal' && phase !== 'test' && !prefs.terminal)) return;
     const now = Date.now();
     const prev = states.current[id];
+    if (phase === 'idle') {
+      if (tool === 'codex' && prev?.tool === tool && prev.phase === 'running') {
+        delete states.current[id];
+        setSignals({ ...states.current });
+      }
+      return;
+    }
     // OSC 9;4 is generic progress metadata. Only Codex's own prompt signal
     // can put a tracked Codex turn into the waiting state.
     if (tool === 'terminal' && phase === 'waiting' && prev?.tool === 'codex') return;
@@ -126,6 +136,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     setRecords(list => [notice, ...list].slice(0, 50));
     if (!shouldAlert(event, prefs, tab.key, focused)) return;
     setToast(notice);
+    if (practicing) return;
     if (import.meta.env.MODE !== 'android') {
       void desktop.notifyTerminal(id, title, notice.body, prefs.sound).catch(() => report('系统通知不可用，已保留应用内提醒'));
     } else if (prefs.android && !window.nohopAlerts?.show(id, title, notice.body)) {
@@ -148,7 +159,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
       change({ android: allowed === true });
       if (!allowed) live.current.report('未授予通知权限，仍可查看应用内提醒');
     });
-    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nohop:activity');
+    const channel = practicing || typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nohop:activity');
     if (channel) channel.onmessage = ({ data }) => {
       if (data.phase) receive(data.id, 'terminal', data.phase);
       else if (data.focused) {
@@ -165,8 +176,32 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
       highlights.set(id, highlight);
     }
   }
-  return { prefs, change, records, signals, highlights, open, toast, clear: () => setRecords([]),
+  // A read alert can still require input. Count live AI states, not notices.
+  function isWaiting(tab: OpenTerminal) {
+    const event = signals[tab.id];
+    return !!tab.id && !tab.ended && event?.phase === 'waiting' && event.tool !== 'terminal';
+  }
+  const count = tabs.filter(isWaiting).length;
+  const waiting = count ? {
+    count,
+    next() {
+      // Keep the cursor in tab order even after resolving the current prompt.
+      // An independent window can receive focus without changing current.
+      const order = groupTabs(tabs).flatMap(section => section.items);
+      const i = order.findIndex(t => lastWaiting.current ? t.key === lastWaiting.current : t.id === current);
+      for (let step = 1; step <= order.length; step++) {
+        const target = order[(i + step) % order.length];
+        if (!isWaiting(target)) continue;
+        lastWaiting.current = target.key;
+        open(target.id);
+        return;
+      }
+    },
+  } : undefined;
+  return { prefs, change, records, signals, highlights, open, toast, waiting, clear: () => setRecords([]),
     enableAndroid(enabled: boolean) {
+      if (import.meta.env.MODE !== 'android') return;
+      if (practicing) { change({ android: enabled }); return; }
       if (!enabled) { change({ android: false }); return; }
       if (window.nohopAlerts?.enabled()) change({ android: true });
       else if (!window.nohopAlerts?.request()) report('请在 Android 系统设置中允许此应用发送通知');

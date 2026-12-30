@@ -99,7 +99,7 @@ export function SessionList({ choices, close, busy, pane, commands, grouping }: 
       {query && <button className="icon" aria-label="清除搜索" onClick={() => { filter(''); search.current?.focus(); }}><X size={15}/></button>}
     </div>
     <div className="switch-results" id={id} role={tree ? 'tree' : 'listbox'} aria-label="会话" aria-busy={busy}>
-      {matches.map((item, i) => <button role={tree ? 'treeitem' : 'option'} aria-expanded={item.header?.expanded}
+      {matches.map((item, i) => <button data-guide="session" role={tree ? 'treeitem' : 'option'} aria-expanded={item.header?.expanded}
         aria-level={tree ? item.group ? 2 : 1 : undefined} id={`${id}-${i}`} aria-selected={active === i} ref={active === i ? current : undefined}
         key={i} onPointerEnter={() => { if (actions) setIndex(i); }} onClick={() => choose(item)} disabled={busy} title={item.header ? item.name : item.server + ' · ' + item.name}>
         {item.header ? item.header.expanded ? <ChevronDown size={17}/> : <ChevronRight size={17}/> : <SquareTerminal size={17}/>}
@@ -138,11 +138,12 @@ export function WorkspaceStart({ server, sessions, refreshing, busy, create, ope
           <h2 title={name}>{name}</h2>
           <small>{info ? `${info.platform === 'linux' ? 'Linux' : 'Windows'} · ${info.backend === 'none' ? '未安装会话管理器' : info.backend}` : server.status}</small>
         </div>
-        {available ? <button className="primary" disabled={busy} onClick={create}><Plus size={16}/>新建会话</button>
+        {available ? <button data-guide="new" className="primary" disabled={busy} onClick={create}><Plus size={16}/>新建会话</button>
           : !info && <button className="secondary" onClick={retry}><RefreshCw size={15}/>重试连接</button>}
       </header>
       {available && sessions.length > 0 ? <SessionList busy={busy} grouping={grouping}
-        choices={sessions.map(session => ({ session, server: name, group: session.group, name: session.name, opened: false, select: () => open(session.name) }))}/>
+        choices={sessions.map(session => ({ session, server: name, group: session.group,
+          name: session.label ? session.label + ' · ' + session.name : session.name, opened: false, select: () => open(session.name) }))}/>
         : <p className="empty">{!info ? '等待服务器连接后即可进入会话。' : !available ? '请安装 tmux 或 screen 后重新连接。'
           : refreshing ? '正在读取会话…' : '暂无持久会话，点击「新建会话」打开终端。'}</p>}
     </div>

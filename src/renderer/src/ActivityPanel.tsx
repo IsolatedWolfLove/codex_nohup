@@ -85,7 +85,7 @@ export function ActivityPanel({ feed, server, active, onReturn }: {
     {visible && <Dialog title="AI 工具集成与通知" close={close}>
       <div className="feed-tabs">
         {([['integrations','工具集成'],['records','通知记录'],['settings','提醒设置']] as const).map(([id,name]) =>
-          <button key={id} aria-pressed={page === id} onClick={() => setPage(id)}>{name}</button>)}
+          <button key={id} data-guide={id} aria-pressed={page === id} onClick={() => setPage(id)}>{name}</button>)}
       </div>
       {page === 'integrations' && server && <Integrations key={server.input.connectionId} server={server} active={active}/>}
       {page === 'records' && <div className="feed-list">

@@ -2,6 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { desktop, decodeTerminalData } from './desktop-api';
 
 describe('Wails terminal bridge', () => {
+  it('uses non-evicting SSH queries only for passive session checks', async () => {
+    const ListSessions = vi.fn().mockResolvedValue([]), ProbeSessions = vi.fn().mockResolvedValue([]);
+    vi.stubGlobal('window', { go: { main: { App: { ListSessions, ProbeSessions } } } });
+    try {
+      await desktop.listSessions('host:login');
+      await desktop.listSessions('host:login', true);
+      expect(ListSessions).toHaveBeenCalledExactlyOnceWith('host:login');
+      expect(ProbeSessions).toHaveBeenCalledExactlyOnceWith('host:login');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('preserves UTF-8 split across SSH packets', () => {
     const encoded = new TextEncoder().encode('终端🙂');
     const split = 2;

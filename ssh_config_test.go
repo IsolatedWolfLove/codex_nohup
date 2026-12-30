@@ -353,3 +353,28 @@ func TestConfigEditDetectsExternalReplacement(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestTemporarySSHCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	a := newApp()
+	config := "Host target\n  HostName 10.0.0.9\n  User old\nHost gateway\n  HostName 10.0.0.1\n"
+	if err := a.SaveSSHConfig(config, ""); err != nil {
+		t.Fatal(err)
+	}
+	input, err := a.ParseSSHCommand(`ssh -J gateway,ci@jump:2200 -i "/keys/work key" -i second dev@target -p 1234`)
+	if err != nil || input.Host != "10.0.0.9" || input.Port != 1234 || input.Username != "dev" ||
+		input.AuthMethod != "auto" || input.Alias != "" || input.ProxyJump != "gateway,ci@jump:2200" ||
+		!reflect.DeepEqual(input.PrivateKeyPaths, []string{"/keys/work key", "second"}) {
+		t.Fatalf("unexpected temporary login: %+v %v", input, err)
+	}
+	for _, bad := range []string{"ssh host echo hi", "ssh -J gateway,gateway target", "ssh -p 65536 host"} {
+		if _, err := a.ParseSSHCommand(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if got, err := a.GetSSHConfig(); err != nil || got != config {
+		t.Fatalf("temporary login modified config: %q %v", got, err)
+	}
+}

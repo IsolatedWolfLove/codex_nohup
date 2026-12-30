@@ -50,14 +50,20 @@ func (cfg *sshConfig) proxyJumps(alias, value string) ([]sshclient.SSHHost, erro
 	if value == "" || strings.EqualFold(value, "none") {
 		return nil, nil
 	}
-	type hopID struct {
-		alias, user string
-		port        int
-	}
 	target, err := cfg.resolve(alias)
 	if err != nil {
 		return nil, err
 	}
+	target.ProxyJump = value
+	return cfg.proxyJumpsFor(target)
+}
+
+func (cfg *sshConfig) proxyJumpsFor(target sshclient.SSHHost) ([]sshclient.SSHHost, error) {
+	type hopID struct {
+		alias, user string
+		port        int
+	}
+	alias, value := target.Alias, target.ProxyJump
 	destination := hopID{strings.ToLower(alias), target.User, target.Port}
 	seen := map[hopID]bool{}
 	var jumps []sshclient.SSHHost

@@ -4,11 +4,13 @@ import { ConnectionCenter } from './ConnectionCenter';
 import { AddHost, ConfigEditor, QuickConnect } from './ConnectionForms';
 import { KeyManager } from './KeyManager';
 import { desktop } from './desktop-api';
+import { guideAction, mobile as isAndroid } from './guide/events';
 import { errorMessage } from './error-message';
 import type { ConnectionOutcome, PendingConnection } from './PendingConnections';
 import type { StudioPage } from './WorkspaceStudio';
 
 interface Props {
+  onGuide?: () => void;
   logs?: () => void;
   openStudio?: (page: StudioPage) => void;
   busy?: boolean;
@@ -25,9 +27,7 @@ interface Props {
   connect: (input: ConnectInput) => Promise<void>;
 }
 
-const isAndroid = import.meta.env.MODE === 'android';
-
-export function ConnectionsPage({ busy = false, pending, outcome, openStudio, logs, onBrowse, message, version, connectedAliases, actions, report, onBack, onLocal, connect }: Props) {
+export function ConnectionsPage({ busy = false, pending, outcome, openStudio, logs, onBrowse, message, version, connectedAliases, actions, report, onBack, onLocal, connect, onGuide }: Props) {
   const [hosts, setHosts] = useState<SSHHost[]>([]);
   const [reachability, setReachability] = useState(new Map<string, HostReachability>());
   const [checking, setChecking] = useState(false);
@@ -118,6 +118,7 @@ export function ConnectionsPage({ busy = false, pending, outcome, openStudio, lo
   });
 
   async function afterSave(alias: string, open: boolean) {
+    guideAction('host-saved');
     setDialog(undefined);
     // Reset any search or pin filter that would hide the new host.
     setSavedAlias(alias);
@@ -139,7 +140,7 @@ export function ConnectionsPage({ busy = false, pending, outcome, openStudio, lo
 
   return <main className={`login-shell ${onBack ? 'connection-overlay' : ''}`}>
     <ConnectionCenter key={savedAlias} hosts={hosts} busy={busy || saving} loading={loading} message={dialog === 'manual' ? '' : message}
-      openStudio={openStudio} logs={logs} reachability={reachability} checking={checking}
+      onGuide={onGuide} openStudio={openStudio} logs={logs} reachability={reachability} checking={checking}
       pending={pending} outcome={outcome} connectedAliases={connectedAliases}
       firstHostForm={<AddHost keys={keys} disabled={busy} onSaving={setSaving} saved={afterSave}/>}
       configError={configError} onReload={loadHosts}

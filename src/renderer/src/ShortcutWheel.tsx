@@ -1,4 +1,5 @@
 import { haptic } from './feedback';
+import { guideAction } from './guide/events';
 import { useEffect, useRef, useState } from 'react';
 import { Hand, Settings2, X } from 'lucide-react';
 import { defaultShortcuts, presets, shortcutData, shortcutLabel, type MobileShortcut } from './mobile-shortcuts';
@@ -30,6 +31,7 @@ export function ShortcutWheel({ keys, send, pointer, dismiss }: {
   const fire = (i: number) => {
     haptic('select');
     dismiss(); send(shortcutData(items[i]));
+    if (items[i].key === '↑') guideAction('wheel-key');
   };
   const current = useRef({ fire, dismiss });
   current.current = { fire, dismiss };

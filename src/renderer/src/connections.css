@@ -306,3 +306,8 @@
 @media (max-width: 1130px) {
   .live-island.expanded + .connection-hero h1 { opacity: 0; }
 }
+
+.connect-mode { display: flex; padding: 3px; border: 1px solid var(--line); background: var(--canvas); border-radius: 11px; gap: 3px; margin-bottom: 14px; }
+.connect-mode button { flex: 1; padding: 8px; font-size: 13px; color: var(--muted); border-radius: 8px; }
+.connect-mode button[aria-pressed=true] { color: var(--accent); background: var(--selected); box-shadow: inset 0 0 0 1px var(--edge); }
+.manual-form fieldset[hidden] { display: none; }

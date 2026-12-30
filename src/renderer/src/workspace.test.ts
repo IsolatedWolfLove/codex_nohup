@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignSessions, groupTabs, newSessionName, readWorkspace, reconnectDelay, safeConnection, savedTab, suggestSessionName, tabDescription, tabLabel, updateTab, type SavedTab } from './workspace';
+import { assignSessions, groupTabs, newSessionName, readWorkspace, reconnectDelay, safeConnection, savedTab, sessionNamePlan, suggestSessionName, tabDescription, tabLabel, updateTab, type SavedTab } from './workspace';
 import type { ConnectInput } from '../../shared/contracts';
 
 const input: ConnectInput = { connectionId: 'server-a', host: 'example.com', port: 22, username: 'user', authMethod: 'privateKey', privateKeyPath: '/keys/work', password: 'secret-password', passphrase: 'secret-passphrase' };
@@ -11,6 +11,12 @@ describe('workspace persistence', () => {
     const saved = readWorkspace(JSON.stringify({ servers: [input], tabs: [] }));
     expect(JSON.stringify(saved)).not.toContain('secret-');
     expect(saved?.servers[0].privateKeyPath).toBe('/keys/work');
+  });
+  it('keeps temporary SSH routes and key paths on restore without saving the pasted command', () => {
+    const route = { privateKeyPaths: ['~/.ssh/work', '/keys/other'], proxyJump: 'gateway,jump:2222' };
+    const saved = readWorkspace(JSON.stringify({ servers: [{ ...input, ...route, command: 'secret-command' }], tabs: [] }));
+    expect(saved?.servers[0]).toMatchObject(route);
+    expect(JSON.stringify(saved)).not.toContain('secret-');
   });
   it('restores multiple hosts, pane order, active pane and layout', () => {
     const tabs = [{ key: 'one', connectionId: 'server-a', name: 'work', cwd: '/work' }, { key: 'two', connectionId: 'server-b', name: 'work', cwd: '/other' }];
@@ -120,6 +126,31 @@ it('collapses duplicate restored session tabs but keeps different servers separa
 it('picks an unused session name even with gaps and duplicate entries', () => {
   expect(suggestSessionName([])).toBe('nohop-work');
   expect(suggestSessionName(['nohop-work', 'nohop-work-2', 'nohop-work-2', 'nohop-work-4'])).toBe('nohop-work-3');
+});
+
+describe('default names in the new session dialog', () => {
+  const work = { name: 'nohop-work', backend: 'tmux' as const, attached: false };
+  const second = { ...work, name: 'nohop-work-2' };
+
+  it('reclaims the first released slot even if the exited tab is still readable', () => {
+    const sessions = Array.from({ length: 10 }, (_, i) => ({ ...work, name: 'nohop-work-' + (i + 2) }));
+    expect(sessionNamePlan(sessions, [{ ...work, ended: true }])).toEqual({ name: work.name, verify: false });
+    expect(sessionNamePlan([], [{ ...work, restoreError: 'gone' }]).name).toBe(work.name);
+    expect(sessionNamePlan([work, ...sessions], [])).toEqual({ name: 'nohop-work-12', verify: true, resume: work });
+  });
+
+  it('avoids a probe for occupied live tabs and protects new and sleeping sessions', () => {
+    expect(sessionNamePlan([work], [work, second])).toEqual({ name: 'nohop-work-3', verify: false });
+    expect(sessionNamePlan([work, second], [work])).toEqual({ name: 'nohop-work-3', verify: true, resume: second });
+    expect(sessionNamePlan([work], [{ ...work, parked: true }])).toEqual({ name: second.name, verify: true });
+  });
+
+  it('understands screen PIDs and only offers to resume unambiguous sessions', () => {
+    const first = { ...work, backend: 'screen' as const, name: '123.nohop-work' };
+    expect(sessionNamePlan([first], [])).toEqual({ name: second.name, resume: first, verify: true });
+    expect(sessionNamePlan([first], [first])).toEqual({ name: second.name, verify: false });
+    expect(sessionNamePlan([first, { ...first, name: '456.nohop-work' }], []).resume).toBeUndefined();
+  });
 });
 
 it('checks duplicates using the actual tmux name and never silently trims long Unicode names', () => {

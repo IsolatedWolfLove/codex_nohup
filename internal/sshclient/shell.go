@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,7 +13,8 @@ import (
 )
 
 var sessionName = regexp.MustCompile(`^[\p{L}\p{M}\p{N}_.-]+$`)
-var screenSession = regexp.MustCompile(`^\s*(\d+\.\S+)`)
+var screenSession = regexp.MustCompile(`^\s*(\d+\.[^\t]+?)\s+\(`)
+var tmuxSession = regexp.MustCompile(`^(.+)\|(\d+)\|(\d+)\|(\d+)$`)
 
 // Never silently alias two user names or rewrite the name advertised by
 // list-sessions. In particular, tmux rewrites dots and colons on creation.
@@ -62,26 +64,45 @@ func parseBackend(s string) string {
 	return "none"
 }
 func listCommand(backend string) string {
+	// Keep diagnostics in the reply even on the shared scroll channel. A
+	// failed listing must never look like a successful, empty session list.
 	if backend == "tmux" {
-		return "tmux list-sessions -F " + quoteSh("#{session_name}|#{session_windows}|#{session_attached}|#{session_created}") + " 2>/dev/null || true"
+		return "LC_ALL=C tmux -u list-sessions -F " + quoteSh("#{session_name}|#{session_windows}|#{session_attached}|#{session_created}") + " 2>&1"
 	}
 	if backend == "screen" {
-		return "screen -ls 2>/dev/null || true"
+		return "LC_ALL=C screen -ls 2>&1"
 	}
 	return ""
 }
-func parseSessions(backend, output string) []PersistentSession {
+func parseSessions(backend string, reply commandResult) ([]PersistentSession, error) {
 	result := []PersistentSession{}
-	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
+	output := strings.TrimSpace(reply.stdout)
+	if reply.code != 0 {
+		// Both tools normally exit 1 when the last session disappears.
+		if reply.code == 1 && !strings.Contains(output, "\n") {
+			if backend == "tmux" && (strings.HasPrefix(output, "no server running on ") || output == "no sessions" ||
+				strings.HasPrefix(output, "error connecting to ") && strings.HasSuffix(output, " (No such file or directory)")) {
+				return result, nil
+			}
+			if backend == "screen" && strings.HasPrefix(output, "No Sockets found in ") {
+				return result, nil
+			}
+		}
+		return nil, fmt.Errorf("读取会话失败（%d）：%s", reply.code, strings.TrimSpace(output+" "+reply.stderr))
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(reply.stdout, "\r\n", "\n"), "\n") {
 		if backend == "tmux" {
-			f := strings.Split(line, "|")
-			if len(f) != 4 || f[0] == "" {
+			if line == "" {
 				continue
 			}
-			w, _ := strconv.Atoi(f[1])
-			a, _ := strconv.Atoi(f[2])
-			c, _ := strconv.ParseInt(f[3], 10, 64)
-			result = append(result, PersistentSession{Name: f[0], Windows: w, Attached: a > 0, CreatedAt: c, Backend: backend})
+			f := tmuxSession.FindStringSubmatch(line)
+			if f == nil {
+				return nil, errors.New("无法识别 tmux 会话列表")
+			}
+			w, _ := strconv.Atoi(f[2])
+			a, _ := strconv.Atoi(f[3])
+			c, _ := strconv.ParseInt(f[4], 10, 64)
+			result = append(result, PersistentSession{Name: f[1], Windows: w, Attached: a > 0, CreatedAt: c, Backend: backend})
 		}
 		if backend == "screen" {
 			m := screenSession.FindStringSubmatch(line)
@@ -90,7 +111,10 @@ func parseSessions(backend, output string) []PersistentSession {
 			}
 		}
 	}
-	return result
+	if backend == "screen" && len(result) == 0 {
+		return nil, errors.New("无法识别 screen 会话列表")
+	}
+	return result, nil
 }
 func posixShellDirExpr(cwd string) string {
 	if cwd == "" || cwd == "~" {

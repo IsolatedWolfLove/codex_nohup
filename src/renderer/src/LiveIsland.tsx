@@ -32,6 +32,7 @@ type Props = {
   summary: Summary;
   expandedSummary?: Summary;
   autoExpand?: boolean;
+  waiting?: { count: number; next: () => void };
   dropAlert?: (target: number) => void;
   children: (close: () => void, expanded: boolean) => React.ReactNode;
 };
@@ -46,7 +47,7 @@ function Steps({ attempt }: { attempt: PendingConnection }) {
     </li>)}</ol>;
 }
 
-export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExpand, dropAlert, children }: Props) {
+export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExpand, waiting, dropAlert, children }: Props) {
   const root = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = useRef<number>(undefined);
@@ -166,6 +167,11 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
           <span className="island-wave" aria-hidden="true"><i/><i/><i/><i/><i/><i/><i/></span>
           <ChevronDown className="island-arrow" size={14}/>
         </button>
+        {waiting && !(expanded && current) && <button type="button" className="island-waiting"
+          title="前往下一个等待确认或输入的 AI 会话" aria-label={waiting.count + ' 个等待确认，前往下一个 AI 会话'}
+          onClick={() => { close(); waiting.next(); }}>
+          <span>{waiting.count} 个等待确认</span><ChevronDown size={13}/>
+        </button>}
         {expanded && current && <>
           {attempts.length > 1 && <button className="island-next" aria-label="查看下一条连接"
             onClick={() => select(attempts[(index + 1) % attempts.length].id)}>{index + 1}/{attempts.length}</button>}
@@ -182,7 +188,7 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
 export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect, overview, focus, files, monitor, logs, recoveredAt, failed }: {
   pending: PendingConnection[]; outcome?: ConnectionOutcome; server: string; serverId?: string; session?: string; panes: number;
   files?: () => void; monitor?: () => void; logs?: () => void; recoveredAt?: number; failed?: boolean;
-  message: string; online: boolean; queue: TransferQueue; transfers: () => void; activity: Pick<ReturnType<typeof useActivity>, 'toast' | 'open'>;
+  message: string; online: boolean; queue: TransferQueue; transfers: () => void; activity: Pick<ReturnType<typeof useActivity>, 'toast' | 'open'> & Pick<Props, 'waiting'>;
   switchSession: () => void; connect: () => void; overview?: () => void; focus?: () => void;
 }) {
   const [confirmed, confirm] = useState(false);
@@ -214,7 +220,7 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
       percent: running.length === 1 ? percent : undefined }
     : confirmed && online && !failed ? { ...workspace, icon: Check, detail: '已连接 · 恢复成功', tone: 'success' }
     : { ...workspace, detail: message === '已连接' && stats ? stats : message, tone: failed ? 'error' : online ? 'online' : 'alert' };
-  return <LiveIsland pending={pending} outcome={outcome} summary={summary}
+  return <LiveIsland pending={pending} outcome={outcome} summary={summary} waiting={activity.waiting}
     dropAlert={toast ? slot => activity.open(toast.id, slot) : undefined}
     expandedSummary={{ ...workspace, detail: session ? server : undefined, tone: summary.tone }}>
     {(close, expanded) => <>

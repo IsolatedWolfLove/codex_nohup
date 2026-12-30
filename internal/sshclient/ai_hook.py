@@ -1,5 +1,5 @@
 # Nohop Codex notification hook v1
-# Shared Codex routing v3
+# Shared Codex routing v4
 # Only bounded status metadata leaves this process. Never log stdin or return a decision.
 import fcntl
 import glob
@@ -22,10 +22,11 @@ def state(tool, data):
     if tool == "codex" and event == "PermissionRequest":
         return
     if event == "Stop":
-        reason = data.get("terminationReason", "")
-        if reason == "USER_CANCELED":
+        reason = str(data.get("terminationReason") or data.get("termination_reason") or "").upper()
+        if reason in ("USER_CANCELED", "USER_CANCELLED", "CANCELLED", "CANCELED", "INTERRUPTED", "ABORTED"):
             return "cancelled"
-        if data.get("error") or reason == "ERROR" or reason.startswith("MAX_"):
+        if (data.get("error") or reason in ("ERROR", "FAILED", "TIMEOUT")
+                or reason.startswith(("MAX_", "QUOTA", "RATE_LIMIT", "USAGE_LIMIT", "INSUFFICIENT_QUOTA"))):
             return "failed"
         if tool == "agy" and data.get("fullyIdle") is False:
             return "background"
@@ -76,8 +77,15 @@ def send(paths, sessions, tool, phase, binding=None):
                 if binding and path.startswith("watch-v2-"):
                     sender.sendto(binding, path)
                 else:
+                    # Older listeners blindly relay plain events over SSH.
+                    value = phase
+                    if not path.startswith("watch-v2-live-"):
+                        if phase in ("idle", "keepalive"):
+                            continue
+                        if phase == "resumed":
+                            value = "running"
                     for name in sessions:
-                        sender.sendto(json.dumps([name, tool, phase]).encode(), path)
+                        sender.sendto(json.dumps([name, tool, value]).encode(), path)
             except OSError:
                 pass
 
@@ -86,6 +94,8 @@ def watch_prompts():
     # The TUI displays both Questions and manual approvals after hooks return.
     # Both carry a pane-local marker, so never broadcast waiting by directory.
     previous, notified = set(), set()
+    observed, idle_samples = set(), {}
+    next_keepalive = 0
     script = os.stat(__file__)
     idle_since = time.monotonic()
     while time.monotonic() - idle_since < 3:
@@ -105,25 +115,39 @@ def watch_prompts():
         try:
             panes = list(codex_panes())
         except (OSError, subprocess.SubprocessError):
-            panes = []
-        if not panes:
-            # tmux can briefly lose the foreground command or fail a poll.
-            # Questions have no hook to restart us. Keep the idle deadline
-            # and existing alerts, but require two fresh matching samples.
+            # A failed probe is never evidence that a turn stopped.
+            idle_samples.clear()
             previous.clear()
             time.sleep(0.5)
             continue
         waiting = {name for _, name, _, _, prompt in panes if prompt}
         running = {name for _, name, _, busy, _ in panes if busy}
-        if waiting or running:
+        active = waiting | running
+        if active:
             idle_since = time.monotonic()
+        # Some interrupted turns never run Stop. Only infer inactivity after
+        # seeing a spinner, then four good samples without any active pane.
+        observed.update(running)
+        idle_samples = {name: idle_samples.get(name, 0) + 1 for name in observed - active}
+        stopped = {name for name, count in idle_samples.items() if count >= 4}
+        if stopped:
+            send(paths, stopped, "codex", "idle")
+            observed.difference_update(stopped)
+        if running and time.monotonic() >= next_keepalive:
+            # Host-local only. The listener never forwards keepalives over SSH.
+            send(paths, running, "codex", "keepalive")
+            next_keepalive = time.monotonic() + 30
+        if not panes:
+            previous.clear()
+            time.sleep(0.5)
+            continue
         # Confirm the marker across two samples and send once per prompt.
         confirmed = waiting & previous
         if confirmed - notified:
             send(paths, confirmed - notified, "codex", "waiting")
         resumed = (notified - waiting) & running
         if resumed:
-            send(paths, resumed, "codex", "running")
+            send(paths, resumed, "codex", "resumed")
         notified = (notified & waiting) | confirmed
         previous = waiting
         time.sleep(0.5)

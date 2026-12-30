@@ -120,7 +120,7 @@ func TestAIIntegration(t *testing.T) {
 	events := make(chan TerminalEvent, 20)
 	c := New(func(e TerminalEvent) { events <- e }, nil, nil, nil, nil)
 	c.conn = &connection{local: true, info: ConnectionInfo{Platform: "linux", Backend: "screen"}, done: make(chan struct{})}
-	c.terminals["term"] = &terminal{id: "term", name: "work"}
+	c.terminals["term"] = &terminal{id: "term", name: "123.work"}
 	defer func() { c.mu.Lock(); delete(c.terminals, "term"); c.mu.Unlock(); c.Disconnect() }()
 	want := func(tool, phase string) {
 		t.Helper()
@@ -184,6 +184,11 @@ func TestAIIntegration(t *testing.T) {
 				run("{\"hook_event_name\":\"PermissionRequest\"}", "waiting")
 			}
 			run("{\"hook_event_name\":\"Stop\"}", "done")
+			if tool == "codex" {
+				run(`{"hook_event_name":"Stop","termination_reason":"usage_limit_reached"}`, "failed")
+				run(`{"hook_event_name":"Stop","terminationReason":"QUOTA_EXCEEDED"}`, "failed")
+				run(`{"hook_event_name":"Interrupt"}`, "cancelled")
+			}
 			if tool == "claude" {
 				run("{\"hook_event_name\":\"StopFailure\"}", "failed")
 			}
@@ -408,6 +413,65 @@ cat "$HOME/panes"
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("question without a permission request was missed")
+	}
+	run("c", "Stop", "done", "one", "two")
+	panes("⠋ work", "work")
+	run("d", "UserPromptSubmit", "running", "one")
+	time.Sleep(750 * time.Millisecond)
+	panes("⠋ work", "⠼ work")
+	run("e", "UserPromptSubmit", "running", "two")
+	time.Sleep(750 * time.Millisecond)
+	// One pane loses its spinner without a Stop hook. The other remains
+	// active and must keep its binding until the actual completion.
+	panes("work", "⠋ work")
+	select {
+	case e := <-ch:
+		if e.Phase != "idle" || e.TerminalID != "one" {
+			t.Fatalf("interrupted turn was misrouted: %+v", e)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("missing silent reset after a dropped Stop hook")
+	}
+	run("e", "Stop", "done", "two")
+}
+
+func TestCodexStatusTimeout(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required")
+	}
+	// Exercise the embedded listener with a fake clock, without a ten-minute
+	// sleep or a connection to the user's Codex installation.
+	listener, _, _ := strings.Cut(aiListener, "\nos.chdir(")
+	cmd := exec.Command("python3", "-I", "-c", listener+`
+now = 0
+time.monotonic = lambda: now
+assert next_timeout() is None
+dispatch('["a", "codex", "running"]')
+dispatch('["b", "codex", "running"]')
+now = 590
+dispatch('["b", "codex", "keepalive"]')
+assert next_timeout() == 10
+now = 600
+assert next_timeout() == 590
+dispatch('["b", "codex", "waiting"]')
+assert next_timeout() is None
+dispatch('["b", "codex", "idle"]')
+dispatch('["b", "codex", "resumed"]')
+dispatch('["b", "codex", "failed"]')
+dispatch('["b", "codex", "resumed"]')
+dispatch('["b", "codex", "idle"]')
+assert next_timeout() is None
+`)
+	got, err := cmd.CombinedOutput()
+	const want = `["a", "codex", "running"]
+["b", "codex", "running"]
+["a", "codex", "idle"]
+["b", "codex", "waiting"]
+["b", "codex", "running"]
+["b", "codex", "failed"]
+`
+	if err != nil || strings.ReplaceAll(string(got), "\r\n", "\n") != want {
+		t.Fatalf("unexpected timeout/keepalive sequence: %v\n%s", err, got)
 	}
 }
 

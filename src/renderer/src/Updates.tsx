@@ -8,7 +8,7 @@ import { Dialog } from './TerminalTools';
 const preference = 'nohop.update.auto';
 const interval = 6 * 60 * 60 * 1000;
 
-export function useUpdates(onReturn: () => void) {
+export function useUpdates(onReturn: () => void, suspended = false) {
   const [packageName, setPackageName] = useState('');
   const [version, setVersion] = useState('');
   const [release, setRelease] = useState<UpdateInfo>();
@@ -36,11 +36,11 @@ export function useUpdates(onReturn: () => void) {
   }, []);
   useEffect(() => { void desktop.appVersion().then(setVersion).catch(() => setVersion('')); }, []);
   useEffect(() => {
-    if (!auto) return;
+    if (!auto || suspended) return;
     const initial = setTimeout(() => { if (!attempted.current) void check(); }, 1800);
     const timer = setInterval(check, interval);
     return () => { clearTimeout(initial); clearInterval(timer); };
-  }, [auto, check]);
+  }, [auto, check, suspended]);
   const open = () => {
     setVisible(true); setDownload('');
     if (!release?.available || error) void check();

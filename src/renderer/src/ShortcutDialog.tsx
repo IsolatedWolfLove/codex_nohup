@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
 import { Dialog } from './TerminalTools';
+import { guideAction } from './guide/events';
 import { defaultShortcuts, keyGroups, keyLabel, presets, shortcutData, shortcutLabel,
   shortcutStorageKey, type MobileShortcut } from './mobile-shortcuts';
 
@@ -15,7 +16,7 @@ function KeyPicker({ item, update }: { item: MobileShortcut; update: (changes: P
     <div className="key-presets" role="group" aria-label="常用组合">
       {presets.map(preset => {
         const label = shortcutLabel({ ...item, ...preset });
-        return <button type="button" key={label} aria-pressed={label === name}
+        return <button type="button" key={label} data-guide={label === 'Ctrl+U' ? 'ctrl-u' : undefined} aria-pressed={label === name}
           onClick={() => { update(preset); setGroup(groupFor(preset.key)); }}>{label}</button>;
       })}
     </div>
@@ -63,13 +64,15 @@ export function ShortcutDialog({ keys, close }: { keys: MobileShortcut[]; close:
     try {
       localStorage.setItem(shortcutStorageKey, JSON.stringify(next));
       window.dispatchEvent(new Event('nohop:shortcuts'));
+      if (!manage && shortcutData(item) === '\x15') guideAction('added-ctrl');
+      if (!manage && item.kind === 'text' && item.enter && item.text.trim() === 'ls reports') guideAction('added-reports');
       close();
     } catch { setError('无法保存快捷键，请检查本机存储空间'); }
   }
   return <Dialog className="shortcuts-modal" title={editing ? '编辑快捷键' : '手机快捷键'} focusInput={false} close={close}>
     <div className="shortcut-tabs">
       <button aria-pressed={!manage && item.kind === 'key'} onClick={() => { setManage(false); update({ kind: 'key' }); }}>组合按键</button>
-      <button aria-pressed={!manage && item.kind === 'text'} onClick={() => { setManage(false); update({ kind: 'text' }); }}>常用文本</button>
+      <button data-guide="text-key" aria-pressed={!manage && item.kind === 'text'} onClick={() => { setManage(false); update({ kind: 'text' }); }}>常用文本</button>
       <button aria-pressed={manage} onClick={() => { setManage(true); setItem(newShortcut()); setError(''); }}>管理 · {draft.length}</button>
     </div>
     <div className="shortcut-body" key={manage ? 'manage' : item.kind}>

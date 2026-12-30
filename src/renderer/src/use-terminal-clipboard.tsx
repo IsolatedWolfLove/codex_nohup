@@ -5,6 +5,7 @@ import { ClipboardPaste, Copy, Download, FolderOpen, Paperclip, Search } from 'l
 import { openTerminalFiles } from './terminal-attachments';
 import { terminalPath, type FileAction } from './remote-paths';
 import { desktop } from './desktop-api';
+import { practicing } from './guide/events';
 import { Dialog } from './TerminalTools';
 import type { Snapshot } from './CopyMode';
 import { deferred } from './Deferred';
@@ -89,6 +90,7 @@ export function useTerminalClipboard(
       history: () => { setMenu(null); setHistory(true); },
       options: () => live.current.options, copy, paste: pasteClipboard, pasteText, hint, menu: setMenu, pinned: setPinned,
       image: file => {
+        if (practicing) { hint('模拟环境仅支持内置示例附件'); return; }
         if (file.size > 20 * 1024 * 1024) { hint('截图不能超过 20 MiB'); return; }
         const reader = new FileReader();
         reader.onload = () => { if (terminal.current === t) void live.current.upload(String(reader.result).split(',')[1]); };

@@ -85,7 +85,7 @@ describe('connection center', () => {
     expect(html).not.toContain('本机终端');
     expect(html).not.toContain('搜索 SSH 主机');
     expect(html).toContain('还没有 SSH 主机');
-    expect(html).toContain('快速连接');
+    expect(html).toContain('临时链接');
   });
   it('shows a jump chain in order and brackets IPv6 addresses exactly once', () => {
     const html = renderToStaticMarkup(<ConnectionCenter {...actions} busy={false} hosts={routed} message=""/>);

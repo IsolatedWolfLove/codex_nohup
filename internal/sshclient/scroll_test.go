@@ -90,6 +90,9 @@ func testTmuxHistory(t *testing.T, streaming bool) {
 		if rows, err := client.ListSessions(); err != nil || len(rows) != 1 || rows[0].Name != "work" {
 			t.Fatal("list sessions via scroll controller", rows, err)
 		}
+		if rows, err := client.ProbeSessions(); err != nil || len(rows) != 1 || rows[0].Name != "work" {
+			t.Fatal("passive session check via scroll controller", rows, err)
+		}
 	}
 	start := state.Lines
 	state, err = client.ScrollTerminal(opened.TerminalID, -10, true)
@@ -165,7 +168,7 @@ func testTmuxHistory(t *testing.T, streaming bool) {
 			if cmd == "exec sh -c "+quoteSh(scrollScript()) {
 				count++
 			}
-			if strings.HasPrefix(cmd, "tmux list-sessions") || strings.HasPrefix(cmd, "s=$(tmux") || strings.HasPrefix(cmd, "tmux send-keys") {
+			if cmd == listCommand("tmux") || strings.HasPrefix(cmd, "s=$(tmux") || strings.HasPrefix(cmd, "tmux send-keys") {
 				t.Fatal("working controller unexpectedly fell back to one-shot commands")
 			}
 		}

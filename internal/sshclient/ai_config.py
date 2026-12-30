@@ -24,13 +24,14 @@ events = {
 key = "nohop-codex-notifications"
 # Older clients check the first line before uninstalling a managed hook.
 marker = b"# Nohop Codex notification hook v1\n"
-shared = marker + b"# Shared Codex routing v3\n"
+shared = marker + b"# Shared Codex routing v4\n"
 # Released scripts in order, newest last. A marker alone doesn't establish
 # that the user hasn't edited the script. Unknown/newer versions are left alone.
 releases = (
     "02d32a3a27d7afbc1275743fe1225055a434fae51cd90befbf409d1fea356993",
     "29f9a252cc2d11bd6991ca93e6617e2d37c2c1f53b099514965e207505cfac68",
     "a1467021975e1be8d3bb2b8779b571d2a92150efba6f8e1715ea74aea7d70b4d",
+    "80bc048bcf9f37a0ac1e9d57d492908ebf8aa77c037c0a159f2ea356812416b7",
 )
 
 

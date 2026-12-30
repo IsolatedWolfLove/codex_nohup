@@ -1,4 +1,5 @@
 import { haptic } from './feedback';
+import { guideAction } from './guide/events';
 import { useEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Disc3, Settings2, TextCursorInput } from 'lucide-react';
@@ -76,6 +77,8 @@ export function MobileKeys({ send, paste, copy, children, draft, target, submit 
         }} onClick={e => { if (!e.detail) showWheel(-1); }}><Disc3 size={17}/></button>
       {children}
       {keys.map((key, index) => <button key={key.id} data-dock={index}
+        data-guide={key.kind === 'text' ? key.text.trim() === 'ls reports' && key.enter ? 'reports' : undefined
+          : key.ctrl && !key.alt && !key.shift ? ({ c: 'interrupt', u: 'clear-line' } as Record<string, string>)[key.key.toLowerCase()] : undefined}
         onPointerDown={e => {
           e.preventDefault();
           if (!e.isPrimary || e.button || e.pointerType !== 'touch' || document.documentElement.dataset.speed === 'fast') return;
@@ -88,7 +91,14 @@ export function MobileKeys({ send, paste, copy, children, draft, target, submit 
           }, 260);
           dock.current = { id: e.pointerId, x: e.clientX, y: e.clientY, key: index,
             moved: false, selecting: false, scroll: button.parentElement!.scrollLeft, timer };
-        }} onClick={() => { haptic('tap'); send(shortcutData(key)); }}>{key.label}</button>)}
+        }} onClick={() => {
+          haptic('tap');
+          const data = shortcutData(key);
+          send(data);
+          if (data === '\x03') guideAction('interrupt');
+          if (data === '\x15') guideAction('clear-line');
+          if (data.endsWith('\r')) guideAction('enter');
+        }}>{key.label}</button>)}
       <button onPointerDown={event => event.preventDefault()} onClick={paste}>粘贴</button>
       <button onPointerDown={event => event.preventDefault()} onClick={copy}>复制选区</button>
       <button aria-label="自定义快捷键" onClick={() => setEditing(true)}><Settings2 size={16}/>设置</button>

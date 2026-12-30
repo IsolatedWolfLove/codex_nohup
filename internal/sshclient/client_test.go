@@ -36,13 +36,13 @@ func TestShellCommands(t *testing.T) {
 	if parseBackend("noise\nscreen\n") != "screen" || parseBackend("") != "none" {
 		t.Fatal("backend")
 	}
-	items := parseSessions("tmux", "work|2|0|123\n")
-	if len(items) != 1 || items[0].Windows != 2 || items[0].Attached || items[0].CreatedAt != 123 {
-		t.Fatal(items)
+	items, err := parseSessions("tmux", commandResult{stdout: "work|组|2|0|123\n"})
+	if err != nil || len(items) != 1 || items[0].Name != "work|组" || items[0].Windows != 2 || items[0].Attached || items[0].CreatedAt != 123 {
+		t.Fatal(items, err)
 	}
-	items = parseSessions("screen", "\t123.work\t(Attached)\n")
-	if len(items) != 1 || !items[0].Attached {
-		t.Fatal(items)
+	items, err = parseSessions("screen", commandResult{stdout: "\t123.work train\t(Attached)\n"})
+	if err != nil || len(items) != 1 || items[0].Name != "123.work train" || !items[0].Attached {
+		t.Fatal(items, err)
 	}
 	if _, err := attachCommand("none", "x", ""); err == nil {
 		t.Fatal("unsupported backend accepted")
@@ -70,6 +70,29 @@ func TestShellCommands(t *testing.T) {
 	}
 	if got := buildAgentCmd(`C:\Users\a\nohop-agent.exe`, false, "list"); !strings.HasPrefix(got, "powershell.exe ") {
 		t.Fatal("powershell fallback buildAgentCmd:", got)
+	}
+}
+
+func TestSessionListDistinguishesMissingFromUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		backend, output string
+		code            int
+		empty           bool
+	}{
+		{"tmux", "no server running on /tmp/tmux-1000/default\n", 1, true},
+		{"tmux", "error connecting to /tmp/socket (No such file or directory)\n", 1, true},
+		{"tmux", "no sessions", 1, true},
+		{"screen", "No Sockets found in /run/screen/S-dev.\r\n", 1, true},
+		{"tmux", "error connecting to /tmp/socket (Permission denied)", 1, false},
+		{"tmux", "work|1|0|123\ntruncated|1", 0, false},
+		{"tmux", "", 1, false},
+		{"screen", "Directory must have mode 700", 1, false},
+		{"screen", "unrecognized output", 0, false},
+	} {
+		items, err := parseSessions(tc.backend, commandResult{stdout: tc.output, code: tc.code})
+		if (err == nil) != tc.empty || len(items) != 0 {
+			t.Errorf("%s %q: got %v, %v", tc.backend, tc.output, items, err)
+		}
 	}
 }
 

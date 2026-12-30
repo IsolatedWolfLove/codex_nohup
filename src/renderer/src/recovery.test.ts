@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
+import { indexSessions, RecoveryJob, requiresManualRetry, restoreTabs } from './recovery';
 import type { SavedTab } from './workspace';
 import type { PersistentSession, TerminalOpened } from '../../shared/contracts';
 
@@ -59,6 +59,16 @@ describe('connection retries', () => {
 });
 
 describe('workspace recovery', () => {
+  it('matches complete screen aliases and preserves exact targets when they overlap', () => {
+    const rows: PersistentSession[] = ['12.dev', '13.12.dev', '14.train.dev', '15.train.dev'].map(name =>
+      ({ name, backend: 'screen', attached: false }));
+    const index = indexSessions(rows);
+    expect(index.get('12.dev')).toEqual([rows[0]]);
+    expect(index.get('dev')).toEqual([rows[0]]);
+    expect(index.get('train.dev')).toEqual(rows.slice(2));
+    expect(index.has('train')).toBe(false);
+  });
+
   it('bounds concurrency, publishes the active tab first and isolates a slow or failed PTY', async () => {
     const pending = new Map<string, (result: TerminalOpened) => void>();
     const api = {

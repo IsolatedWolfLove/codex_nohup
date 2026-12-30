@@ -3,6 +3,7 @@ import { Bookmark, ChevronLeft, Send, Trash2 } from 'lucide-react';
 import { Dialog } from './TerminalTools';
 import { fields, fillTemplate, icons, readTemplates, safeDraft, templateKey, type Template } from './command-templates';
 import { haptic } from './feedback';
+import { guideAction, practiceChapter } from './guide/events';
 import './composer.css';
 
 export function Composer({ draft, target, submit, dismiss }: {
@@ -29,6 +30,7 @@ export function Composer({ draft, target, submit, dismiss }: {
     if (enter === undefined || !safeDraft(text)) return;
     if (!submit(text, enter)) { report('原会话已不可用，未发送'); return; }
     haptic('confirm'); draft.current = ''; dismiss();
+    if (enter) guideAction('composed');
   }
   return <Dialog title="多行输入" className="composer" close={dismiss} focusInput={false}>
     <strong>{target}</strong>
@@ -76,7 +78,10 @@ export function Composer({ draft, target, submit, dismiss }: {
         <button className="icon" onClick={dismiss} aria-label="保留草稿"><ChevronLeft size={16}/></button>
         <button className="icon" aria-label="收藏命令" disabled={!safeDraft(text)} onClick={() => save(true)}><Bookmark size={16}/></button>
         <button className="secondary" disabled={!safeDraft(text)} onClick={() => confirm(false)}>填入</button>
-        <button className="primary" disabled={!safeDraft(text)} onClick={() => confirm(true)}><Send size={15}/>发送</button>
+        <button className="primary" disabled={!safeDraft(text)} onClick={() => {
+          if (practiceChapter === 11 && !/^pwd\s*\n\s*ls$/.test(text.trim())) { report('请分两行输入 pwd 和 ls。'); return; }
+          confirm(true); guideAction('draft');
+        }}><Send size={15}/>发送</button>
       </footer>
     </>}
     {error && <p role="alert">{error}</p>}

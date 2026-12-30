@@ -1,4 +1,5 @@
 import { observeTraffic } from './visual-profile';
+import { mobile, practicing } from './guide/events';
 import { useTerminalAppearance } from './Appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
@@ -233,7 +234,7 @@ export function TerminalView({
     if (focused) terminal.current?.focus();
   }, [active, focused, renderer, item.id, viewRevision]);
   return <div className={`terminal-host ${active ? 'active' : ''}${scrollState.lines ? ' has-history' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
-    <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target={item.ended ? undefined : true}
+    <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target={item.ended || practicing ? undefined : true}
       onDoubleClick={e => {
         const t = terminal.current;
         if (!onToggleFocus || !t || e.button !== 0 || t.modes.mouseTrackingMode !== 'none' || t.buffer.active.type === 'alternate') return;
@@ -243,7 +244,7 @@ export function TerminalView({
         }
       }}
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
-    {!item.ended && import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
+    {!item.ended && !practicing && import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
     {active && !item.ended && <MobileKeys draft={draft} target={server + ' · ' + tabDescription(item)}
       submit={(value, enter) => {
         const instance = terminal.current;
@@ -253,7 +254,7 @@ export function TerminalView({
         return true;
       }} send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
       <TerminalAttachments terminalId={item.id} target={server + ' · ' + tabDescription(item)} focused={focused}
-        local={!!item.local} mobile={import.meta.env.MODE === 'android'} ready={inputReady} disabled={!!imageProgress}
+        local={!!item.local} mobile={mobile} ready={inputReady} disabled={!!imageProgress}
         insert={insert}/>
     </MobileKeys>}
     <div className="terminal-scroll-track">

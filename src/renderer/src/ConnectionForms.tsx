@@ -3,6 +3,7 @@ import { ArrowRight, Eye, EyeOff, FileCode2, KeyRound, Save, Terminal } from 'lu
 import type { AuthMethod, ConnectInput, SSHKeyInfo } from '../../shared/contracts';
 import { Dialog } from './TerminalTools';
 import { desktop } from './desktop-api';
+import { practiceChapter, practicing } from './guide/events';
 import { errorMessage } from './error-message';
 
 interface FormProps { keys: SSHKeyInfo[]; close: () => void }
@@ -24,19 +25,52 @@ function SecretField({ name, label, placeholder }: { name: string; label: string
   </div>;
 }
 
+function commandFrom(data: FormData) {
+  const command = String(data.get('command') ?? '').trim();
+  const key = data.get('key');
+  return command && key && !/(?:^|\s)-i/.test(command) ? command + ' -i "' + key + '"' : command;
+}
+
+function CommandFields({ keys, busy }: Pick<FormProps, 'keys'> & { busy: boolean }) {
+  return <>
+    <label>SSH 命令<span className="command-field"><Terminal size={17}/>
+      <input name="command" required disabled={busy} spellCheck={false} autoComplete="off" autoCapitalize="none"
+        autoCorrect="off" placeholder="ssh ubuntu@example.com -p 22"/>
+    </span></label>
+    <details>
+      <summary>私钥与跳板机示例</summary>
+      <p>用 <code>-i ~/.ssh/work</code> 指定私钥，用 <code>-J gateway,bastion</code> 指定跳板机。</p>
+    </details>
+    {keys.length > 0 && practiceChapter !== 1 && <label>{practiceChapter === 11 ? '选择示例密钥' : '使用本机密钥（可选）'}<select name="key" disabled={busy}>
+      <option value="">自动尝试默认密钥或密码</option><KeyOptions keys={keys}/>
+    </select></label>}
+  </>;
+}
+
 export function QuickConnect({ keys, refreshKeys, busy, message, close, connect }: FormProps & {
   refreshKeys: () => Promise<SSHKeyInfo[]>; busy: boolean; message: string;
   connect: (input: ConnectInput) => Promise<void>;
 }) {
+  const [manual, setManual] = useState(false);
+  const [parsing, setParsing] = useState(false);
   const [method, setMethod] = useState<AuthMethod>('password');
   const [keyPath, setKeyPath] = useState('');
   const [error, setError] = useState('');
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || parsing) return;
     setError('');
     const data = new FormData(event.currentTarget);
+    if (!manual) {
+      setParsing(true);
+      try {
+        const input = await desktop.parseSSHCommand(commandFrom(data));
+        await connect({ ...input, connectionId: crypto.randomUUID() });
+      } catch (err) { setError(errorMessage(err)); }
+      finally { setParsing(false); }
+      return;
+    }
     const host = String(data.get('host')).trim();
     const username = String(data.get('username')).trim();
     if (!host || !username) { setError('请填写主机地址和用户名。'); return; }
@@ -57,10 +91,17 @@ export function QuickConnect({ keys, refreshKeys, busy, message, close, connect 
     } catch (err) { setError(errorMessage(err)); }
   }
 
-  return <Dialog title="快速连接" busy={busy} close={close}>
-    <form className="manual-form" onSubmit={submit}>
-      <p>本次连接不会写入 SSH 配置。</p>
-      <fieldset disabled={busy}>
+  return <Dialog title="临时链接" busy={busy || parsing} close={close}>
+    <form className="manual-form" onSubmit={submit} onChange={() => setError('')}>
+      <div className="connect-mode" role="group" aria-label="连接方式">
+        {['SSH 命令', '手动填写'].map((label, i) => <button type="button" key={label} disabled={busy || parsing || (practicing && i === 1)}
+          aria-pressed={manual === (i === 1)} onClick={() => { setManual(i === 1); setError(''); }}>{label}</button>)}
+      </div>
+      <p>{practicing ? '请使用示例命令，不要输入真实凭据。' : '本次连接不会写入 SSH 配置。'}</p>
+      <fieldset className="host-form" hidden={manual} disabled={manual || busy || parsing}>
+        <CommandFields keys={keys} busy={busy || parsing}/>
+      </fieldset>
+      {!practicing && <fieldset hidden={!manual} disabled={!manual || busy || parsing}>
         <div className="row">
           <label>主机地址<input name="host" placeholder="server.example.com" required autoCapitalize="none" spellCheck={false}/></label>
           <label>端口<input name="port" required type="number" min="1" max="65535" defaultValue={22}/></label>
@@ -82,9 +123,9 @@ export function QuickConnect({ keys, refreshKeys, busy, message, close, connect 
           </div>
           <SecretField name="passphrase" label="私钥口令（可选）"/>
         </>}
-      </fieldset>
+      </fieldset>}
       {(error || message) && <p className="message" role="status">{error || message}</p>}
-      <button className="primary" disabled={busy}>{busy ? '连接中…' : '连接'}<ArrowRight size={16}/></button>
+      <button className="primary" disabled={busy || parsing}>{busy || parsing ? '连接中…' : '连接'}<ArrowRight size={16}/></button>
     </form>
   </Dialog>;
 }
@@ -100,13 +141,11 @@ export function AddHost({ keys, close, saved, disabled, onSaving }: {
     event.preventDefault();
     if (busy) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
-    const connect = !(submitter instanceof HTMLButtonElement && submitter.value === 'save');
+    const connect = practiceChapter !== 1 && !(submitter instanceof HTMLButtonElement && submitter.value === 'save');
     const data = new FormData(event.currentTarget);
     const alias = String(data.get('alias')).trim();
-    const key = data.get('key');
-    let command = String(data.get('command')).trim();
+    const command = commandFrom(data);
     if (!command || !alias) { setError('请填写 SSH 命令和主机别名。'); return; }
-    if (key && !/(?:^|\s)-i(?:\s|$)/.test(command)) command += ' -i "' + key + '"';
     setError('');
     setSaving(connect ? 'connect' : 'save');
     onSaving?.(true);
@@ -117,26 +156,16 @@ export function AddHost({ keys, close, saved, disabled, onSaving }: {
     finally { setSaving(undefined); onSaving?.(false); }
   }
   const form = <form className="host-form" onSubmit={submit} onChange={() => setError('')}>
-    <label>SSH 命令<span className="command-field"><Terminal size={17}/>
-      <input name="command" required disabled={busy} spellCheck={false} autoComplete="off" autoCapitalize="none"
-        autoCorrect="off" placeholder="ssh ubuntu@example.com -p 22"/>
-    </span></label>
-    <details>
-      <summary>私钥与跳板机示例</summary>
-      <p>用 <code>-i ~/.ssh/work</code> 指定私钥，用 <code>-J gateway,bastion</code> 指定跳板机。</p>
-    </details>
-    {keys.length > 0 && <label>使用本机密钥（可选）<select name="key" disabled={busy}>
-      <option value="">自动尝试默认密钥或密码</option><KeyOptions keys={keys}/>
-    </select></label>}
+    <CommandFields keys={keys} busy={busy}/>
     <label>主机别名<input name="alias" required disabled={busy} spellCheck={false} autoCapitalize="none"
       placeholder="例如 work-server" autoCorrect="off"/></label>
     {error && <p className="message" role="alert">{error}</p>}
     <footer>
-      <small>保存至 <code>~/.ssh/config</code></small>
-      <button type="submit" value="connect" className="primary" disabled={busy}>
+      <small>{practicing ? '仅保存到模拟环境' : <>保存至 <code>~/.ssh/config</code></>}</small>
+      {practiceChapter !== 1 && <button type="submit" value="connect" className="primary" disabled={busy}>
         {saving === 'connect' ? '正在保存…' : '保存并连接'}<ArrowRight size={16}/>
-      </button>
-      <button type="submit" value="save" className="secondary" disabled={busy}>{saving === 'save' ? '正在保存…' : '仅保存'}</button>
+      </button>}
+      <button type="submit" value="save" className={practiceChapter === 1 ? 'primary' : 'secondary'} disabled={busy}>{saving === 'save' ? '正在保存…' : '仅保存'}</button>
     </footer>
   </form>;
   return close ? <Dialog title="添加 SSH 主机" busy={busy} close={close} className="add-host">{form}</Dialog> : form;

@@ -7,11 +7,13 @@ import '@xterm/xterm/css/xterm.css';
 import './styles.css';
 import './appearance.css';
 import { AppearanceProvider } from './Appearance';
-import { App } from './App';
+import { GuidedApp } from './guide/GuidedApp';
 import { TerminalPane } from './TerminalPane';
 import type { RendererMode } from './terminal-rendering';
 import type { OpenTerminal } from './use-workspace';
-import { installNativeRuntime, closeNativeWindow } from './native-runtime';
+const closeNativeWindow = async () => {
+  if (import.meta.env.MODE !== 'android') await (await import('./native-runtime')).closeNativeWindow();
+};
 
 type DetachedTerminal = OpenTerminal & {
   server: string;
@@ -55,8 +57,8 @@ async function start() {
   if (import.meta.env.MODE === 'android') {
     const { installAndroidRuntime } = await import('./android-runtime');
     installAndroidRuntime();
-  } else { installNativeRuntime(); }
-  const detachedPayload = new URLSearchParams(location.search).get('terminal');
+  } else { (await import('./native-runtime')).installNativeRuntime(); }
+  const detachedPayload = import.meta.env.MODE === 'android' ? null : new URLSearchParams(location.search).get('terminal');
   const detached = detachedPayload ? JSON.parse(detachedPayload) as DetachedTerminal : null;
   const resize = () => {
     const height = window.visualViewport?.height ?? window.innerHeight;
@@ -77,7 +79,7 @@ async function start() {
       <button aria-label="最大化或还原" onClick={() => native.WindowToggleMaximise?.()}>□</button>
       <button aria-label="关闭窗口" onClick={() => native.Quit?.()}>×</button>
     </div>}
-    {detached ? <Detached initial={detached}/> : <App/>}
+    {detached ? <Detached initial={detached}/> : <GuidedApp/>}
   </AppearanceProvider></React.StrictMode>);
 }
 void start();

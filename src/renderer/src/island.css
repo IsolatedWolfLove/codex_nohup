@@ -29,6 +29,19 @@
 .expanded .island-shell { border-radius: 22px; box-shadow: 0 12px 42px #07102745, 0 3px 10px #030c1b29; }
 .island-head, .island-toggle, .island-text, .island-wave, .island-actions { display: flex; align-items: center; }
 .island-head { padding-inline: 4px; gap: 6px; }
+.live-island:has(.island-waiting):not(.expanded) { width: min(max(var(--compact), 338px), var(--limit)); }
+.live-island:has(.island-waiting) .island-wave { display: none; }
+.island-waiting {
+  flex: none; display: flex; align-items: center; gap: 3px; min-height: 29px; padding: 0 8px;
+  border-radius: 16px; background: #ffbd6724; color: #ffcf86; font-weight: 600; white-space: nowrap;
+}
+.custom-frame .live-island:not(.expanded) .island-waiting { min-height: 22px; font-size: 11px; }
+.island-waiting svg { rotate: -90deg; }
+@media (max-width: 460px) {
+  .live-island:has(.island-waiting):not(.expanded) .island-text { display: grid; gap: 0; line-height: 1.2; }
+  .live-island:has(.island-waiting):not(.expanded) .island-orb { display: none; }
+  .island-waiting { font-size: 11px; padding-inline: 6px; }
+}
 .island-toggle {
   flex: 1; min-width: 0; height: 36px; text-align: left; padding: 0 7px; gap: 8px;
   border-radius: 18px; outline-color: var(--ink);

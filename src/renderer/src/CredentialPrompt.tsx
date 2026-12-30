@@ -3,7 +3,7 @@ import type { CredentialRequest } from '../../shared/contracts';
 import { desktop } from './desktop-api';
 import { Dialog } from './TerminalTools';
 
-export function CredentialPrompt({ report }: { report: (message: string) => void }) {
+export function CredentialPrompt({ report, suspended }: { report: (message: string) => void; suspended?: boolean }) {
   const [requests, setRequests] = useState<CredentialRequest[]>([]);
   const request = requests[0];
 
@@ -16,7 +16,7 @@ export function CredentialPrompt({ report }: { report: (message: string) => void
     return () => { offCredential(); offCancel(); offUrl(); };
   }, [report]);
 
-  if (!request) return null;
+  if (suspended || !request) return null;
   const hostKey = request.kind === 'hostkey';
   const title = hostKey ? '首次连接服务器' : request.kind === 'passphrase' ? 'SSH 私钥口令' : 'SSH 认证';
 

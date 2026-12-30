@@ -1,4 +1,6 @@
 import { AppearanceSettings, ThemePicker, useTerminalAppearance } from './Appearance';
+import { mobile, practicing } from './guide/events';
+import { closeMinutes } from './idle-tabs';
 import { CopySettings } from './CopySettings';
 import { openCopyMode } from './terminal-copy-events';
 import { openTerminalFiles } from './terminal-attachments';
@@ -27,6 +29,7 @@ export function Dialog({ title, children, close, busy, className = '', focusInpu
 }
 
 interface Tools {
+  onGuide?: () => void;
   activity: ReactNode;
   server: string;
   scope: string;
@@ -40,6 +43,8 @@ interface Tools {
   removePane: () => void;
   renderer: RendererMode;
   setRenderer: (value: RendererMode) => void;
+  idleMinutes: number;
+  setIdleMinutes: (minutes: number) => void;
   lowLatency: boolean;
   setLowLatency: (value: boolean) => void;
   shade: number;
@@ -77,7 +82,7 @@ export function TerminalTools(props: Tools) {
       }}><Icon size={compact ? 16 : 15}/>{compact && label}</button>);
   }
   return <div className="layout-toolbar">
-    {import.meta.env.MODE !== 'android' && <button className="attach-files" title="发文件给 AI" aria-label="发文件给 AI"
+    {!mobile && <button className="attach-files" title="发文件给 AI" aria-label="发文件给 AI"
       disabled={!props.terminalId} onClick={() => openTerminalFiles(props.terminalId!)}><Paperclip size={16}/><span>发文件给 AI</span><small>附件</small></button>}
     <button title="SFTP 文件" aria-label="SFTP 文件" disabled={!props.remote} onClick={props.files}><FolderOpen size={16}/><span>SFTP 文件</span><small>文件</small></button>
     <button title="端口转发" aria-label="端口转发" disabled={!props.remote} onClick={props.forwards}><Network size={16}/><span>端口转发</span><small>转发</small></button>
@@ -94,6 +99,7 @@ export function TerminalTools(props: Tools) {
     <button aria-label="终端设置" title="终端设置" onClick={() => setSettings(true)}><Settings2 size={17}/><span>终端设置</span><small>设置</small></button>
     {settings && <Dialog title="终端设置" close={() => { setSettings(false); props.onReturn(); }}>
       <div className="settings">
+        {props.onGuide && <button className="secondary" onClick={() => { setSettings(false); props.onGuide?.(); }}>使用引导</button>}
         <ThemePicker/>
         <AppearanceSettings/>
         <div>终端字号<span className="stepper">
@@ -104,6 +110,10 @@ export function TerminalTools(props: Tools) {
         {import.meta.env.MODE !== 'android' && <label>远程输入预测<select aria-label="输入预测" value={props.mode} onChange={event => props.setMode(event.target.value as PredictionMode)}>
           <option value="auto">自动</option><option value="off">关闭</option>
         </select></label>}
+        <label>后台标签自动关闭<select aria-label="后台标签自动关闭" value={props.idleMinutes} onChange={event => props.setIdleMinutes(Number(event.target.value))}>
+          {closeMinutes.map(n => <option value={n} key={n}>{n ? n + ' 分钟' : '永不关闭'}</option>)}
+        </select></label>
+        <small>从上次切走开始计时。仅关闭标签，保留会话。可见分屏和独立窗口不计时。</small>
         <label>终端渲染<select value={props.renderer} onChange={event => props.setRenderer(event.target.value as RendererMode)}>
           <option value="auto">自动检测</option><option value="dom">DOM 兼容模式</option><option value="webgl">WebGL 加速</option>
         </select></label>
@@ -112,7 +122,7 @@ export function TerminalTools(props: Tools) {
         </select></label>
         {!props.lowLatency && <label>背景遮罩<input type="range" min="15" max="90" value={props.shade} onChange={event => props.setShade(Number(event.target.value))}/><output>{props.shade}%</output></label>}
         <CopySettings key={props.scope} scope={props.scope} server={props.server}/>
-        <small>设置自动保存在当前设备。</small>
+        <small>{practicing ? '设置仅在本次练习中生效。' : '设置自动保存在当前设备。'}</small>
       </div>
     </Dialog>}
   </div>;

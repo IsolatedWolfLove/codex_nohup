@@ -31,7 +31,11 @@ func TestNativeLocalTmux(t *testing.T) {
 	t.Cleanup(func() { exec.Command(tmux, "-L", socket, "kill-server").Run() })
 	var mu sync.Mutex
 	var output strings.Builder
+	exits := make(chan string, 2)
 	c := New(func(event TerminalEvent) {
+		if event.Type == "exit" {
+			exits <- event.TerminalID
+		}
 		if event.Type == "data" {
 			data, _ := base64.StdEncoding.DecodeString(event.Data)
 			mu.Lock()
@@ -131,10 +135,24 @@ func TestNativeLocalTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("REATTACH_OK")
-	if err := c.KillSession("本机训练"); err != nil {
+	// A second client ends the persistent session while the first is attached.
+	other := New(func(TerminalEvent) {}, nil, nil, nil, nil)
+	t.Cleanup(other.Disconnect)
+	if _, err := other.Connect(ConnectInput{Local: true}); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err = c.ListSessions()
+	if err := other.KillSession("本机训练"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-exits:
+		if id != reopened.TerminalID {
+			t.Fatalf("exit for unexpected terminal %s", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("external kill did not notify the attached terminal")
+	}
+	sessions, err = c.ProbeSessions()
 	if err != nil || len(sessions) != 0 {
 		t.Fatal("kill failed", sessions, err)
 	}

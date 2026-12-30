@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
+import { closeMinutesKey, readCloseMinutes } from './idle-tabs';
 import type { RendererMode } from './terminal-rendering';
 import { predictionStorageKey, readPredictionMode, type PredictionMode } from './terminal-prediction';
 
 export function useTerminalSettings() {
+  const [idleMinutes, setIdleMinutes] = useState(readCloseMinutes);
+  useEffect(() => {
+    try { localStorage.setItem(closeMinutesKey, String(idleMinutes)); } catch { /* Optional preference. */ }
+  }, [idleMinutes]);
   const [fontSize, setFontSize] = useState(() => {
     try {
       const size = Number(localStorage.getItem('nohop.fontSize'));
@@ -46,6 +51,6 @@ export function useTerminalSettings() {
     try { localStorage.setItem(predictionStorageKey, mode); } catch { /* The in-memory setting still works. */ }
   };
 
-  return { fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
+  return { idleMinutes, setIdleMinutes, fontSize, setFontSize, renderer, setRenderer, lowLatency, setLowLatency,
     wallpaperShade, setWallpaperShade, predictionMode, changePredictionMode };
 }

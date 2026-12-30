@@ -28,7 +28,7 @@ export async function runActivityTests() {
   }));
   const noop = () => {};
   let emit!: (event: TerminalEvent) => void;
-  const send = (terminalId: string, phase: AIPhase, tool: AITool = 'codex') => flushSync(() => emit({
+  const send = (terminalId: string, phase: AIPhase | 'idle', tool: AITool = 'codex') => flushSync(() => emit({
     type: 'ai', tool, phase, terminalId, connectionId: tabs.find(tab => tab.id === terminalId)!.connectionId,
   }));
   function Sidebar({ folded = false }: { folded?: boolean }) {
@@ -84,7 +84,13 @@ export async function runActivityTests() {
     }
     mount.style.width = '290px';
     if (!caption.offsetWidth || caption.textContent !== '工作中') throw Error('A wide sidebar should display the working label');
+    send('dev-build', 'idle');
+    if (find('.session-card .ai-working') || find('.feed-bell b') || !find('.server-row .ai-working')) {
+      throw Error('An interrupted Codex turn should quietly clear only its own badge');
+    }
+    send('dev-build', 'running');
     send('dev-work', 'background', 'agy');
+    send('dev-work', 'idle');
     flushSync(() => root.render(<Sidebar folded/>));
     if (!find('.session-group .ai-working')?.title.startsWith('2 个会话')) throw Error('Missing folded group activity');
     flushSync(() => root.render(<Sidebar/>));
@@ -97,6 +103,8 @@ export async function runActivityTests() {
     }
     send('dev-work', 'done');
     send('dev-build', 'waiting');
+    send('dev-work', 'idle');
+    send('dev-build', 'idle');
     if (find('.ai-working')) throw Error('Finished or waiting sessions should not look busy');
     const done = find('.session-card.selected .session-highlight.done');
     const waiting = find('.session-card:not(.selected) .session-highlight.waiting');

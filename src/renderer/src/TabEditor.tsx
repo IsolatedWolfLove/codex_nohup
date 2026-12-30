@@ -36,7 +36,7 @@ export function TabEditor({ tab, tabs, server, save, close }: {
   const editGroup = !!tab.group && count > 1 && tab.group !== group.trim();
   return <Dialog title="标签命名与分组" close={close}>
     <form className="tab-editor" onSubmit={e => { e.preventDefault(); save(label, group, whole && editGroup); }}>
-      <p>{server} · {tab.name}　仅修改本机的显示方式。</p>
+      <p>{server} · {tab.name}　备注保存在本机，关闭标签后仍保留。</p>
       <label>标签名<input maxLength={48} placeholder={tab.name} value={label} onChange={e => setLabel(e.target.value)}/></label>
       <GroupPicker groups={groups} group={group} setGroup={setGroup}/>
       {editGroup && <label className="edit-whole"><input type="checkbox" checked={whole} onChange={e => setWhole(e.target.checked)}/>

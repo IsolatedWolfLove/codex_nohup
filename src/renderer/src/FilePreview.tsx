@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { guideAction } from './guide/events';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Download, Pencil, Save, X } from 'lucide-react';
@@ -124,6 +125,7 @@ export function FilePreview({ connectionId, stale, path, onClose, onSaved, onDow
       const version = await desktop.saveTextFile(connectionId, path, preview.version, data);
       setPreview({ ...preview, data, version });
       setDraft(undefined); setStatus('已保存到远端'); onSaved?.();
+      guideAction('file-saved');
     } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
     finally { setSaving(false); }
   }
@@ -143,8 +145,8 @@ export function FilePreview({ connectionId, stale, path, onClose, onSaved, onDow
       <small title={path}>{draft !== undefined ? '编辑 · UTF-8' : '文件预览'}</small></div>
       <div className="preview-actions">
         {draft === undefined ? <>
-          {!stale && onSaved && preview?.version && !preview.truncated && <button onClick={() => { setStatus(''); setDraft(original); }}><Pencil size={14}/>编辑</button>}
-          {!stale && onDownload && <button onClick={onDownload}><Download size={14}/>下载</button>}
+          {!stale && onSaved && preview?.version && !preview.truncated && <button data-guide="edit-file" onClick={() => { setStatus(''); setDraft(original); }}><Pencil size={14}/>编辑</button>}
+          {!stale && onDownload && <button data-guide="download" onClick={onDownload}><Download size={14}/>下载</button>}
         </> : <>
           <button disabled={saving} onClick={() => leave('cancel')}>取消编辑</button>
           <button className="primary" disabled={stale || saving || !dirty} onClick={() => void save()}><Save size={14}/>{saving ? '保存中' : '保存'}</button>

@@ -484,6 +484,16 @@ func checked(result commandResult, err error) (commandResult, error) {
 	return result, nil
 }
 func (c *Client) ListSessions() ([]PersistentSession, error) {
+	return c.listSessions(false)
+}
+
+// ProbeSessions may reuse a controller or a free channel, but must not park
+// another terminal to check whether a sleeping or exited session still exists.
+func (c *Client) ProbeSessions() ([]PersistentSession, error) {
+	return c.listSessions(true)
+}
+
+func (c *Client) listSessions(passive bool) ([]PersistentSession, error) {
 	conn, err := c.current()
 	if err != nil {
 		return nil, err
@@ -491,9 +501,33 @@ func (c *Client) ListSessions() ([]PersistentSession, error) {
 	if conn.local && conn.info.Backend == "local" {
 		return c.localConsoleSessions(), nil
 	}
+	if !conn.local && conn.info.Backend == "tmux" {
+		if list, ok := conn.scroll.list(); ok {
+			return parseSessions("tmux", list)
+		}
+	}
+	cmd := listCommand(conn.info.Backend)
 	if conn.info.Platform == "windows" {
-		r, err := c.agentCommand(conn, "list")
+		path, winCmd, err := c.ensureAgent(conn)
 		if err != nil {
+			return nil, err
+		}
+		cmd = buildAgentCmd(path, winCmd, "list")
+	}
+	if cmd == "" {
+		return []PersistentSession{}, nil
+	}
+	var r commandResult
+	if passive && !conn.local {
+		r, err = execCommandContext(context.Background(), conn.client, cmd)
+	} else {
+		r, err = execConnectionCommand(conn, cmd)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if conn.info.Platform == "windows" {
+		if _, err := checked(r, nil); err != nil {
 			return nil, err
 		}
 		items := []PersistentSession{}
@@ -508,20 +542,7 @@ func (c *Client) ListSessions() ([]PersistentSession, error) {
 		}
 		return items, nil
 	}
-	if !conn.local && conn.info.Backend == "tmux" {
-		if list, ok := conn.scroll.list(); ok {
-			return parseSessions("tmux", list), nil
-		}
-	}
-	cmd := listCommand(conn.info.Backend)
-	if cmd == "" {
-		return []PersistentSession{}, nil
-	}
-	r, err := checked(execConnectionCommand(conn, cmd))
-	if err != nil {
-		return nil, err
-	}
-	return parseSessions(conn.info.Backend, r.stdout), nil
+	return parseSessions(conn.info.Backend, r)
 }
 func (c *Client) OpenSession(input CreateSessionInput) (TerminalOpened, error) {
 	conn, err := c.current()

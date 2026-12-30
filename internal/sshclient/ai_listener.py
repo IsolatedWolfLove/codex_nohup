@@ -5,16 +5,22 @@ import os
 import select
 import socket
 import sys
+import time
 import uuid
 
 bindings = {}
+running = {}
+waiting = set()
+# Bound stale indicators even on screen, older hooks and custom titles
+# without a spinner. Active tmux turns renew this on the host.
+stale_after = 600
 
 
 def codex_sessions(token, phase, submit, panes):
     # A turn can enter a permission dialog or stop animating after submit.
     # Follow the same pane even when other terminals in this project start.
     live = {pane for pane, _, _, _ in panes}
-    previous = bindings.pop(token, set()) & live
+    previous = bindings.pop(token, {}).keys() & live
     if previous and not submit:
         selected = previous
     else:
@@ -28,9 +34,44 @@ def codex_sessions(token, phase, submit, panes):
     if phase in ("running", "waiting") and selected:
         if len(bindings) >= 256:
             bindings.pop(next(iter(bindings)))
-        bindings[token] = selected
+        bindings[token] = {pane: name for pane, name, _, _ in panes if pane in selected}
     # Fan out ties, coalescing multiple panes of one tmux session.
     return {name for pane, name, _, _ in panes if pane in selected}
+
+
+def status(name, tool, phase):
+    if tool == "codex" and phase != "test":
+        now = time.monotonic()
+        if phase == "keepalive":
+            if name in running:
+                running[name] = now
+            return
+        if phase == "resumed":
+            # A previous question may have been dismissed and stopped
+            # between samples. Don't resurrect it after a result or abort.
+            if name not in waiting:
+                return
+            phase = "running"
+        if phase == "idle":
+            # Don't replace an explicit result, a question or a newer turn.
+            if name not in running or now - running[name] < 1.5:
+                return
+            for token, panes in list(bindings.items()):
+                if name in panes.values():
+                    remaining = {pane: session for pane, session in panes.items() if session != name}
+                    if remaining:
+                        bindings[token] = remaining
+                    else:
+                        del bindings[token]
+        if phase == "waiting":
+            waiting.add(name)
+        else:
+            waiting.discard(name)
+        if phase == "running":
+            running[name] = now
+        else:
+            running.pop(name, None)
+    print(json.dumps([name, tool, phase]), flush=True)
 
 
 def dispatch(data):
@@ -38,7 +79,7 @@ def dispatch(data):
     if not isinstance(event, list):
         return
     if len(event) == 3 and all(isinstance(field, str) for field in event):
-        print(json.dumps(event), flush=True)
+        status(*event)
     elif len(event) == 4:
         token, phase, submit, panes = event
         if not isinstance(token, str) or not isinstance(phase, str) or not isinstance(panes, list):
@@ -47,20 +88,32 @@ def dispatch(data):
                    and isinstance(row[1], str) for row in panes):
             return
         for name in codex_sessions(token, phase, submit, panes):
-            print(json.dumps([name, "codex", phase]), flush=True)
+            status(name, "codex", phase)
+
+
+def next_timeout():
+    if not running:
+        return None
+    now = time.monotonic()
+    for name, last in list(running.items()):
+        if now - last >= stale_after:
+            status(name, "codex", "idle")
+    return min(running.values()) + stale_after - now if running else None
 
 
 os.chdir(os.path.expanduser("~/.local/share/nohop-codex/hooks"))
 os.umask(0o077)
-path = "watch-v2-" + uuid.uuid4().hex + ".sock"
+path = "watch-v2-live-" + uuid.uuid4().hex + ".sock"
 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
     sock.bind(path)
     try:
         print("ready", flush=True)
         while True:
-            inputs, _, _ = select.select([sock, sys.stdin], [], [])
+            inputs, _, _ = select.select([sock, sys.stdin], [], [], next_timeout())
             if sys.stdin in inputs:
                 break
+            if not inputs:
+                continue
             try:
                 dispatch(sock.recv(65536))
             except (ValueError, TypeError, RecursionError):

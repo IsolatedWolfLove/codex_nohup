@@ -11,9 +11,14 @@ const keys: SSHKeyInfo[] = [{
 describe('quick SSH connection', () => {
   const actions = { close: vi.fn(), connect: vi.fn(), refreshKeys: vi.fn() };
 
-  it('offers all authentication choices and defaults to password and port 22', () => {
+  it('starts in command mode with an optional key, preserving the manual form defaults', () => {
     const html = renderToStaticMarkup(<QuickConnect {...actions} keys={keys} busy={false} message=""/>);
-    expect(html).toContain('aria-label="快速连接"');
+    expect(html).toContain('aria-label="临时链接"');
+    expect(html).toContain('aria-pressed="true">SSH 命令');
+    expect(html).toContain('<fieldset class="host-form">');
+    expect(html).toContain('name="command"');
+    expect(html).toContain('使用本机密钥（可选）');
+    expect(html).toContain('<fieldset hidden="" disabled="">');
     expect(html).toContain('主机地址');
     expect(html).toContain('用户名');
     expect(html).toMatch(/<input[^>]*name="port"[^>]*value="22"/);

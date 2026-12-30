@@ -167,6 +167,15 @@ func (a *App) Connect(input sshclient.ConnectInput) (sshclient.ConnectionInfo, e
 		if strings.EqualFold(host.ProxyJump, "none") {
 			input.ProxyJumpHost = ""
 		}
+	} else if !input.Local && input.ProxyJump != "" && !strings.EqualFold(input.ProxyJump, "none") {
+		cfg, err := a.loadSSHConfig()
+		if err != nil {
+			return sshclient.ConnectionInfo{}, fmt.Errorf("SSH 配置读取失败：%w", err)
+		}
+		input.ProxyJumps, err = cfg.proxyJumpsFor(sshclient.SSHHost{Alias: input.Host, User: input.Username, Port: input.Port, ProxyJump: input.ProxyJump})
+		if err != nil {
+			return sshclient.ConnectionInfo{}, fmt.Errorf("SSH 配置错误：%w", err)
+		}
 	}
 	id := input.ConnectionID
 	if id == "" || strings.Contains(id, ":") {
@@ -249,6 +258,13 @@ func (a *App) ListSessions(id string) ([]sshclient.PersistentSession, error) {
 		return nil, err
 	}
 	return c.ListSessions()
+}
+func (a *App) ProbeSessions(id string) ([]sshclient.PersistentSession, error) {
+	c, err := a.client(id)
+	if err != nil {
+		return nil, err
+	}
+	return c.ProbeSessions()
 }
 func (a *App) OpenSession(input sshclient.CreateSessionInput) (sshclient.TerminalOpened, error) {
 	c, err := a.client(input.ConnectionID)

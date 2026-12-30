@@ -4,10 +4,12 @@ import type { SSHKeyInfo } from '../../shared/contracts';
 import { desktop } from './desktop-api';
 import { errorMessage } from './error-message';
 import { Dialog } from './TerminalTools';
+import { practicing } from './guide/events';
 
 export function KeyManager({ sshKeys, loadKeys, close }: {
   sshKeys: SSHKeyInfo[]; loadKeys: () => Promise<SSHKeyInfo[]>; close: () => void;
 }) {
+  const editable = (import.meta.env.MODE === 'android' || import.meta.env.DEV) && !practicing;
   const [removing, setRemoving] = useState<SSHKeyInfo>();
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyNotice, setKeyNotice] = useState('');
@@ -77,7 +79,7 @@ export function KeyManager({ sshKeys, loadKeys, close }: {
 
   return <div className="modal-backdrop"><section className="credential-modal key-manager-modal" aria-label="本机 SSH 密钥管理">
       <div className="key-manager-header">
-        <div><h3>本机 SSH 密钥</h3><small>密钥保存在应用私有目录，安卓无需手写 ~/.ssh 文件即可连接。</small></div>
+        <div><h3>本机 SSH 密钥</h3><small>{editable ? '密钥保存在应用私有目录，安卓无需手写 ~/.ssh 文件即可连接。' : '此处仅展示示例密钥。练习不会读取设备上的私钥。'}</small></div>
         <button type="button" onClick={close} disabled={keyBusy}>关闭</button>
       </div>
       {keyNotice && <p className="message" role="status">{keyNotice}</p>}
@@ -88,16 +90,17 @@ export function KeyManager({ sshKeys, loadKeys, close }: {
               <strong>{key.name}</strong>
               <span className="key-meta">{key.algorithm || 'KEY'}{key.isDefault ? ' · 默认自动连接' : ''}{key.encrypted ? ' · 已设口令' : ''}</span>
             </div>
-            <div className="key-item-actions">
+            {editable && <div className="key-item-actions">
               {key.publicKey && <button type="button" disabled={keyBusy} onClick={() => void copyPublicKey(key)}><Copy size={14} />复制公钥</button>}
               <button type="button" className="danger" disabled={keyBusy} aria-label={`删除密钥 ${key.name}`} onClick={() => setRemoving(key)}><Trash2 size={14} /></button>
-            </div>
+            </div>}
           </div>
           {key.fingerprint && <small className="key-fingerprint">{key.fingerprint}</small>}
           {key.publicKey && <input className="key-public-preview" readOnly value={key.publicKey} aria-label={`${key.name} 公钥`} onFocus={(e) => e.currentTarget.select()} />}
         </div>)}
-        {sshKeys.length === 0 && <p className="empty">还没有保存的本机密钥，可在下方一键生成或粘贴导入。</p>}
+        {editable && sshKeys.length === 0 && <p className="empty">还没有保存的本机密钥，可在下方一键生成或粘贴导入。</p>}
       </div>
+      {editable && <>
       <form className="key-section" onSubmit={generateKey}>
         <h4>一键生成 Ed25519 密钥</h4>
         <div className="key-form-row">
@@ -126,5 +129,6 @@ export function KeyManager({ sshKeys, loadKeys, close }: {
           <button className="danger-action" disabled={keyBusy} onClick={() => void removeKey(removing.name)}>确认删除</button>
         </footer>
       </Dialog>}
+      </>}
     </section></div>;
 }

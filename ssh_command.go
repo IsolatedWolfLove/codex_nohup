@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"nohop-codex/internal/sshclient"
 )
 
 // Tokenize only: pasted commands are never executed by a shell.
@@ -79,104 +81,11 @@ func addSSHCommand(content, alias, command string) (string, error) {
 			return "", fmt.Errorf("别名 %s 已存在，请使用其他别名或编辑配置", alias)
 		}
 	}
-	words, err := sshCommandWords(strings.TrimSpace(command))
+	host, err := parseSSHCommand(cfg, command)
 	if err != nil {
 		return "", err
 	}
-	if len(words) < 2 || (words[0] != "ssh" && words[0] != "ssh.exe") {
-		return "", fmt.Errorf("请输入 ssh user@host 形式的命令")
-	}
-	values := map[string]string{}
-	var identities []string
-	destination := ""
-	for i := 1; i < len(words); i++ {
-		arg := words[i]
-		if strings.HasPrefix(arg, "-") {
-			if len(arg) < 2 {
-				return "", fmt.Errorf("无效的 SSH 参数")
-			}
-			option := arg[:2]
-			if option != "-p" && option != "-l" && option != "-i" && option != "-J" && option != "-o" {
-				return "", fmt.Errorf("暂不支持参数 %s；支持 -p、-l、-i、-J、-o", arg)
-			}
-			value := arg[2:]
-			if value == "" {
-				i++
-				if i >= len(words) {
-					return "", fmt.Errorf("参数 %s 缺少值", option)
-				}
-				value = words[i]
-			}
-			key := map[string]string{"-p": "port", "-l": "user", "-i": "identityfile", "-J": "proxyjump"}[option]
-			if option == "-o" {
-				fields := strings.SplitN(value, "=", 2)
-				if len(fields) != 2 {
-					fields = strings.SplitN(value, " ", 2)
-				}
-				if len(fields) != 2 {
-					return "", fmt.Errorf("-o 请使用 Key=Value 格式")
-				}
-				key, value = strings.ToLower(fields[0]), strings.TrimSpace(fields[1])
-				switch key {
-				case "hostname", "user", "port", "identityfile", "proxyjump":
-				default:
-					return "", fmt.Errorf("暂不支持 SSH 选项 %s", fields[0])
-				}
-			}
-			if value == "" || strings.ContainsAny(value, "\r\n\x00\"#") {
-				return "", fmt.Errorf("SSH 参数值为空或含不支持的字符")
-			}
-			if key == "identityfile" {
-				identities = append(identities, value)
-			} else if _, ok := values[key]; !ok {
-				values[key] = value
-			}
-		} else {
-			if destination != "" {
-				return "", fmt.Errorf("只支持连接命令，请移除远端命令或多余参数")
-			}
-			destination = arg
-		}
-	}
-	if destination == "" {
-		return "", fmt.Errorf("SSH 命令缺少主机地址")
-	}
-	if at := strings.LastIndex(destination, "@"); at >= 0 {
-		if values["user"] == "" {
-			values["user"] = destination[:at]
-		}
-		destination = destination[at+1:]
-	}
-	destination = strings.TrimPrefix(strings.TrimSuffix(destination, "]"), "[")
-	if destination == "" || strings.ContainsAny(destination, " /\\\t\"'#;=$`") {
-		return "", fmt.Errorf("无效的主机地址")
-	}
-	if strings.Contains(destination, ":") && net.ParseIP(destination) == nil {
-		return "", fmt.Errorf("端口请通过 -p 指定")
-	}
-	inherited, err := cfg.resolve(destination)
-	if err != nil {
-		return "", err
-	}
-	if values["hostname"] == "" {
-		values["hostname"] = inherited.Host
-	}
-	if values["user"] == "" {
-		values["user"] = inherited.User
-	}
-	if values["port"] == "" {
-		values["port"] = strconv.Itoa(inherited.Port)
-	}
-	port, err := strconv.Atoi(values["port"])
-	if err != nil || port < 1 || port > 65535 {
-		return "", fmt.Errorf("端口必须在 1–65535 之间")
-	}
-	if values["proxyjump"] == "" {
-		values["proxyjump"] = inherited.ProxyJump
-	}
-	if len(identities) == 0 {
-		identities = inherited.Identities
-	}
+	values := map[string]string{"hostname": host.Host, "user": host.User, "port": strconv.Itoa(host.Port), "proxyjump": host.ProxyJump}
 	var block strings.Builder
 	fmt.Fprintf(&block, "Host %s\n", alias)
 	for _, pair := range [][2]string{{"hostname", "HostName"}, {"user", "User"}, {"port", "Port"}, {"proxyjump", "ProxyJump"}} {
@@ -188,7 +97,7 @@ func addSSHCommand(content, alias, command string) (string, error) {
 			fmt.Fprintf(&block, "  %s \"%s\"\n", pair[1], value)
 		}
 	}
-	for _, path := range identities {
+	for _, path := range host.Identities {
 		if strings.ContainsAny(path, "\r\n\x00\"#") {
 			return "", fmt.Errorf("密钥路径含不支持的字符")
 		}
@@ -207,7 +116,7 @@ func addSSHCommand(content, alias, command string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	host, err := final.resolve(alias)
+	host, err = final.resolve(alias)
 	if err != nil {
 		return "", err
 	}
@@ -227,4 +136,124 @@ func (a *App) AddSSHHost(alias, command string) error {
 		return err
 	}
 	return a.SaveSSHConfig(updated, content)
+}
+
+// Parse the same restricted command syntax for both saved and temporary hosts.
+func parseSSHCommand(cfg *sshConfig, command string) (sshclient.SSHHost, error) {
+	words, err := sshCommandWords(strings.TrimSpace(command))
+	if err != nil {
+		return sshclient.SSHHost{}, err
+	}
+	if len(words) < 2 || (words[0] != "ssh" && words[0] != "ssh.exe") {
+		return sshclient.SSHHost{}, fmt.Errorf("请输入 ssh user@host 形式的命令")
+	}
+	values := map[string]string{}
+	var identities []string
+	destination := ""
+	for i := 1; i < len(words); i++ {
+		arg := words[i]
+		if strings.HasPrefix(arg, "-") {
+			if len(arg) < 2 {
+				return sshclient.SSHHost{}, fmt.Errorf("无效的 SSH 参数")
+			}
+			option := arg[:2]
+			if option != "-p" && option != "-l" && option != "-i" && option != "-J" && option != "-o" {
+				return sshclient.SSHHost{}, fmt.Errorf("暂不支持参数 %s；支持 -p、-l、-i、-J、-o", arg)
+			}
+			value := arg[2:]
+			if value == "" {
+				i++
+				if i >= len(words) {
+					return sshclient.SSHHost{}, fmt.Errorf("参数 %s 缺少值", option)
+				}
+				value = words[i]
+			}
+			key := map[string]string{"-p": "port", "-l": "user", "-i": "identityfile", "-J": "proxyjump"}[option]
+			if option == "-o" {
+				fields := strings.SplitN(value, "=", 2)
+				if len(fields) != 2 {
+					fields = strings.SplitN(value, " ", 2)
+				}
+				if len(fields) != 2 {
+					return sshclient.SSHHost{}, fmt.Errorf("-o 请使用 Key=Value 格式")
+				}
+				key, value = strings.ToLower(fields[0]), strings.TrimSpace(fields[1])
+				switch key {
+				case "hostname", "user", "port", "identityfile", "proxyjump":
+				default:
+					return sshclient.SSHHost{}, fmt.Errorf("暂不支持 SSH 选项 %s", fields[0])
+				}
+			}
+			if value == "" || strings.ContainsAny(value, "\r\n\x00\"#") {
+				return sshclient.SSHHost{}, fmt.Errorf("SSH 参数值为空或含不支持的字符")
+			}
+			if key == "identityfile" {
+				identities = append(identities, value)
+			} else if _, ok := values[key]; !ok {
+				values[key] = value
+			}
+		} else {
+			if destination != "" {
+				return sshclient.SSHHost{}, fmt.Errorf("只支持连接命令，请移除远端命令或多余参数")
+			}
+			destination = arg
+		}
+	}
+	if destination == "" {
+		return sshclient.SSHHost{}, fmt.Errorf("SSH 命令缺少主机地址")
+	}
+	if at := strings.LastIndex(destination, "@"); at >= 0 {
+		if values["user"] == "" {
+			values["user"] = destination[:at]
+		}
+		destination = destination[at+1:]
+	}
+	destination = strings.TrimPrefix(strings.TrimSuffix(destination, "]"), "[")
+	if destination == "" || strings.ContainsAny(destination, " /\\\t\"'#;=$`") {
+		return sshclient.SSHHost{}, fmt.Errorf("无效的主机地址")
+	}
+	if strings.Contains(destination, ":") && net.ParseIP(destination) == nil {
+		return sshclient.SSHHost{}, fmt.Errorf("端口请通过 -p 指定")
+	}
+	inherited, err := cfg.resolve(destination)
+	if err != nil {
+		return sshclient.SSHHost{}, err
+	}
+	if values["hostname"] == "" {
+		values["hostname"] = inherited.Host
+	}
+	if values["user"] == "" {
+		values["user"] = inherited.User
+	}
+	if values["port"] == "" {
+		values["port"] = strconv.Itoa(inherited.Port)
+	}
+	port, err := strconv.Atoi(values["port"])
+	if err != nil || port < 1 || port > 65535 {
+		return sshclient.SSHHost{}, fmt.Errorf("端口必须在 1–65535 之间")
+	}
+	if values["proxyjump"] == "" {
+		values["proxyjump"] = inherited.ProxyJump
+	}
+	if len(identities) == 0 {
+		identities = inherited.Identities
+	}
+	return sshclient.SSHHost{Alias: destination, Host: values["hostname"], User: values["user"], Port: port,
+		Identities: identities, ProxyJump: values["proxyjump"]}, nil
+}
+
+func (a *App) ParseSSHCommand(command string) (sshclient.ConnectInput, error) {
+	cfg, err := a.loadSSHConfig()
+	if err != nil {
+		return sshclient.ConnectInput{}, err
+	}
+	host, err := parseSSHCommand(cfg, command)
+	if err != nil {
+		return sshclient.ConnectInput{}, err
+	}
+	if _, err = cfg.proxyJumpsFor(host); err != nil {
+		return sshclient.ConnectInput{}, err
+	}
+	return sshclient.ConnectInput{Host: host.Host, Username: host.User, Port: host.Port, AuthMethod: "auto",
+		PrivateKeyPaths: host.Identities, ProxyJump: host.ProxyJump}, nil
 }

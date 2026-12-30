@@ -304,7 +304,7 @@ export function FileBrowser({ location, stale, queue, showTransfers, createHere,
                 if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path);
                 return next;
               })}/>
-            <button className="files-name" disabled={busy || (!entry.isDir && !canPreview(entry.name))} onClick={() => openFile(entry)} title={entry.path}>
+            <button data-guide={entry.isDir ? 'directory' : 'file'} className="files-name" disabled={busy || (!entry.isDir && !canPreview(entry.name))} onClick={() => openFile(entry)} title={entry.path}>
               {entry.isDir ? <Folder size={18}/> : <File size={18}/>}<span>{entry.name}</span>
             </button>
             <span className="files-size">{entry.isDir ? '文件夹' : bytes(entry.size)}</span>

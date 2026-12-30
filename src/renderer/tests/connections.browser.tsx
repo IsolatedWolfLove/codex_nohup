@@ -1,4 +1,6 @@
 import { runConversationGroupTests } from './conversation-groups.browser';
+import { runSessionCleanupTests } from './session-cleanup.browser';
+import { runSessionNavigationTests } from './session-navigation.browser';
 import { runTerminalResyncTest } from './terminal-resync.browser';
 import { runFileConnectionTests } from './file-connections.browser';
 import { flushSync } from 'react-dom';
@@ -20,7 +22,7 @@ function check(value: unknown, message: string) { if (!value) throw Error(messag
 export async function runConnectionTests() {
   const mount = document.body.appendChild(document.createElement('div'));
   const root = createRoot(mount);
-  const { listSSHHosts, checkSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress } = desktop;
+  const { listSSHHosts, checkSSHHosts, addSSHHost, parseSSHCommand, connect, disconnect, onConnectionProgress } = desktop;
   const { listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal, setTerminalBackground } = desktop;
   const savedWorkspace = localStorage.getItem(workspaceKey);
   const savedMode = localStorage.getItem('nohop.theme');
@@ -55,7 +57,7 @@ export async function runConnectionTests() {
     };
     flushSync(() => root.render(<ConnectionsPage busy={false} message="" version="" actions={null}
       connectedAliases={new Set()} onLocal={() => {}} report={() => {}}
-      connect={async item => { opened.push(item.alias!); }}/>));
+      connect={async item => { opened.push(item.alias ?? item.username + '@' + item.host + ':' + item.port); }}/>));
     await frame();
     await submit('invalid', 'connect');
     check(mount.querySelector('[role=alert]')?.textContent === '别名无效' && input('[name=alias]').value === 'invalid',
@@ -66,6 +68,24 @@ export async function runConnectionTests() {
     await click('.connect-title .primary');
     await submit('test', 'connect');
     check(opened.join() === 'test' && !mount.querySelector('dialog'), 'Only save-and-connect should open the new host');
+    await click('.entry-points .primary');
+    const temporary = input('.manual-form [name=command]');
+    check(temporary && temporary === document.activeElement && !temporary.matches(':disabled') && input('[name=host]').matches(':disabled'),
+      'Temporary connections should start in command mode');
+    desktop.parseSSHCommand = async command => {
+      if (command !== 'ssh -p 2222 temp@edge') throw Error('invalid command');
+      return { connectionId: '', host: 'edge', port: 2222, username: 'temp', authMethod: 'auto' };
+    };
+    temporary.value = 'invalid';
+    await click('.manual-form .primary');
+    check(input('.manual-form [role=status]')?.textContent?.includes('invalid command'), 'Missing SSH parser feedback');
+    temporary.value = 'ssh -p 2222 temp@edge';
+    await click('.connect-mode button:last-child');
+    check(temporary.matches(':disabled') && !input('[name=host]').matches(':disabled'), 'Manual entry was not accessible');
+    await click('.connect-mode button:first-child');
+    await click('.manual-form .primary');
+    check(opened.pop() === 'temp@edge:2222' && hosts.length === 2 && !mount.querySelector('dialog'),
+      'Temporary command should connect without saving a host');
     key('/');
     const search = input('.host-tools input');
     check(document.activeElement === search, 'Slash should focus host search');
@@ -79,6 +99,7 @@ export async function runConnectionTests() {
 
     unreachable = true;
     await click('.reload-hosts');
+    for (let i = 0; i < 30 && !input('.host-item.offline'); i++) await frame();
     const card = input('.host-item.offline .host-card');
     check(card?.disabled && card.textContent?.includes('不可达') && getComputedStyle(card).filter.includes('grayscale'),
       'An unreachable saved host must be grey and disabled');
@@ -96,7 +117,9 @@ export async function runConnectionTests() {
     check(document.activeElement?.querySelector('strong')?.textContent === 'test', 'Keyboard navigation must skip offline hosts');
     unreachable = false;
     await click('.reload-hosts');
-    check(!input('.host-item.offline') && !input('.host-card').disabled && input('.host-latency').textContent?.includes('18 ms'),
+    // Loading the host list and publishing its port checks are separate updates.
+    for (let i = 0; i < 30 && mount.querySelectorAll('.host-latency').length < hosts.length; i++) await frame();
+    check(!input('.host-item.offline') && !input('.host-card').disabled && input('.host-latency')?.textContent?.includes('18 ms'),
       'Refresh should re-enable a recovered host and show the port connection time');
     const inputData = { alias: 'dev', connectionId: 'dev', host: 'example.org', port: 22, username: 'test', authMethod: 'auto' as const };
     flushSync(() => root.render(<WorkspaceStart server={{ input: inputData,
@@ -342,17 +365,18 @@ export async function runConnectionTests() {
       check(input.name === 'work' && input.existingOnly === true, 'Undo may only reattach to an existing session');
       return { terminalId: 'restored', sessionName: input.name, backend: 'tmux' };
     };
+    desktop.closeTerminal = async () => {};
     flushSync(() => workspace.closeTab('tab'));
     await workspace.undoClose(); await frame();
     check(workspace.panes[0].key === 'tab' && workspace.terminals[0]?.id === 'restored', 'Undo restores the terminal in its former slot');
 
     const closed: string[] = [];
     desktop.closeTerminal = async id => { closed.push(id); };
-    flushSync(() => event({ type: 'exit', terminalId: 'restored' }));
-    check(workspace.terminals[0].ended && workspace.terminals[0].id === 'restored', 'Keep an exited terminal visible for copying');
-    await workspace.retryTab(workspace.terminals[0]); await frame();
-    check(workspace.terminals[0].restoreError?.includes('不存在') && !closed.length, 'An exit must not create a missing session');
     desktop.listSessions = async () => [{ name: 'work', backend: 'tmux', windows: 1, attached: false }];
+    flushSync(() => event({ type: 'exit', terminalId: 'restored' }));
+    for (let i = 0; i < 40 && !workspace.sessions.length; i++) await frame();
+    check(workspace.sessions[0]?.name === 'work' && workspace.terminals[0].ended && workspace.terminals[0].id === 'restored'
+      && !closed.length, 'A detached but still listed session must keep its last output for copying');
     desktop.openSession = async input => {
       check(input.existingOnly && input.name === 'work', 'Retry only reattaches a listed session');
       return { terminalId: 'fresh', sessionName: 'work', backend: 'tmux' };
@@ -397,9 +421,18 @@ export async function runConnectionTests() {
     flushSync(() => root.render(null));
     await runFileConnectionTests();
     await runTerminalResyncTest();
+    await runSessionCleanupTests();
     await runConversationGroupTests();
-    return ['SSH port availability, disabled cards, keyboard navigation and recovery on refresh', 'Sleep and reattach a hidden SSH tab, protecting split panes and detached windows', 'Batch grouping across the launcher, sidebar and tab bar, collapsed by default', 'Rebuild a stalled terminal view without replaying input', 'SFTP reconnect invalidates old confirmations and preserves drafts', 'Retry an exited PTY and ignore stale exit events', 'Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
+    await runSessionNavigationTests();
+    return ['SSH port availability, disabled cards, keyboard navigation and recovery on refresh', 'Sleep and reattach a hidden SSH tab, protecting split panes and detached windows', 'Remove confirmed remote session exits, including sleeping tabs and background hosts', 'Batch grouping across the launcher, sidebar and tab bar, collapsed by default', 'Rebuild a stalled terminal view without replaying input', 'SFTP reconnect invalidates old confirmations and preserves drafts', 'Retry an exited PTY and ignore stale exit events', 'Island resource sampling and cleanup on collapse', 'Undo pane removal and existing-session-only tab restore',
       'First-host save, retry, save-only, host keyboard navigation and session selection',
+      'Temporary SSH command validation, switching to manual entry and connecting without saving',
+      'Drag, cancel, keyboard reorder and restore sessions and groups',
+      'Close other tabs from a background tab, expire hidden tabs and disable the timeout in settings',
+      'Ctrl+Tab toggles recent sessions across hosts without consuming IME, repeats or dialog shortcuts',
+      'Cycle through live AI prompts from the island and remove resolved prompts',
+      'Search and reopen a labelled session after restart without renaming the remote session',
+      'Recover the first free default name after a remote exit and preserve manual edits during the check',
       'Shared theme preference and system appearance', 'Independent surface and button preferences, accessible connection effects',
       'Retry and session button feedback across instant navigation',
       'Inline host progress, keyboard navigation and cancellation while filtering',
@@ -411,7 +444,7 @@ export async function runConnectionTests() {
   } finally {
     root.unmount();
     mount.remove();
-    Object.assign(desktop, { listSSHHosts, checkSSHHosts, addSSHHost, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal, setTerminalBackground });
+    Object.assign(desktop, { listSSHHosts, checkSSHHosts, addSSHHost, parseSSHCommand, connect, disconnect, onConnectionProgress, listSessions, listPortForwards, onTerminalEvent, sampleResources, stopResources, openSession, closeTerminal, setTerminalBackground });
     if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
     else localStorage.setItem(workspaceKey, savedWorkspace);
     if (savedMode === null) localStorage.removeItem('nohop.theme');

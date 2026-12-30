@@ -1,15 +1,16 @@
 import { createPortal } from 'react-dom';
+import { practicing } from './guide/events';
 import { allowPreview, TabPreview } from './TabPreview';
 import { haptic } from './feedback';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Pencil, Trash2, X, CopyX } from 'lucide-react';
 import { groupColor } from './TabEditor';
 import { ContextMenu, type MenuPosition } from './ContextMenu';
 import { createTabDrag } from './tab-drag';
 
-export function TerminalTab({ previewId, label, children, group, active, enabled, onEdit, onDetach, onClose, onKill }: {
+export function TerminalTab({ previewId, label, children, group, active, enabled, onEdit, onDetach, onClose, onCloseOthers, onKill }: {
   previewId?: string; label: string; children: ReactNode; group?: string; active: boolean; enabled: boolean;
-  onEdit: () => void; onDetach: () => void; onClose: () => void; onKill: () => void;
+  onEdit: () => void; onDetach: () => void; onClose: () => void; onCloseOthers?: () => void; onKill: () => void;
 }) {
   const [menu, setMenu] = useState<MenuPosition>();
   const [peek, setPeek] = useState<MenuPosition>();
@@ -98,8 +99,9 @@ export function TerminalTab({ previewId, label, children, group, active, enabled
   {menu && <ContextMenu position={menu} title="标签操作" close={() => setMenu(undefined)}>
     {previewId && allowPreview() && <TabPreview id={previewId} label={label}/>}
     <button type="button" role="menuitem" onClick={onEdit}><Pencil size={15}/>标签命名与分组</button>
-    {import.meta.env.MODE !== 'android' && <button type="button" role="menuitem" disabled={!enabled} onClick={onDetach}><ArrowUpRight size={15}/>脱出为独立窗口</button>}
+    {import.meta.env.MODE !== 'android' && !practicing && <button type="button" role="menuitem" disabled={!enabled} onClick={onDetach}><ArrowUpRight size={15}/>脱出为独立窗口</button>}
     <button type="button" role="menuitem" onClick={onClose}><X size={15}/>关闭标签，保留会话</button>
+    <button type="button" role="menuitem" disabled={!onCloseOthers} onClick={onCloseOthers}><CopyX size={15}/>关闭其他标签页</button>
     <button type="button" role="menuitem" className="danger" onClick={onKill}><Trash2 size={15}/>终止会话和进程…</button>
   </ContextMenu>}</>;
 }

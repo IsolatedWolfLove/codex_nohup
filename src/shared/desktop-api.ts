@@ -10,7 +10,7 @@ export interface DesktopApi {
   connect(input: ConnectInput): Promise<ConnectionInfo>;
   onConnectionProgress(callback: (event: ConnectionProgress) => void): () => void;
   disconnect(connectionId: string): Promise<void>;
-  listSessions(connectionId: string): Promise<PersistentSession[]>;
+  listSessions(connectionId: string, passive?: boolean): Promise<PersistentSession[]>;
   openSession(input: CreateSessionInput): Promise<TerminalOpened>;
   killSession(connectionId: string, name: string): Promise<void>;
   writeTerminal(id: string, data: string): Promise<void>;
@@ -61,6 +61,7 @@ export interface DesktopApi {
   clipboardGetText(): Promise<string>;
   clipboardSetText(value: string): Promise<void>;
   addSSHHost(alias: string, command: string): Promise<void>;
+  parseSSHCommand(command: string): Promise<ConnectInput>;
   getSSHConfig(): Promise<string>;
   saveSSHConfig(content: string, original: string): Promise<void>;
   checkSSHHosts(aliases: string[]): Promise<Record<string, HostReachability>>;

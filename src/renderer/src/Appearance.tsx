@@ -5,6 +5,7 @@ import { useLazyView } from './use-lazy-view';
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
 import { bindButtonEffects } from './button-effects';
+import { practicing } from './guide/events';
 import './button-effects.css';
 import './glass.css';
 
@@ -58,7 +59,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState(readProfile);
   const [saving, save] = useState(false);
   useEffect(() => {
-    if (import.meta.env.MODE !== 'android' || !window.nohopAlerts?.powerSaving) return;
+    if (import.meta.env.MODE !== 'android' || practicing || !window.nohopAlerts?.powerSaving) return;
     function refresh() { if (!document.hidden) save(!!window.nohopAlerts?.powerSaving?.()); }
     refresh();
     document.addEventListener('visibilitychange', refresh);

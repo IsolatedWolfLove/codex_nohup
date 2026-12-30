@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { Dialog } from './TerminalTools';
+import { guideAction } from './guide/events';
 import { afterRow, canRun, indexOutput } from './output-index';
 import './output-history.css';
 
@@ -45,7 +46,7 @@ export function OutputHistory({ text, title, cards, copy, jump, run, live, dismi
   return createPortal(<Dialog title="终端历史" className="output-history" close={dismiss} focusInput={false}>
     <div className="output-actions">
       <button aria-pressed={!showCards} onClick={() => { view(false); report(''); }}>历史回放</button>
-      <button aria-pressed={showCards} onClick={() => { view(true); play(false); }}>命令卡片</button>
+      <button data-guide="cards" aria-pressed={showCards} onClick={() => { view(true); play(false); }}>命令卡片</button>
       <button onClick={live}>返回实时</button>
     </div>
     <p className="output-summary">{title} · {showCards ? commands.length + ' 条命令' : '只读 · 按行序回看'}</p>
@@ -95,7 +96,7 @@ export function OutputHistory({ text, title, cards, copy, jump, run, live, dismi
             <button onClick={() => locate(n)}>原文</button>
             <button onClick={() => copyText(command)}>复制命令</button>
             <button disabled={!output} onClick={() => copyText(output)}>复制输出</button>
-            {run && <button disabled={!canRun(command)} onClick={() => edit(command)}>重新执行</button>}
+            {run && <button data-guide="reuse" disabled={!canRun(command)} onClick={() => edit(command)}>重新执行</button>}
           </div></article>;
         })}
       </div>
@@ -107,7 +108,7 @@ export function OutputHistory({ text, title, cards, copy, jump, run, live, dismi
       {draft !== undefined && run && <Dialog title="核对历史命令" close={() => edit(undefined)} focusInput={false}>
         <p>将发送到「{title}」的当前光标处。命令根据输出识别，请确认终端正在等待命令且输入行为空。</p>
         <input value={draft} aria-label="待执行命令" maxLength={2048} onChange={e => edit(e.target.value)}/>
-        <footer><button className="secondary" disabled={!canRun(draft)} onClick={() => run(draft, false)}>仅填入</button>
+        <footer><button className="secondary" disabled={!canRun(draft)} onClick={() => { run(draft, false); guideAction('filled'); }}>仅填入</button>
           <button className="primary" disabled={!canRun(draft)} onClick={() => run(draft, true)}>确认执行</button></footer>
       </Dialog>}
     </>}

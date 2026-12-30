@@ -6,6 +6,8 @@ import { activityLabel, phaseNames, toolNames, type Activity } from './activity'
 import { WorkingBadge } from './ActivityPanel';
 import { Latency } from './LatencyIndicator';
 import { groupTabs, tabLabel } from './workspace';
+import { SessionGrip } from './SessionGrip';
+import { moveSession } from './session-order';
 import { GroupButton, type Conversation } from './TabEditor';
 
 interface SidebarProps {
@@ -20,6 +22,7 @@ interface SidebarProps {
   activeName?: string;
   backend?: SessionBackend;
   local?: boolean;
+  reorder?: (names: string[]) => void;
   refreshing: boolean;
   canCreate: boolean;
   inert: boolean;
@@ -47,7 +50,7 @@ function priorityHighlight(previous: Activity | undefined, next: Activity | unde
 
 export function WorkspaceSidebar({ progress, servers, sessions, terminals, highlights, signals, selected, activeName, backend,
   local, refreshing, canCreate, inert, selectServer, close, onConnect, disconnect, retry, refresh,
-  create, open, kill, grouping }: SidebarProps) {
+  create, open, kill, grouping, reorder }: SidebarProps) {
   const tabsByName = new Map<string, OpenTerminal>();
   const working = new Map<string, Activity>();
   const serverWorking = new Map<string, number>();
@@ -64,6 +67,9 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
     const event = priorityHighlight(serverHighlights.get(tab.connectionId), highlights.get(tab.id));
     if (event) serverHighlights.set(tab.connectionId, event);
   }
+  const sections = groupTabs(sessions);
+  const grip = (label: string, group?: string) => reorder && <SessionGrip label={label}
+    move={(from, to) => reorder(moveSession(sections, group, from, to))}/>;
   return <aside inert={inert || undefined}>
     <header className="side-heading">
       <h2>服务器 <span className="count">{servers.length}</span></h2>
@@ -93,7 +99,7 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
       <button className="icon" title="刷新会话" aria-label="刷新会话" disabled={!backend || refreshing} onClick={refresh}><RefreshCw className={refreshing ? 'spin' : ''} size={15}/></button>
     </div>
     {backend === 'none' && <p className="backend-warning">未安装 tmux 或 screen，请安装后重新连接。</p>}
-    <div className="session-list">{groupTabs(sessions).map(({ name, items }) => {
+    <div className="session-list" key={selected}>{sections.map(({ name, items }) => {
       const folded = !!name && !!grouping?.collapsed.includes(name);
       const current = items.find(s => s.name === activeName);
       const groupHighlight = folded && items.reduce<Activity | undefined>((previous, item) => {
@@ -102,10 +108,12 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
       }, undefined);
       return <div key={name ? 'group:' + name : 'single:' + items[0].name} className={name ? 'session-group' : undefined}>
         {groupHighlight && highlightBorder(groupHighlight)}
-        {name && grouping && <GroupButton name={name} count={items.length} collapsed={folded}
+        {name && grouping && <div className="session-group-title">
+          {sections.length > 1 && grip(name)}
+          <GroupButton name={name} count={items.length} collapsed={folded}
           current={folded && current ? current.label || current.name : undefined} waiting={folded && items.some(s => s.waiting)}
           working={folded ? items.filter(s => working.has(s.name)).length : 0}
-          toggle={() => grouping.toggle(name)}/>}
+          toggle={() => grouping.toggle(name)}/></div>}
         {!folded && items.map(session => {
           const current = activeName === session.name;
           const tab = tabsByName.get(session.name);
@@ -114,13 +122,14 @@ export function WorkspaceSidebar({ progress, servers, sessions, terminals, highl
           const status = highlight ?? running;
           const details = [
             running ? toolNames[running.tool] : highlight && phaseNames[highlight.phase],
-            tab?.label && session.name, tab?.parked ? '休眠 · 点击恢复' : session.attached ? '已连接' : '可恢复',
+            (tab?.label || session.label) && session.name, tab?.parked ? '休眠 · 点击恢复' : session.attached ? '已连接' : '可恢复',
             session.windows && (!running || session.windows > 1) && `${session.windows} 窗口`,
           ].filter(Boolean).join(' · ');
           return <div className={`session-card ${current ? 'selected' : ''}`} key={session.name}>
             {highlight && highlightBorder(highlight)}
-            <button className="row-main" aria-current={current} title={status && activityLabel(status)} onClick={() => open(session.name)}>
-              <SquareTerminal size={17}/><span><strong>{tab ? tabLabel(tab) : session.name}</strong><small>{details}</small></span>
+            {(name ? items.length : sections.length) > 1 && grip(tabLabel(tab ?? session), name)}
+            <button data-guide="session" className="row-main" aria-current={current} title={status && activityLabel(status)} onClick={() => open(session.name)}>
+              <SquareTerminal size={17}/><span><strong>{tabLabel(tab ?? session)}</strong><small>{details}</small></span>
               {running && <WorkingBadge label={activityLabel(running)}/>}
             </button>
             <button className="icon danger" title="终止会话和其中的进程" aria-label={`终止会话 ${session.name}`} onClick={() => void kill(session.name)}><Trash2 size={15}/></button>
