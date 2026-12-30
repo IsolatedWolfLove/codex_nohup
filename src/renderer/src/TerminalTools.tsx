@@ -16,7 +16,7 @@ export function Dialog({ title, children, close, busy, className = '', focusInpu
     const dialog = ref.current!;
     dialog.showModal();
     const input = dialog.querySelector('input:not([type=range]):not([type=checkbox])');
-    if (focusInput && input instanceof HTMLInputElement) { input.focus(); input.select(); }
+    if (focusInput && !(practicing && mobile) && input instanceof HTMLInputElement) { input.focus(); input.select(); }
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} className={`app-dialog ${className}`} aria-label={title} onCancel={event => {

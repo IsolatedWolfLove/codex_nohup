@@ -78,6 +78,7 @@ export function MobileKeys({ send, paste, copy, children, draft, target, submit 
       {children}
       {keys.map((key, index) => <button key={key.id} data-dock={index}
         data-guide={key.kind === 'text' ? key.text.trim() === 'ls reports' && key.enter ? 'reports' : undefined
+          : key.key === 'Enter' && !key.ctrl && !key.alt && !key.shift ? 'enter'
           : key.ctrl && !key.alt && !key.shift ? ({ c: 'interrupt', u: 'clear-line' } as Record<string, string>)[key.key.toLowerCase()] : undefined}
         onPointerDown={e => {
           e.preventDefault();

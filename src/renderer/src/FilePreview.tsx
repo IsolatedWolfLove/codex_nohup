@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { guideAction } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Download, Pencil, Save, X } from 'lucide-react';
@@ -80,6 +81,7 @@ export function FilePreview({ connectionId, stale, path, onClose, onSaved, onDow
   connectionId: string; stale?: boolean; path: string; onClose: () => void; onSaved?: () => void; onDownload?: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
+  const example = usePracticeFields();
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<'close' | 'cancel' | 'reload'>();
   const [reload, setReload] = useState(0);
@@ -145,7 +147,10 @@ export function FilePreview({ connectionId, stale, path, onClose, onSaved, onDow
       <small title={path}>{draft !== undefined ? '编辑 · UTF-8' : '文件预览'}</small></div>
       <div className="preview-actions">
         {draft === undefined ? <>
-          {!stale && onSaved && preview?.version && !preview.truncated && <button data-guide="edit-file" onClick={() => { setStatus(''); setDraft(original); }}><Pencil size={14}/>编辑</button>}
+          {!stale && onSaved && preview?.version && !preview.truncated && <button data-guide="edit-file" onClick={() => {
+            setStatus('');
+            setDraft(example.edit && original !== undefined ? example.edit(original) : original);
+          }}><Pencil size={14}/>编辑</button>}
           {!stale && onDownload && <button data-guide="download" onClick={onDownload}><Download size={14}/>下载</button>}
         </> : <>
           <button disabled={saving} onClick={() => leave('cancel')}>取消编辑</button>
@@ -158,7 +163,7 @@ export function FilePreview({ connectionId, stale, path, onClose, onSaved, onDow
     {!stale && status && <div className="preview-feedback" role="status">{status}
       {draft !== undefined && <button disabled={saving} onClick={() => leave('reload')}>重新加载</button>}
     </div>}
-    {draft !== undefined ? <textarea className="text-editor" aria-label="远程文本编辑器" autoFocus spellCheck={false} autoCorrect="off" autoCapitalize="off"
+    {draft !== undefined ? <textarea className="text-editor" aria-label="远程文本编辑器" autoFocus={!example.edit} spellCheck={false} autoCorrect="off" autoCapitalize="off"
       value={draft} readOnly={stale || saving} onChange={event => setDraft(event.target.value)}/> :
     <div className="file-preview-body">
       {!preview && !error && <p role="status">正在读取文件…</p>}{error && <p className="message" role="alert">{error}</p>}

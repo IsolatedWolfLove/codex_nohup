@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
 import { Dialog } from './TerminalTools';
 import { guideAction } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import { defaultShortcuts, keyGroups, keyLabel, presets, shortcutData, shortcutLabel,
   shortcutStorageKey, type MobileShortcut } from './mobile-shortcuts';
 
@@ -38,7 +39,8 @@ function KeyPicker({ item, update }: { item: MobileShortcut; update: (changes: P
 export function ShortcutDialog({ keys, close }: { keys: MobileShortcut[]; close: () => void }) {
   const [draft, setDraft] = useState(keys);
   const [manage, setManage] = useState(false);
-  const [item, setItem] = useState(newShortcut);
+  const { shortcut } = usePracticeFields();
+  const [item, setItem] = useState(() => ({ ...newShortcut(), ...shortcut }));
   const [error, setError] = useState('');
   const editing = draft.some(key => key.id === item.id);
   const suggested = item.kind === 'key' ? shortcutLabel(item) : item.text.trim().slice(0, 16);

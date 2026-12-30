@@ -4,6 +4,7 @@ import type { AuthMethod, ConnectInput, SSHKeyInfo } from '../../shared/contract
 import { Dialog } from './TerminalTools';
 import { desktop } from './desktop-api';
 import { practiceChapter, practicing } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import { errorMessage } from './error-message';
 
 interface FormProps { keys: SSHKeyInfo[]; close: () => void }
@@ -32,16 +33,19 @@ function commandFrom(data: FormData) {
 }
 
 function CommandFields({ keys, busy }: Pick<FormProps, 'keys'> & { busy: boolean }) {
+  const example = usePracticeFields();
   return <>
     <label>SSH 命令<span className="command-field"><Terminal size={17}/>
       <input name="command" required disabled={busy} spellCheck={false} autoComplete="off" autoCapitalize="none"
+        defaultValue={example.command}
         autoCorrect="off" placeholder="ssh ubuntu@example.com -p 22"/>
     </span></label>
     <details>
       <summary>私钥与跳板机示例</summary>
       <p>用 <code>-i ~/.ssh/work</code> 指定私钥，用 <code>-J gateway,bastion</code> 指定跳板机。</p>
     </details>
-    {keys.length > 0 && practiceChapter !== 1 && <label>{practiceChapter === 11 ? '选择示例密钥' : '使用本机密钥（可选）'}<select name="key" disabled={busy}>
+    {keys.length > 0 && practiceChapter !== 1 && <label>{practiceChapter === 11 ? '示例密钥' : '使用本机密钥（可选）'}
+      <select name="key" disabled={busy} defaultValue={example.key}>
       <option value="">自动尝试默认密钥或密码</option><KeyOptions keys={keys}/>
     </select></label>}
   </>;
@@ -135,6 +139,7 @@ export function AddHost({ keys, close, saved, disabled, onSaving }: {
   saved: (alias: string, connect: boolean) => Promise<void>;
 }) {
   const [saving, setSaving] = useState<'save' | 'connect'>();
+  const example = usePracticeFields();
   const [error, setError] = useState('');
   const busy = disabled || !!saving;
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -158,7 +163,7 @@ export function AddHost({ keys, close, saved, disabled, onSaving }: {
   const form = <form className="host-form" onSubmit={submit} onChange={() => setError('')}>
     <CommandFields keys={keys} busy={busy}/>
     <label>主机别名<input name="alias" required disabled={busy} spellCheck={false} autoCapitalize="none"
-      placeholder="例如 work-server" autoCorrect="off"/></label>
+      defaultValue={example.alias} placeholder="例如 work-server" autoCorrect="off"/></label>
     {error && <p className="message" role="alert">{error}</p>}
     <footer>
       <small>{practicing ? '仅保存到模拟环境' : <>保存至 <code>~/.ssh/config</code></>}</small>

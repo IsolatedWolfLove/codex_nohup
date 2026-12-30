@@ -3,6 +3,8 @@ import '@xterm/xterm/css/xterm.css';
 import '../styles.css';
 import '../appearance.css';
 import { mobile, guideAction, practiceChapter as id } from '../guide/events';
+import { PracticeFields } from '../guide/fields';
+import { exampleFields } from './scenario';
 import { desktop } from '../desktop-api';
 import { AppearanceProvider } from '../Appearance';
 import { App } from '../App';
@@ -33,6 +35,8 @@ document.addEventListener('drop', event => event.preventDefault());
 document.addEventListener('nohop:practice-loss', sim.loseConnection);
 const app = createRoot(document.getElementById('root')!);
 const sampleDownload = id === 9 && ['queue', 'pause'].includes(step) ? home + '/reports/notes.txt' : undefined;
-app.render(<AppearanceProvider><App sampleDownload={sampleDownload}/></AppearanceProvider>);
+app.render(<PracticeFields value={exampleFields(id)}>
+  <AppearanceProvider><App sampleDownload={sampleDownload}/></AppearanceProvider>
+</PracticeFields>);
 root.dataset.practice = 'ready';
 window.addEventListener('pagehide', () => { app.unmount(); sim.dispose(); }, { once: true });

@@ -6,6 +6,7 @@ import type { ServerConnection } from './use-workspace';
 import { groupTabs } from './workspace';
 import type { Conversation } from './TabEditor';
 import { Dialog } from './TerminalTools';
+import { usePracticeFields } from './guide/fields';
 
 interface Grouping { collapsed: string[]; toggle: (name: string) => void }
 interface Choice {
@@ -20,7 +21,8 @@ interface Choice {
 }
 
 export function SessionList({ choices, close, busy, pane, commands, grouping }: { grouping?: Grouping; commands?: Command[]; choices: Choice[]; close?: () => void; busy?: boolean; pane?: boolean }) {
-  const [query, setQuery] = useState('');
+  const { sessionSearch } = usePracticeFields();
+  const [query, setQuery] = useState(close ? sessionSearch ?? '' : '');
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const current = useRef<HTMLButtonElement>(null);

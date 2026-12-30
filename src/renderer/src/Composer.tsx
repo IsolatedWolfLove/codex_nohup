@@ -4,12 +4,14 @@ import { Dialog } from './TerminalTools';
 import { fields, fillTemplate, icons, readTemplates, safeDraft, templateKey, type Template } from './command-templates';
 import { haptic } from './feedback';
 import { guideAction, practiceChapter } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import './composer.css';
 
 export function Composer({ draft, target, submit, dismiss }: {
   draft: RefObject<string>; target: string; submit: (value: string, enter: boolean) => boolean; dismiss: () => void;
 }) {
-  const [text, setText] = useState(draft.current);
+  const example = usePracticeFields();
+  const [text, setText] = useState(draft.current || example.draft || '');
   const [templates, setTemplates] = useState(readTemplates);
   const [saving, save] = useState(false);
   const [template, setTemplate] = useState<Template>();

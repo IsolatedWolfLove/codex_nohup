@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Folder, X } from 'lucide-react';
 import { Dialog } from './TerminalTools';
+import { usePracticeFields } from './guide/fields';
 import { WorkingBadge } from './ActivityPanel';
 import { groupNames, type SavedTab } from './workspace';
 
@@ -28,7 +29,8 @@ export function TabEditor({ tab, tabs, server, save, close }: {
   tab: SavedTab; tabs: { group?: string }[]; server: string;
   save: (label: string, group: string, whole: boolean) => void; close: () => void;
 }) {
-  const [label, setLabel] = useState(tab.label || '');
+  const example = usePracticeFields();
+  const [label, setLabel] = useState(tab.label || example.label || '');
   const [group, setGroup] = useState(tab.group || '');
   const [whole, setWhole] = useState(false);
   const groups = groupNames(tabs);
@@ -71,10 +73,11 @@ export function ConversationGroups({ server, conversations, groups, save, close 
   save: (names: string[], group: string) => void; close: () => void;
 }) {
   const [checked, setChecked] = useState(new Set<string>());
-  const [group, setGroup] = useState('');
+  const example = usePracticeFields();
+  const [group, setGroup] = useState(example.group || '');
   const selected = conversations.filter(item => checked.has(item.name));
   const all = selected.length === conversations.length;
-  const changed = selected.some(item => (item.group || '') !== group.trim());
+  const changed = (!example.group || selected.length >= 2) && selected.some(item => (item.group || '') !== group.trim());
   return <Dialog className="conversation-groups" title="对话分组" close={close} focusInput={false}>
     <form onSubmit={event => {
       event.preventDefault();

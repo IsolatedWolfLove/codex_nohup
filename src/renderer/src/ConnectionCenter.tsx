@@ -1,4 +1,5 @@
 import { Dialog } from './TerminalTools';
+import { usePracticeFields } from './guide/fields';
 import { AppearanceSettings, ThemePicker } from './Appearance';
 import { trackLight } from './button-effects';
 import { PendingConnections, type ConnectionOutcome, type PendingConnection } from './PendingConnections';
@@ -146,7 +147,9 @@ function HostPlaceholder({ loading, configError, busy, onReload, hosts, firstHos
 export function ConnectionCenter(props: Props) {
   const [appearance, showAppearance] = useState(false);
   const { hosts, busy, loading, onReload, message, onBack, onHost, onAdd, onEdit, connectedAliases, pending = [] } = props;
-  const [query, setQuery] = useState('');
+  const example = usePracticeFields();
+  const [typed, setQuery] = useState<string>();
+  const query = typed ?? (example.hostSearch && hosts.some(h => h.alias === example.alias) ? example.hostSearch : '');
   const [grid, setGrid] = useState(() => {
     try { return localStorage.getItem(viewKey) !== 'list'; } catch { return true; }
   });

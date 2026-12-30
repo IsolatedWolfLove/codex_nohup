@@ -2,6 +2,8 @@ import type { AIPhase, RemoteFile } from '../../../shared/contracts';
 
 export const home = '/home/demo';
 export const attachment = home + '/uploads/report.txt';
+export const question = '请检查这份报告';
+export const monitorCommand = './monitor.sh';
 export const dev = 'dev-server';
 export const web = 'web-server';
 const buildLog = '14:25:11 compiling assets\n14:25:12 ERROR: missing script "buld"\n14:25:13 build failed';
@@ -88,7 +90,8 @@ export class Shell {
   tick(now = Date.now()) {
     if (this.phase === 'running' && now >= this.waitingAt) {
       this.phase = 'waiting';
-      return this.append('读取 reports/notes.txt？[y/n]\n') + this.prompt;
+      this.line = 'y';
+      return this.append('读取 reports/notes.txt？[y/n]\n') + this.prompt + this.line;
     }
     if (!this.job) return '';
     const { stream, start } = this.job;
@@ -139,7 +142,7 @@ export class Shell {
         if (args.includes('-f') && file.endsWith('access.log')) { this.start('requests'); return ''; }
         return this.files.read(file).trimEnd().split('\n').slice(-10).join('\n');
       case 'ps': return '  PID TTY      CMD\n 2790 pts/1    bash\n 3012 pts/1    ps';
-      case './monitor.sh':
+      case monitorCommand:
         this.start('monitor'); this.action('sampling'); return '';
       case 'npm':
         if (command === 'npm run build') { this.action('built'); return 'Build completed · 100%'; }

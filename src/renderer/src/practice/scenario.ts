@@ -2,7 +2,7 @@ import type { ConnectInput, PortForwardInput } from '../../../shared/contracts';
 import { workspaceKey, type SavedTab } from '../workspace';
 import { singlePane, type PaneView } from '../panes';
 import { defaultShortcuts, shortcutStorageKey } from '../mobile-shortcuts';
-import { Files, Shell, attachment, dev, home, web } from './shell';
+import { Files, Shell, attachment, dev, home, monitorCommand, question, web } from './shell';
 
 // Never hydrate a practice workspace from the device. Restarting a lesson
 // creates a fresh store and reconstitutes only the sample state for its step.
@@ -19,8 +19,33 @@ export const hostInput = (alias: string): ConnectInput =>
   ({ connectionId: alias, alias, host: alias, port: 22, username: 'demo', authMethod: 'auto' });
 export const rule: PortForwardInput = { direction: 'local', listenHost: '127.0.0.1', listenPort: 8080, targetHost: '127.0.0.1', targetPort: 80 };
 
+export const sampleKey = '/example/demo_ed25519';
+const command = 'ssh demo@' + dev;
+const layout = '构建与日志';
+const label = '构建';
+
+// Defaults, never submissions. Components initialize their normal editable
+// state once so a re-render or a change in orientation preserves edits.
+export function exampleFields(chapter: number) {
+  switch (chapter) {
+    case 1: return { command, alias: dev, hostSearch: 'dev' };
+    case 3: return { label, group: '项目', sessionSearch: 'project' };
+    case 4: return { layout };
+    case 7: return { correct: (value: string) => value.replace('npm run buld', 'npm run build') };
+    case 8: return { question };
+    case 9: return { edit: (value: string) => value.replace('Status: pending', 'Status: reviewed') };
+    case 11: return { command, key: sampleKey, draft: 'pwd\nls' };
+    case 12: return { shortcut: { text: 'ls reports', enter: true } };
+    default: return {};
+  }
+}
+
 export function scenario(chapter: number, step: string, vertical: boolean, action: (value: string) => void) {
   const storage = new MemoryStorage();
+  // A tap can submit a prefilled line even with the software keyboard closed.
+  if ([2, 6, 8].includes(chapter)) storage.setItem(shortcutStorageKey, JSON.stringify([
+    { ...defaultShortcuts[0], id: 'enter', label: '回车', key: 'Enter' }, ...defaultShortcuts,
+  ]));
   const at = (...ids: string[]) => ids.includes(step);
   const files = new Map([[dev, new Files()], [web, new Files()]]);
   const sessions = new Map<string, Map<string, Shell>>([[dev, new Map()], [web, new Map()]]);
@@ -44,12 +69,13 @@ export function scenario(chapter: number, step: string, vertical: boolean, actio
       if (!at('reconnect')) servers.add(dev);
       if (at('new', 'create')) break;
       const shell = open(dev, 'nohop-work', at('reconnect', 'attach'));
-      if (!at('monitor')) shell.start('monitor', Date.now() - 8000);
+      if (at('monitor')) shell.line = monitorCommand;
+      else shell.start('monitor', Date.now() - 8000);
       break;
     }
     case 3:
       open(dev, 'project-build'); open(dev, 'project-api'); open(dev, 'project-test', true);
-      if (!at('rename', 'label')) tabs[0].label = '构建';
+      if (!at('rename', 'label')) tabs[0].label = label;
       break;
     case 4: {
       open(dev, 'build').start('build', Date.now() - 8000);
@@ -57,7 +83,7 @@ export function scenario(chapter: number, step: string, vertical: boolean, actio
       view = { root: { axis: vertical ? 'rows' : 'columns', children: tabs.map(({ key }, id) => ({ key, id })),
         sizes: at('resize') ? [1, 1] : [6, 4] }, focus: 0 };
       if (at('close', 'remove', 'restore')) {
-        storage.setItem('nohop.layouts.v1', JSON.stringify([{ name: '构建与日志', at: Date.now(),
+        storage.setItem('nohop.layouts.v1', JSON.stringify([{ name: layout, at: Date.now(),
           saved: { servers: [...servers].map(hostInput), tabs, view, active: 'build', selected: dev } }]));
       }
       if (at('restore')) view = singlePane('build');
@@ -69,9 +95,11 @@ export function scenario(chapter: number, step: string, vertical: boolean, actio
     case 6: {
       const shell = open(dev, 'codex');
       storage.setItem('nohop.ai.settings.v1', JSON.stringify({ background: false }));
-      if (!at('codex')) {
+      if (at('codex')) shell.line = 'codex';
+      else {
         shell.seedCodex(true);
         if (at('feed', 'records', 'review')) shell.phase = 'done';
+        else shell.line = 'y';
       }
       break;
     }
@@ -79,7 +107,7 @@ export function scenario(chapter: number, step: string, vertical: boolean, actio
     case 8: {
       const shell = open(dev, 'codex');
       shell.seedCodex();
-      if (at('send')) { shell.files.save(attachment, 'Build 24'); shell.line = "'" + attachment + "' "; }
+      if (at('send')) { shell.files.save(attachment, 'Build 24'); shell.line = "'" + attachment + "' " + question; }
       break;
     }
     case 9: {

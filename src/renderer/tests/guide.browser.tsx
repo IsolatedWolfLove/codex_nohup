@@ -47,7 +47,22 @@ export async function runGuideTests() {
     localStorage.clear();
     render();
     await click('.guide-welcome', '开始模拟练习');
-    await practice('save');
+    const first = await practice('save');
+    (await wait('[data-guide=add]', first)).click();
+    const form = await wait('.host-form', first);
+    const value = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value;
+    check(value('command') === 'ssh demo@dev-server' && value('alias') === 'dev-server',
+      'Practice must prefill both editable fields without saving');
+    const shell = mount.querySelector<HTMLElement>('.practice-shell')!;
+    const frame = shell.querySelector('iframe')!;
+    const tip = shell.querySelector<HTMLElement>('.guide-tip')!;
+    const header = shell.querySelector<HTMLElement>('.practice-header')!;
+    check(getComputedStyle(tip).position === 'absolute' && frame.offsetWidth === shell.clientWidth &&
+      Math.abs(frame.offsetHeight + header.offsetHeight - shell.clientHeight) <= 1, 'Tip must float over a full-size practice area');
+    (await wait('button[value=save]', form)).click();
+    const savedHost = await practice('search');
+    const search = await wait('.search-field input[value="dev"]', savedHost);
+    check((search as HTMLInputElement).value === 'dev', 'Saved host should be filtered without typing');
     await click('.guide-tip', '跳过本节');
     const doc = await practice('new');
     (await wait('[data-guide=new]:enabled', doc)).click();
@@ -75,6 +90,8 @@ export async function runGuideTests() {
     check(!mount.querySelector('iframe'), 'Live steps must use the current document');
     await click('[data-guide=add]');
     await wait('dialog[open] .guide-real .guide-tip');
+    check(['command', 'alias'].every(name => mount.querySelector<HTMLInputElement>(`.host-form input[name="${name}"]`)?.value === ''),
+      'Live forms must never inherit the practice examples');
     await click('.guide-real .guide-tip', '暂时退出');
     check(!connections && !disconnections, 'Showing live guidance should never trigger a connection');
 
@@ -98,7 +115,7 @@ export async function runGuideTests() {
     await new Promise(done => requestAnimationFrame(done));
     check(!mount.querySelector('iframe'), 'Exiting practice must unload the simulation');
     check(terminal.isConnected && connections === 1 && !disconnections, 'Original terminal must stay mounted and connected');
-    return ['Guide welcome, skip confirmation, resume, back, restart and existing workspace isolation'];
+    return ['Guide floating tips, practice-only autofill, skip, resume, back, restart and workspace isolation'];
   } finally {
     root.unmount(); mount.remove(); parent.dispose();
     window.runtime = runtime;

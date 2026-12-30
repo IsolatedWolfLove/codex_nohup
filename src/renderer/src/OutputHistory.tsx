@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { Dialog } from './TerminalTools';
 import { guideAction } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import { afterRow, canRun, indexOutput } from './output-index';
 import './output-history.css';
 
@@ -22,6 +23,7 @@ export function OutputHistory({ text, title, cards, copy, jump, run, live, dismi
   const [showCards, view] = useState(cards);
   const [page, setPage] = useState(0);
   const [draft, edit] = useState<string>();
+  const { correct } = usePracticeFields();
   const [notice, report] = useState('');
   const time = lines[row].slice(0, 100).match(/\b\d\d?:\d\d:\d\d\b/)?.[0];
   const start = Math.max(0, row - 16);
@@ -96,7 +98,8 @@ export function OutputHistory({ text, title, cards, copy, jump, run, live, dismi
             <button onClick={() => locate(n)}>原文</button>
             <button onClick={() => copyText(command)}>复制命令</button>
             <button disabled={!output} onClick={() => copyText(output)}>复制输出</button>
-            {run && <button data-guide="reuse" disabled={!canRun(command)} onClick={() => edit(command)}>重新执行</button>}
+            {run && <button data-guide="reuse" disabled={!canRun(command)}
+              onClick={() => edit(correct ? correct(command) : command)}>重新执行</button>}
           </div></article>;
         })}
       </div>

@@ -1,7 +1,7 @@
 import type { DesktopApi } from '../../../shared/desktop-api';
 import type { ConnectionProgress, CredentialRequest, DownloadProgress, PortForward, SSHHost, TerminalEvent } from '../../../shared/contracts';
-import { scenario, hostInput } from './scenario';
-import { attachment, dev, home, Shell, web, pathOf } from './shell';
+import { scenario, hostInput, sampleKey } from './scenario';
+import { attachment, dev, home, monitorCommand, Shell, web, pathOf } from './shell';
 
 function channel<T>() {
   const listeners = new Set<(value: T) => void>();
@@ -17,7 +17,7 @@ function channel<T>() {
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const noop = async () => {};
 const unavailable = async (): Promise<never> => { throw Error('此操作未包含在模拟练习中。'); };
-const key = { name: 'demo_ed25519', path: '/example/demo_ed25519', algorithm: 'ED25519',
+const key = { name: 'demo_ed25519', path: sampleKey, algorithm: 'ED25519',
   publicKey: '示例公钥 · 不可用于认证', fingerprint: 'SHA256:DEMO-dev-2841', encrypted: false, isDefault: false };
 const host = (alias: string): SSHHost => ({ alias, host: alias, port: 22, user: 'demo' });
 const scroll = async () => ({ rows: 24, lines: 0, position: 0 });
@@ -149,6 +149,7 @@ export function createPractice(chapter: number, step: string, vertical: boolean,
         if (existingOnly) throw Error('模拟会话不存在');
         shell = new Shell(host, files.get(host)!, action);
         shell.cwd = shell.files.list(cwd || home).path;
+        if (chapter === 2) shell.line = monitorCommand;
         list.set(name, shell);
       }
       const terminalId = 'practice-' + ++serial;

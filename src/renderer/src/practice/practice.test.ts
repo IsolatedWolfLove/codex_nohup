@@ -3,8 +3,8 @@ import { chapter, titles } from '../guide/chapters';
 import { guideKey, readProgress, savePosition, skipAll } from '../guide/progress';
 import { workspaceKey } from '../workspace';
 import { createPractice } from './adapter';
-import { hostInput, MemoryStorage, rule } from './scenario';
-import { dev, Files, home, Shell, web } from './shell';
+import { exampleFields, hostInput, MemoryStorage, rule } from './scenario';
+import { attachment, dev, Files, home, Shell, web } from './shell';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -56,6 +56,44 @@ describe('guide progress', () => {
 });
 
 describe('isolated practice environment', () => {
+  it('leaves suggested commands and answers editable until Enter, including after resume', async () => {
+    vi.useFakeTimers();
+    const action = vi.fn();
+    const demo = createPractice(6, 'codex', false, action);
+    const { api } = demo;
+    await api.connect(hostInput(dev));
+    const { terminalId } = await api.openSession({ name: 'codex', connectionId: dev, existingOnly: true });
+    await api.readyTerminalView(terminalId, 'view');
+    const output = () => api.terminalSnapshot(terminalId, true);
+    expect(await output()).toMatch(/\$ codex$/);
+    expect(action).not.toHaveBeenCalled();
+    await api.writeTerminal(terminalId, '\r');
+    vi.advanceTimersByTime(2000);
+    expect(await output()).toMatch(/codex › y$/);
+    expect(action).not.toHaveBeenCalledWith('answered');
+    await api.writeTerminal(terminalId, '\x7fn\r');
+    expect(await output()).toContain('已拒绝读取');
+    expect(action).toHaveBeenCalledWith('answered');
+    demo.dispose();
+    for (const [id, step, suffix] of [[6, 'confirm', 'codex › y'], [8, 'send', "'" + attachment + "' 请检查这份报告"]] as const) {
+      const resumed = createPractice(id, step, true, vi.fn());
+      await resumed.api.connect(hostInput(dev));
+      const view = await resumed.api.openSession({ name: 'codex', connectionId: dev, existingOnly: true });
+      expect((await resumed.api.terminalSnapshot(view.terminalId, true)).endsWith(suffix)).toBe(true);
+      resumed.dispose();
+    }
+  });
+
+  it('provides only the examples for the current practice chapter', () => {
+    expect(exampleFields(0)).toEqual({});
+    expect(exampleFields(3)).toMatchObject({ label: '构建', group: '项目', sessionSearch: 'project' });
+    expect(exampleFields(4).layout).toBe('构建与日志');
+    expect(exampleFields(7).correct?.('npm run buld')).toBe('npm run build');
+    expect(exampleFields(9).edit?.('Status: pending')).toBe('Status: reviewed');
+    expect(exampleFields(11)).toMatchObject({ key: '/example/demo_ed25519', draft: 'pwd\nls' });
+    expect(exampleFields(12).shortcut).toEqual({ text: 'ls reports', enter: true });
+  });
+
   it('replays every two-second sample missed during disconnection with the same PID', async () => {
     vi.useFakeTimers({ now: new Date(2026, 0, 1, 14, 32, 1) });
     const action = vi.fn();
@@ -70,7 +108,9 @@ describe('isolated practice environment', () => {
       return terminalId;
     };
     const first = await open(false);
-    await api.writeTerminal(first, './monitor.sh\r');
+    expect(await api.terminalSnapshot(first, true)).toMatch(/\$ \.\/monitor\.sh$/);
+    expect(action).not.toHaveBeenCalledWith('sampling');
+    await api.writeTerminal(first, '\r');
     vi.advanceTimersByTime(4000);
     expect(data.join('')).toContain('PID 2841    14:32:05');
     await api.disconnect(dev);

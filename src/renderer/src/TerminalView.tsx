@@ -231,7 +231,7 @@ export function TerminalView({
     graphics.current?.(renderer);
     scrolling.current?.visibilityChanged();
     if (active) fit.current?.();
-    if (focused) terminal.current?.focus();
+    if (focused && !(practicing && mobile)) terminal.current?.focus();
   }, [active, focused, renderer, item.id, viewRevision]);
   return <div className={`terminal-host ${active ? 'active' : ''}${scrollState.lines ? ' has-history' : ''}`} onPointerDown={onFocus} onFocusCapture={onFocus}>
     <div ref={surface} className="terminal-surface" id={'drop-' + item.id} data-file-drop-target={item.ended || practicing ? undefined : true}

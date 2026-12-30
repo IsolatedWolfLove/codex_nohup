@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, Check, Columns2, Eye, EyeOff, Layers, LayoutGrid, Network, Plus, Rows2, SquareTerminal, Trash2 } from 'lucide-react';
 import { Dialog } from './TerminalTools';
 import { guideAction } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import { trackLight } from './button-effects';
 import type { OpenTerminal, ServerConnection, useWorkspace } from './use-workspace';
 import { activityLabel, type Activity } from './activity';
@@ -127,7 +128,8 @@ function Overview(props: Props) {
 
 function Layouts(props: Props) {
   const [entries, setEntries] = useState(readPresets);
-  const [name, rename] = useState('');
+  const { layout } = usePracticeFields();
+  const [name, rename] = useState(entries.length ? '' : layout ?? '');
   const [error, report] = useState('');
   const [removing, remove] = useState<string>();
   function persist(next: Preset[]) {

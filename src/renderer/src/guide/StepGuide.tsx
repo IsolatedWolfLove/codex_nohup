@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronUp, MousePointer2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical, MousePointer2 } from 'lucide-react';
 import { actionEvent, mobile } from './events';
 import { chapter, numberOf, type Step } from './chapters';
 import type { Position } from './progress';
@@ -16,9 +16,10 @@ interface Props {
   exit(): void;
 }
 type Target = {
-  box: CSSProperties;
-  left: boolean;
-  top: boolean;
+  box: { left: number; top: number; width: number; height: number };
+  surface: boolean;
+  shortcut: boolean;
+  form: boolean;
   vertical: boolean;
   route: string;
 };
@@ -50,7 +51,7 @@ function locate(doc: Document, step: Step, position: Position) {
           if (submit) return { el: submit, route: '' };
         }
       }
-      return { el, route: i === step.path.length - 1 || el.matches('.transfer-item, .island-toggle, .composer textarea') ? '' : '请先打开高亮的入口。' };
+      return { el, route: i === step.path.length - 1 || el.matches('.transfer-item, .island-toggle, .composer textarea, .conversation-summary button') ? '' : '请先打开高亮的入口。' };
     }
   }
   if (modal) {
@@ -116,7 +117,8 @@ function useTarget(step: Step, props: Props) {
       const origin = frame?.closest('dialog')?.getBoundingClientRect();
       const box = { left: x - (origin?.left ?? 0) - 3, top: y - (origin?.top ?? 0) - 3, width: width + 6, height: height + 6 };
       const surface = el.matches('.terminal-surface,.text-editor');
-      const value = { box, route, left: !surface && x + width / 2 > innerWidth / 2, top: !surface && y + height / 2 > (visualViewport?.height || innerHeight) / 2,
+      const value = { box, route, surface, shortcut: !!el.closest('.mobile-keys'),
+        form: !!el.closest('form, .composer, .shortcuts-modal, .credential-modal, .file-preview-modal, [aria-label="核对历史命令"]'),
         vertical: el.getAttribute('aria-orientation') === 'horizontal' || el.classList.contains('wheel-hub') };
       const key = JSON.stringify(value);
       if (key !== previous) { previous = key; update(value); }
@@ -124,20 +126,22 @@ function useTarget(step: Step, props: Props) {
     const schedule = () => { if (!pending) pending = requestAnimationFrame(measure); };
     const observer = new MutationObserver(schedule);
     observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open','disabled','hidden','class','aria-expanded','aria-valuenow'] });
-    const sizes = new ResizeObserver(schedule);
+    // Rotation and the IME can move the same control outside a scrollable
+    // dialog. Recheck its visibility even when the element didn't change.
+    const refit = () => { last = undefined; schedule(); };
+    const sizes = new ResizeObserver(refit);
     sizes.observe(doc.documentElement);
     if (frame) sizes.observe(frame);
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
     const selector = step.path.at(-1)!;
     doc.addEventListener('click', event => {
-      if (!step.action && !step.check && step.input === undefined && (event.target as Element)?.closest?.(selector)) advance();
+      if (!step.action && !step.check && !step.input && (event.target as Element)?.closest?.(selector)) advance();
     }, options);
     doc.addEventListener('input', event => {
       schedule();
       const input = event.target as HTMLInputElement;
-      if (step.input !== undefined && input.matches(selector) && input.value.trim() &&
-        input.value.trim().toLowerCase().includes(step.input)) advance();
+      if (step.input && input.matches(selector) && input.value.trim()) advance();
     }, options);
     doc.addEventListener(actionEvent, event => {
       if (step.action && (event as CustomEvent).detail === step.action) advance();
@@ -150,14 +154,69 @@ function useTarget(step: Step, props: Props) {
     doc.addEventListener('scroll', schedule, options);
     doc.addEventListener('transitionend', schedule, options);
     doc.addEventListener('animationend', schedule, options);
-    window.addEventListener('resize', schedule, options);
-    window.visualViewport?.addEventListener('resize', schedule, options);
+    window.addEventListener('resize', refit, options);
+    window.visualViewport?.addEventListener('resize', refit, options);
     measure();
     return () => {
       observer.disconnect(); sizes.disconnect(); controller.abort(); cancelAnimationFrame(pending);
     };
   }, [frame, position.id, position.index, position.real]);
   return { target, layer };
+}
+
+// The card and spotlight share coordinates in the parent layer. Moving the
+// card must never resize the iframe or change the terminal's row/column count.
+function useFloatingTip(target?: Target, layer?: HTMLElement) {
+  const ref = useRef<HTMLElement>(null);
+  const drag = useRef<{ id: number; x: number; y: number }>(undefined);
+  function position(manual?: { left: number; top: number }) {
+    const card = ref.current;
+    const parent = card?.parentElement;
+    if (!card || !parent) return;
+    const gap = parent.clientWidth < 900 ? 10 : 16;
+    const top = (parent.querySelector<HTMLElement>('.practice-header')?.offsetHeight || 0) + gap;
+    const bottom = parent.clientHeight - gap;
+    const right = parent.clientWidth - card.offsetWidth - gap;
+    const box = target?.box;
+    // In landscape, keep the left-aligned values visible for review.
+    const leftSide = box && !target.form && !target.surface && box.left + box.width / 2 > parent.clientWidth / 2;
+    const left = manual?.left ?? (leftSide ? gap : right);
+    const above = box && !target.surface && box.top + box.height / 2 > (top + bottom) / 2;
+    const overlaps = box && left < box.left + box.width + gap && left + card.offsetWidth > box.left - gap;
+    let limit = bottom - top;
+    if (box && overlaps && !target.surface) {
+      const room = above ? box.top - gap - top : bottom - box.top - box.height - gap;
+      if (room >= 80) limit = room;
+    }
+    card.style.maxHeight = Math.max(44, limit) + 'px';
+    // A shortcut at the bottom leaves the first lines of output above it.
+    const y = target?.shortcut ? target.box.top - gap - card.offsetHeight
+      : above ? top : bottom - card.offsetHeight;
+    card.style.left = Math.max(gap, Math.min(right, left)) + 'px';
+    card.style.top = Math.max(top, Math.min(bottom - card.offsetHeight, manual?.top ?? y)) + 'px';
+  }
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    const observer = new ResizeObserver(() => position());
+    observer.observe(card);
+    observer.observe(card.parentElement!);
+    position();
+    return () => observer.disconnect();
+  }, [target, layer]);
+  return { ref, handle: {
+    onPointerDown(event: PointerEvent<HTMLDivElement>) {
+      if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return;
+      const card = ref.current!;
+      drag.current = { id: event.pointerId, x: event.clientX - card.offsetLeft, y: event.clientY - card.offsetTop };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove(event: PointerEvent<HTMLDivElement>) {
+      const start = drag.current;
+      if (start?.id === event.pointerId) position({ left: event.clientX - start.x, top: event.clientY - start.y });
+    },
+    onLostPointerCapture() { drag.current = undefined; },
+  } };
 }
 
 // A real modal makes the rest of its document inert. Put the guide inside
@@ -183,14 +242,16 @@ export function StepGuide(props: Props) {
   const phone = mobile || id > 10;
   const external = real && !mobile && id > 10;
   const shown = !external && target;
+  const tip = useFloatingTip(shown || undefined, layer);
   const ui = <>
     {shown && <div aria-hidden className={'guide-spot' + (phone ? ' touch' : '') +
       (step.drag && !shown.route ? ' drag' + (shown.vertical ? ' vertical' : '') : '')} style={shown.box}>
       <i>{!phone && <MousePointer2 size={22} fill="currentColor"/>}</i>
     </div>}
-    <section className={'guide-tip' + (shown && shown.left ? ' left' : '') + (shown && shown.top ? ' top' : '') + (compact ? ' compact' : '')}
+    <section ref={tip.ref} className={'guide-tip' + (compact ? ' compact' : '')}
       aria-label="操作引导" data-step={step.id} data-chapter={id}>
-      <div className="guide-count">
+      <div className="guide-count" title="拖动提示卡" {...tip.handle}>
+        <GripVertical size={15} aria-hidden/>
         <strong>{real && '真实环境 · '}{numberOf(id)}　{lesson.title}</strong>
         <span>{index + 1} / {lesson.steps.length}</span>
         <button aria-label={compact ? '展开提示' : '收起提示'} aria-expanded={!compact} onClick={() => collapse(!compact)}>
@@ -199,7 +260,7 @@ export function StepGuide(props: Props) {
       {!compact && <>
         <div aria-live="polite">
           <h3>{step.title}</h3>
-          <p>{external ? '请在 Android 设备上操作。' : shown && shown.route}{step.hint}</p>
+          <p>{external ? '请在 Android 设备上操作。' + step.hint : (shown && shown.route) || step.hint}</p>
         </div>
         {step.check === 'pid' ? <div className="guide-quiz">
           {[2814, 2841, 2481].map(pid => <button key={pid} onClick={() => pid === 2841 ? props.next() : retry(true)}>{pid}</button>)}
@@ -207,7 +268,8 @@ export function StepGuide(props: Props) {
         </div> : step.check === 'loss' ? <button className="secondary" disabled={!target || !!target.route} onClick={() => {
           frame?.contentDocument?.dispatchEvent(new Event('nohop:practice-loss')); props.next();
         }}>模拟断线</button> : (step.check || real) &&
-          <button className="secondary" onClick={props.next}>{step.check || '已在设备上完成'}</button>}
+          <button className="secondary" disabled={!real && step.id === 'search' && (!shown || !!shown.route)}
+            onClick={props.next}>{step.check || '已在设备上完成'}</button>}
         <nav aria-label="引导控制">
           <button disabled={!index} onClick={props.back}>上一步</button>
           <button onClick={props.restart}>重新学习</button>

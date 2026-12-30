@@ -4,6 +4,7 @@ import { desktop } from './desktop-api';
 import { errorMessage } from './error-message';
 import { pasteAttachments, quotePaths } from './terminal-attachments';
 import { guideAction } from './guide/events';
+import { usePracticeFields } from './guide/fields';
 import type { OpenTerminal } from './use-workspace';
 
 // A picker or a clipboard upload may finish after a tab was replaced.
@@ -15,6 +16,7 @@ export function useTerminalAttachments(
   reset: () => void,
 ) {
   const activeRef = useRef(active);
+  const { question } = usePracticeFields();
   activeRef.current = active;
   const uploading = useRef<string | null>(null);
   const [imageProgress, setImageProgress] = useState('');
@@ -68,9 +70,9 @@ export function useTerminalAttachments(
     const instance = terminal.current;
     if (!instance || !activeRef.current) throw Error('原终端已关闭');
     reset();
-    pasteAttachments(paths, item.backend, text => instance.paste(text));
+    pasteAttachments(paths, item.backend, text => instance.paste(text + (question || '')));
     guideAction('inserted');
-    setImageNotice('已插入 ' + paths.length + ' 个文件路径，补充问题后按回车提交。');
+    if (!question) setImageNotice('已插入 ' + paths.length + ' 个文件路径，补充问题后按回车提交。');
     if (import.meta.env.MODE !== 'android') requestAnimationFrame(() => {
       if (terminal.current === instance && activeRef.current && !document.querySelector('dialog[open]')) instance.focus();
     });
