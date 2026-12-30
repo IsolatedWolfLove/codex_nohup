@@ -34,6 +34,7 @@ export async function runSessionNavigationTests() {
   const ai = (terminalId: string, phase: AIPhase) => flushSync(() => listeners.forEach(listener =>
     listener({ type: 'ai', terminalId, connectionId: terminalId.split(':')[0], tool: 'codex', phase })));
   const names = ['work', 'log'];
+  const jump = { key: 'J', code: 'KeyJ', shiftKey: true };
   const opened: string[] = [];
   try {
     window.runtime = { EventsOn: () => () => {} };
@@ -50,6 +51,7 @@ export async function runSessionNavigationTests() {
     };
     desktop.onTerminalEvent = listener => { listeners.add(listener); return () => listeners.delete(listener); };
     desktop.notifyTerminal = desktop.setTerminalBackground = desktop.closeTerminal = desktop.readyTerminalView = desktop.resizeTerminal = async () => {};
+    desktop.terminalDirectory = async () => '/tmp';
     desktop.getTerminalScrollState = async () => ({ lines: 0, position: 0, rows: 24 });
     keys.forEach(key => localStorage.removeItem(key));
     localStorage.setItem(workspaceKey, JSON.stringify({ servers, selected: 'first', active: 'first:work',
@@ -74,8 +76,18 @@ export async function runSessionNavigationTests() {
     if (shortcut({ isComposing: true }, window) || shortcut({ ctrlKey: false }, window)) {
       throw Error('The workspace intercepted ordinary Tab/IME');
     }
+    ai('first:work', 'waiting');
+    if (!find('.island-notice') || !find('.feed-bell b')) throw Error('Missing pending alert');
+    ai('first:work', 'running');
+    if (find('.island-notice, .island-waiting, .feed-bell b')) throw Error('Resumed prompt left stale toast or unread count');
     ai('first:work', 'waiting'); ai('first:log', 'waiting'); ai('second:work', 'waiting');
     if (find('.island-waiting')?.textContent !== '3 个等待确认') throw Error('Count all waiting sessions across servers');
+    click('.feed-bell');
+    if (shortcut(jump, window) || !active()?.startsWith('second · work')) throw Error('AI jump escaped the notification dialog');
+    click('.feed-title button');
+    if (find('.feed-bell b, .island-notice, .feed-list .unread') || mount.querySelectorAll('.feed-list > button').length !== 4 ||
+        find('.island-waiting')?.textContent !== '3 个等待确认') throw Error('Mark all read cleared history or live prompts');
+    click('dialog [aria-label="关闭"]');
     for (const title of ['first · work', 'first · log', 'second · work', 'first · work']) {
       click('.island-waiting');
       if (!active()?.startsWith(title) || find('.live-island.expanded') || find('.island-waiting')?.textContent !== '3 个等待确认') {
@@ -83,12 +95,12 @@ export async function runSessionNavigationTests() {
       }
     }
     ai('first:log', 'running');
-    click('.island-waiting');
+    if (!shortcut(jump) || !shortcut({ ...jump, repeat: true })) throw Error('AI jump leaked into the terminal');
     if (!active()?.startsWith('second · work') || find('.island-waiting')?.textContent !== '2 个等待确认') {
       throw Error('Resumed sessions must leave the waiting queue');
     }
     ai('second:work', 'done'); ai('first:work', 'cancelled');
-    if (find('.island-waiting')) throw Error('Finished tasks retained an alert counter');
+    if (find('.island-waiting') || !shortcut(jump) || !active()?.startsWith('second · work')) throw Error('Empty AI queue changed focus or sent a line feed');
     shortcut();
     click('.terminal-tab.active [aria-label="标签命名与分组"]');
     if (shortcut() || !active()?.startsWith('first · work')) throw Error('A dialog must block tab switching');

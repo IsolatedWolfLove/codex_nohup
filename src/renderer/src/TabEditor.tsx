@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Folder, X } from 'lucide-react';
 import { Dialog } from './TerminalTools';
 import { usePracticeFields } from './guide/fields';
-import { WorkingBadge } from './ActivityPanel';
+import { StaleBadge, WorkingBadge } from './ActivityPanel';
 import { groupNames, type SavedTab } from './workspace';
 
 const colors = ['#76d9c8', '#c8acff', '#8fc4ff', '#f6bb7b', '#f49fae', '#b3db83'];
@@ -13,15 +13,17 @@ export function groupColor(name: string) {
   return `var(--group-${index}, ${colors[index]})`;
 }
 
-export function GroupButton({ name, count, collapsed, toggle, current, waiting, working = 0 }: {
-  name: string; count: number; collapsed: boolean; toggle: () => void; current?: string; waiting?: boolean; working?: number;
+export function GroupButton({ name, count, collapsed, toggle, current, waiting, working = 0, stale = 0 }: {
+  name: string; count: number; collapsed: boolean; toggle: () => void; current?: string; waiting?: boolean; working?: number; stale?: number;
 }) {
+  const staleLabel = stale ? stale + ' 个会话的 AI 状态待校准' : '';
   const workingLabel = working ? `${working} 个会话的 AI 正在工作` : '';
   return <button className="group-toggle" aria-current={current ? true : undefined} style={{ color: groupColor(name) }} aria-expanded={!collapsed} onClick={toggle}
     title={(collapsed ? '展开' : '收起') + '分组 · ' + name + (current ? ' · 当前会话 ' + current : '')}
-    aria-label={['分组 ' + name, waiting && '等待输入', workingLabel].filter(Boolean).join(' · ')}>
+    aria-label={['分组 ' + name, waiting && '等待输入', workingLabel, staleLabel].filter(Boolean).join(' · ')}>
     {collapsed ? <ChevronRight size={14}/> : <ChevronDown size={14}/>}<span className="group-name">{name}</span>
-    {workingLabel && <WorkingBadge label={workingLabel}/>}{waiting && <i title="等待输入"/>}<b>{count}</b>
+    {workingLabel && <WorkingBadge label={workingLabel}/>}{staleLabel && <StaleBadge label={staleLabel}/>}
+    {waiting && <i title="等待输入"/>}<b>{count}</b>
   </button>;
 }
 

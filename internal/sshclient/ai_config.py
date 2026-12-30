@@ -1,92 +1,8 @@
-# Run via python3 -I -c on the selected host. Only install/remove edit tool settings.
+# ai_checks.py is embedded first. Only install/remove edit tool settings.
 import base64
 import fcntl
-import hashlib
-import json
-import os
-from pathlib import Path
-import shutil
 import sys
 import tempfile
-
-home = Path.home()
-root = home / ".local/share/nohop-codex/hooks"
-configs = {
-    "codex": Path(os.getenv("CODEX_HOME") or home / ".codex") / "hooks.json",
-    "claude": Path(os.getenv("CLAUDE_CONFIG_DIR") or home / ".claude") / "settings.json",
-    "agy": home / ".gemini/config/hooks.json",
-}
-events = {
-    "codex": ["UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop", "Interrupt"],
-    "claude": ["UserPromptSubmit", "PermissionRequest", "Notification", "PostToolUse", "Stop", "StopFailure", "Interrupt"],
-    "agy": ["PreInvocation", "Stop"],
-}
-key = "nohop-codex-notifications"
-# Older clients check the first line before uninstalling a managed hook.
-marker = b"# Nohop Codex notification hook v1\n"
-shared = marker + b"# Shared Codex routing v5\n"
-# Released scripts in order, newest last. A marker alone doesn't establish
-# that the user hasn't edited the script. Unknown/newer versions are left alone.
-releases = (
-    "02d32a3a27d7afbc1275743fe1225055a434fae51cd90befbf409d1fea356993",
-    "29f9a252cc2d11bd6991ca93e6617e2d37c2c1f53b099514965e207505cfac68",
-    "a1467021975e1be8d3bb2b8779b571d2a92150efba6f8e1715ea74aea7d70b4d",
-    "80bc048bcf9f37a0ac1e9d57d492908ebf8aa77c037c0a159f2ea356812416b7",
-    "7c13c6a3fd2c2dd6c41ebb7d57f0ce914cb7af0b0b2e19bfd9531a2e6a74aac1",
-)
-
-
-def digest(content):
-    return hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
-
-
-def needs_update(tool, content):
-    normalized = content.replace(b"\r\n", b"\n")
-    return digest(content) in releases[:-1] or (
-        tool == "codex" and normalized.startswith(marker) and not normalized.startswith(shared))
-
-
-def command(tool):
-    return 'python3 -I "$HOME/.local/share/nohop-codex/hooks/' + tool + '.py" ' + tool
-
-
-def entry(tool):
-    return {"type": "command", "command": command(tool), "timeout": 4}
-
-
-def load(path):
-    if path.is_symlink() or not path.is_absolute():
-        raise ValueError("不自动修改符号链接或相对路径")
-    if not path.exists():
-        return {}, None
-    original = path.read_bytes()
-    value = json.loads(original)
-    if not isinstance(value, dict):
-        raise ValueError("配置必须是 JSON 对象")
-    return value, original
-
-
-def status(tool):
-    paths = os.pathsep.join([os.environ.get("PATH", ""), str(home / ".local/bin"),
-                             str(home / ".npm-global/bin"), str(home / ".bun/bin")])
-    item = {"tool": tool, "found": bool(shutil.which(tool, path=paths)), "enabled": False}
-    try:
-        cfg, _ = load(configs[tool])
-        if tool == "agy":
-            registered = key in cfg
-        else:
-            registered = any(h.get("command") == command(tool)
-                             for groups in cfg.get("hooks", {}).values() for group in groups
-                             for h in group.get("hooks", []))
-        item["enabled"] = registered
-        script = root / (tool + ".py")
-        if registered and not script.is_file():
-            item["error"] = "通知脚本缺失，请卸载后重新启用"
-        elif registered and not script.is_symlink():
-            item["updateAvailable"] = needs_update(tool, script.read_bytes())
-    except Exception:
-        item["error"] = "配置不可读或格式不受支持，已跳过"
-    return item
 
 
 def atomic(path, content, previous=None):
@@ -119,7 +35,7 @@ def sync_script(tool, content):
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
-        item = status(tool)
+        item = integration_status(tool)
         if not item["enabled"] or item.get("error") or script.is_symlink():
             return
         if tool == "agy" and load(configs[tool])[0].get(key) != {e: [entry(tool)] for e in events[tool]}:
@@ -177,25 +93,29 @@ def change(tool, install, upgrade):
     if install:
         atomic(script, base64.b64decode(sys.argv[3]))
     atomic(path, (json.dumps(cfg, ensure_ascii=False, indent=2) + "\n").encode())
-    if not install and script.exists():
-        script.unlink()
+    if not install:
+        for path in (script, root / ("status-" + tool + ".json"), root / ("fault-" + tool)):
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
 
 
 try:
     action, tool = sys.argv[1:3]
     if action in ("install", "remove"):
-        item = status(tool)
+        item = integration_status(tool)
         upgrade = action == "install" and item.get("updateAvailable")
         if item["enabled"] != (action == "install") or upgrade:
             change(tool, action == "install", upgrade)
-    items = [status(name) for name in configs]
+    items = [integration_status(name) for name in configs]
     if action == "sync":
         content = base64.b64decode(sys.argv[3], validate=True)
         for item in items:
             if item.get("updateAvailable"):
                 try:
                     sync_script(item["tool"], content)
-                    item.update(status(item["tool"]))
+                    updated = integration_status(item["tool"])
+                    item.clear()
+                    item.update(updated)
                 except Exception:
                     # Leave the previous script and its listener usable.
                     item["updateError"] = "通知脚本自动更新失败，请在工具集成中检查"

@@ -4,6 +4,9 @@ dialog.composer { width:min(94vw,510px); margin:auto auto 10px; padding:17px; }
 .composer textarea { resize:vertical; height:clamp(84px,calc(var(--app-height,100dvh)*.32),240px); }
 .composer pre { max-height:34vh; overflow:auto; user-select:text; }
 .composer small { color:var(--muted); }
+.composer-next { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; font-size:13px; }
+.composer-next small { display:block; font-size:12px; margin-top:3px; }
+.composer-next button { flex-shrink:0; color:var(--accent); }
 .composer footer { gap:6px; flex-wrap:wrap; margin-top:12px; }
 .composer footer .icon:first-child { margin-right:auto; }
 .template-style { display:flex; gap:18px; }

@@ -138,6 +138,7 @@ type connection struct {
 	sftpMu        sync.Mutex
 	aiMu          sync.Mutex
 	aiCancel      func()
+	aiTools       string
 	aiGeneration  uint64
 	sftp          *sftp.Client
 	resourceMu    sync.Mutex

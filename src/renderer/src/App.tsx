@@ -17,7 +17,7 @@ import { useUpdates } from './Updates';
 import { TerminalTab } from './TerminalTab';
 import { ActivityIcon, ActivityPanel } from './ActivityPanel';
 import { useActivity } from './use-activity';
-import { activityLabel } from './activity';
+import { activityKey, activityLabel, liveWait } from './activity';
 import { guideAction, mobile, practicing } from './guide/events';
 import { RemotePathInput } from './RemotePathInput';
 import { sessionDirectory } from './path-completion';
@@ -150,7 +150,8 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
       setFileServer(null); setForwardServer(null); setShowConnections(false);
       if (target === undefined || detached.has(item.key)) activate(item);
       else { showView(dropPane(view, item.key, target, splitAxis())); focusTerminal(); }
-    }, setMessage);
+      if (item.restoreError) void retryTab(item);
+    }, setMessage, (connectionId, name) => void open(name, false, focusedId, connectionId));
   const grouping = { collapsed: collapsedGroups, toggle: toggleGroup };
   const openByName = new Map(terminals.filter(t => t.connectionId === selected).map(t => [t.name, t]));
   const order = useSessionOrder(server?.input, sessions, setMessage);
@@ -158,7 +159,7 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
     const tab = openByName.get(session.name);
     return { ...session, group: selected ? groupFor(selected, session.name) : undefined,
       label: tab?.label ?? (selected ? labelFor(selected, session.name) : undefined),
-      waiting: !!tab && activity.signals[tab.id]?.phase === 'waiting' };
+      waiting: !!tab && liveWait(activity.signals[activityKey(tab)]) };
   });
   const [busy, setBusy] = useState(false);
   const directoryRequest = useRef(0);
@@ -340,7 +341,11 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
       if (dismiss) {
         event.preventDefault(); event.stopPropagation(); setSidebarOpen(false); focusTerminal(); return;
       }
-      if (event.code === 'KeyZ' && undo) void undoClose();
+      // Always consume the shortcut. A final press after the last prompt
+      // disappears must not reach the shell as Ctrl+J (line feed).
+      if (event.code === 'KeyJ') {
+        if (!event.repeat) activity.waiting?.next();
+      } else if (event.code === 'KeyZ' && undo) void undoClose();
       else if (event.code === 'KeyO') openStudio('tabs');
       else if (event.code === 'KeyT' && canCreate) startSession();
       else if (event.code === 'KeyP') { setSidebarOpen(false); setSwitching({}); }
@@ -365,18 +370,21 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
     }
   }, [focusedId, layout, panes.length]);
 
-  async function open(name: string, create = false, slot = focusedId) {
-    if (!connected || !selected) return;
-    const existing = terminals.find(t => t.name === name && t.connectionId === selected);
+  async function open(name: string, create = false, slot = focusedId, destination = selected) {
+    // A task may belong to a different host and have no open PTY yet.
+    const host = servers.find(s => s.input.connectionId === destination);
+    const info = host?.info;
+    if (!info || !destination || !isCurrentConnection(destination, info)) return;
+    const existing = terminals.find(t => t.name === name && t.connectionId === destination);
     if (existing && !(create && existing.restoreError)) {
       setCreating(undefined); activate(existing, slot);
       if (existing.restoreError) void retryTab(existing);
       return;
     }
-    const openingKey = JSON.stringify([selected, name]);
+    const openingKey = JSON.stringify([destination, name]);
     if (opening.current.has(openingKey)) return;
     opening.current.add(openingKey);
-    setSessionError(connected, undefined, '');
+    setSessionError(info, undefined, '');
     const entering = `正在进入 ${name}…`;
     setBusy(true); setMessage(entering);
     prepareTerminal();
@@ -384,20 +392,20 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
       let workingDirectory = create ? cwd.trim() : '';
       // Linux resolves home-relative paths in the login shell. The ConPTY
       // agent understands "~/" itself. No SFTP request gates session creation.
-      if (create && !server?.input.local) {
+      if (create && !host?.input.local) {
         workingDirectory = sessionDirectory(workingDirectory, '~');
-      } else if (server?.input.local && workingDirectory === '~') workingDirectory = '';
+      } else if (host?.input.local && workingDirectory === '~') workingDirectory = '';
       const grid = estimateGrid();
-      const result = await desktop.openSession({ connectionId: selected, name, cwd: workingDirectory, cols: grid?.cols, rows: grid?.rows, existingOnly: !create });
-      if (!isCurrentConnection(selected, connected)) {
+      const result = await desktop.openSession({ connectionId: destination, name, cwd: workingDirectory, cols: grid?.cols, rows: grid?.rows, existingOnly: !create });
+      if (!isCurrentConnection(destination, info)) {
         await desktop.closeTerminal(result.terminalId).catch(() => undefined);
         return;
       }
-      setSessionError(connected, undefined, '进入会话');
-      const group = create ? groupName(newGroup) : groupFor(selected, name);
-      if (create) forgetLabel(selected, result.sessionName);
-      const item = { key: existing?.key ?? crypto.randomUUID(), group, connectionId: selected, local: server?.input.local,
-        cwd: workingDirectory, id: result.terminalId, name: result.sessionName, label: labelFor(selected, result.sessionName),
+      setSessionError(info, undefined, '进入会话');
+      const group = create ? groupName(newGroup) : groupFor(destination, name);
+      if (create) forgetLabel(destination, result.sessionName);
+      const item = { key: existing?.key ?? crypto.randomUUID(), group, connectionId: destination, local: host?.input.local,
+        cwd: workingDirectory, id: result.terminalId, name: result.sessionName, label: labelFor(destination, result.sessionName),
         backend: result.backend, cols: grid?.cols, rows: grid?.rows };
       if (existing) {
         // Only an explicit creation may replace a vanished session.
@@ -413,7 +421,8 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
       guideAction('opened');
       window.setTimeout(() => void refresh(), 500);
     } catch (error) {
-      setSessionError(connected, errorMessage(error), '进入会话');
+      setSessionError(info, errorMessage(error), '进入会话');
+      if (destination !== selected) setMessage('无法进入 ' + name + ' · ' + errorMessage(error));
     } finally {
       opening.current.delete(openingKey);
       setMessage(current => current === entering ? '' : current);
@@ -514,7 +523,9 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
     focusTerminal();
   }
   const covered = !!(fileServer || forwardServer || showConnections);
-  const activeSignal = active && activity.signals[active.id];
+  const activeSignal = active && activity.signals[activityKey(active)];
+  const codexRun = !practicing && activeSignal?.tool === 'codex' && !activeSignal.stale && activeSignal.phase === 'running'
+    ? activeSignal : undefined;
   const sessionStatus = (server?.status ?? '') + (activeSignal ? ' · ' + activityLabel(activeSignal) : '');
   function showConnectionCenter() {
     setSidebarOpen(false); setMessage(''); setShowConnections(true);
@@ -570,9 +581,10 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
           return <Fragment key={name ? 'group:' + name : 'tab:' + items[0].key}>
             {name && <GroupButton name={name} count={items.length} collapsed={folded}
               current={folded && active?.group === name ? tabLabel(active) : undefined}
-              waiting={folded && items.some(t => activity.signals[t.id]?.phase === 'waiting')} toggle={() => toggleGroup(name)}/>}
+              stale={folded ? items.filter(t => activity.signals[activityKey(t)]?.stale).length : 0}
+              waiting={folded && items.some(t => liveWait(activity.signals[activityKey(t)]))} toggle={() => toggleGroup(name)}/>}
             {!folded && items.map(item => {
-              const state = activity.signals[item.id];
+              const state = activity.signals[activityKey(item)];
               const title = `${serverLabel(item.connectionId)} · ${tabDescription(item)}` + (state ? ' · ' + activityLabel(state) : '');
               const edit = () => setEditingTab(item.key);
               return <TerminalTab key={item.key} label={title} previewId={item.id} group={name} onEdit={edit} active={active?.key === item.key} enabled={!isAndroid && !!item.id && !item.ended && !item.parked} onDetach={() => void detach(item)}
@@ -580,7 +592,7 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
                 onCloseOthers={terminals.length > 1 ? () => { void closeOthers(item.key).then(refresh); focusTerminal(); } : undefined}
                 onKill={() => void kill(item.name, item.connectionId)}>
                 <button className="tab-select" aria-label={title} title={title} aria-current={active?.key === item.key} onClick={() => activate(item)} onDoubleClick={edit}>
-                  <ActivityIcon value={state} unread={activity.records.some(n => n.id === item.id && n.unread)}/>
+                  <ActivityIcon value={state} unread={activity.records.some(n => n.id === activityKey(item) && n.unread)}/>
                   <span><span className="tab-server">{serverLabel(item.connectionId)} · </span>
                     {name && <span className="tab-group-mobile">{name}</span>}{tabLabel(item)}{item.restoreError ? ' · 恢复失败' : item.parked && ' · 休眠'}</span>
                 </button>
@@ -623,10 +635,10 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
             const visible = !!pane && (layout !== 'single' || focused);
             const title = serverLabel(item.connectionId) + ' · ' + tabDescription(item);
             return <div key={item.key} style={pane && paneStyle(pane)} data-pane-id={pane?.id}
-              className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''} ${activity.signals[item.id]?.phase === 'waiting' ? 'ai-waiting' : ''}`}>
+              className={`terminal-pane ${visible ? 'visible' : ''} ${focused ? 'focused' : ''} ${liveWait(activity.signals[activityKey(item)]) ? 'ai-waiting' : ''}`}>
               {pane && layout !== 'single' && <div className="pane-title">
                 <button className="pane-name" title={title} onClick={() => activate(item)}>
-                  <span className="pane-server">{serverLabel(item.connectionId)} · </span>{tabLabel(item)}{activity.signals[item.id] && ' · ' + activityLabel(activity.signals[item.id])}
+                  <span className="pane-server">{serverLabel(item.connectionId)} · </span>{tabLabel(item)}{activity.signals[activityKey(item)] && ' · ' + activityLabel(activity.signals[activityKey(item)])}
                 </button>
                 <button title="更换此分屏的会话" aria-label={`更换分屏 ${panes.indexOf(pane) + 1} 的会话`} onClick={() => { selectTab(item.key); setSwitching({ slot: pane.id }); }}>
                   <ArrowLeftRight size={14}/>
@@ -636,7 +648,7 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
               </div>}
               {detached.has(item.key) ? <div className="terminal-empty"><h2>{tabLabel(item)}</h2><p>已在独立窗口中打开</p><button className="secondary" onClick={() => void detach(item)}>显示窗口</button></div>
                 : item.id && !item.parked ? <TerminalPane key={item.id} item={item} server={serverLabel(item.connectionId)} scope={copyScope(item.connectionId)} focused={focused && !covered} active={visible && !covered} renderer={renderer} lowLatency={lowLatency} fontSize={fontSize}
-                  predictionEnabled={predictionAllowed(item)} onToggleFocus={toggleZen}
+                  codexRun={focused ? codexRun : undefined} predictionEnabled={predictionAllowed(item)} onToggleFocus={toggleZen}
                   onRetry={() => void retryTab(item)} onFile={item.local || item.ended ? undefined : (path, download) => void terminalFile(item, path, download)} onFocus={() => selectTab(item.key)}/>
                   : <div className="terminal-empty">{item.restoreError ? <>
                     <h2>{tabLabel(item)}</h2><p role="alert">{item.restoreError}</p>
@@ -667,7 +679,8 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
         {remote && selected && <Latency id={selected}/>}
         <TransferButton queue={queue} open={showTransfers}/>
         <button className="icon zen-control" aria-label="专注模式" title="专注模式 · 双击终端空白处" disabled={!active} onClick={toggleZen}><Maximize size={14}/></button>
-        <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>
+        {codexRun ? <small title="Codex 工作中，输入文字后按 Tab 排队。具体行为以终端提示为准。">Tab 排到下一轮　Enter 追加到当前轮</small>
+          : <small title="按住 Shift 拖动选字">拖动选择　复制 Ctrl+Shift+C　粘贴 Ctrl+Shift+V</small>}
         {!practicing && updates.button}
       </div>
     </section>
@@ -705,6 +718,7 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
       </form>
     </Dialog>}
     {switching && <SessionSwitcher grouping={grouping} commands={switching.slot !== undefined ? undefined : [
+      ...(activity.waiting ? [{ name: '前往下一个等待确认的 AI 会话', run: activity.waiting.next }] : []),
       { name: '左右分屏', run: () => setLayout('columns') },
       { name: '上下分屏', run: () => setLayout('rows') },
       ...(layout === 'single' ? [] : [{ name: '减少分屏', run: () => removePane(focusedId) }]),

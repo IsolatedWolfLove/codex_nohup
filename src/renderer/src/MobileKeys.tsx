@@ -1,6 +1,7 @@
 import { haptic } from './feedback';
 import { guideAction } from './guide/events';
-import { useEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ComposerProps } from './Composer';
 import { createPortal } from 'react-dom';
 import { Disc3, Settings2, TextCursorInput } from 'lucide-react';
 import { deferred } from './Deferred';
@@ -20,8 +21,9 @@ function ShortcutSettings({ keys, close }: { keys: MobileShortcut[]; close: () =
   </Dialog>;
 }
 
-export function MobileKeys({ send, paste, copy, children, draft, target, submit }: {
-  draft: RefObject<string>; target: string; submit: (value: string, enter: boolean) => boolean; send: (data: string) => void; paste: () => void; copy: () => void; children?: ReactNode }) {
+export function MobileKeys({ send, paste, copy, children, draft, target, submit, codexRun }: Omit<ComposerProps, 'dismiss'> & {
+  send: (data: string) => void; paste: () => void; copy: () => void; children?: ReactNode;
+}) {
   const [keys, setKeys] = useState(readShortcuts);
   const [composing, compose] = useState(false);
   const dock = useRef<{ id: number; key: number; x: number; y: number; moved: boolean; selecting: boolean; scroll: number; timer: number }>(undefined);
@@ -104,7 +106,7 @@ export function MobileKeys({ send, paste, copy, children, draft, target, submit 
       <button onPointerDown={event => event.preventDefault()} onClick={copy}>复制选区</button>
       <button aria-label="自定义快捷键" onClick={() => setEditing(true)}><Settings2 size={16}/>设置</button>
     </div>
-    {composing && createPortal(<Composer draft={draft} target={target} submit={submit} dismiss={() => compose(false)}/>, document.body)}
+    {composing && createPortal(<Composer draft={draft} target={target} submit={submit} codexRun={codexRun} dismiss={() => compose(false)}/>, document.body)}
     {editing && createPortal(<ShortcutSettings keys={keys} close={() => setEditing(false)}/>, document.body)}
     {wheel !== undefined && createPortal(<Wheel keys={keys} send={send} pointer={wheel} dismiss={() => showWheel(undefined)}/>, document.body)}
   </>;

@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Bell, RefreshCw } from 'lucide-react';
+import { Bell, CircleAlert, CircleCheck, CloudOff, RefreshCw } from 'lucide-react';
 import type { AIIntegration, AITool } from '../../shared/contracts';
-import { activityLabel, toolNames, type Activity, type Preferences } from './activity';
-import { monitorKey, type useActivity } from './use-activity';
+import { activityLabel, activityTime, toolNames, type Activity, type Preferences } from './activity';
+import type { useActivity } from './use-activity';
+import { hookIssues } from './use-ai-monitor';
 import { Dialog } from './TerminalTools';
 import type { OpenTerminal, ServerConnection } from './use-workspace';
-import { desktop } from './desktop-api';
 
 export function ActivityIcon({ value, unread }: { value?: Activity; unread?: boolean }) {
-  return <i className={'ai-indicator ' + (value?.phase ?? 'idle') + (unread ? ' unread' : '')}
+  return <i className={'ai-indicator ' + (value?.stale ? 'stale' : value?.phase ?? 'idle') + (unread ? ' unread' : '')}
     aria-label={value ? activityLabel(value) : '空闲'} title={value ? activityLabel(value) : '空闲'}/>;
+}
+
+export function StaleBadge({ label }: { label: string }) {
+  return <span className="ai-stale" role="img" aria-label={label} title={label}>
+    <CloudOff size={15}/><span>待校准</span>
+  </span>;
 }
 
 export function WorkingBadge({ label }: { label: string }) {
@@ -27,20 +33,17 @@ export function WorkingBadge({ label }: { label: string }) {
 
 type Feed = ReturnType<typeof useActivity>;
 
-function Integrations({ server, active }: { server: ServerConnection; active?: OpenTerminal }) {
+function Integrations({ server, active, feed }: { server: ServerConnection; active?: OpenTerminal; feed: Feed }) {
   const [items, setItems] = useState<AIIntegration[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const health = feed.health[server.input.connectionId];
   async function run(action: 'probe' | 'install' | 'remove' | 'test', tool: AITool | '' = '') {
     if (!server.info || busy) return;
     setBusy(true); setMessage('');
     try {
-      const result = await desktop.configureAI(server.input.connectionId, action, tool, active?.name ?? '');
+      const result = await feed.configure(server, action, tool, active?.name ?? '');
       setItems(result);
-      try {
-        if (result.some(item => item.enabled)) localStorage.setItem(monitorKey(server), '1');
-        else localStorage.removeItem(monitorKey(server));
-      } catch { setMessage('重连后请手动重新检测'); }
       if (action === 'install') setMessage(items.some(item => item.tool === tool && item.updateAvailable)
         ? '已备份并更新通知脚本。请在终端发送一条消息，完成后查看通知记录。'
         : '已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
@@ -55,10 +58,15 @@ function Integrations({ server, active }: { server: ServerConnection; active?: O
       {server.info?.platform === 'linux' && <button className="icon" title="重新检测" aria-label="重新检测" disabled={busy} onClick={() => void run('probe')}><RefreshCw size={15} className={busy ? 'spin' : ''}/></button>}
     </div>
     {server.info?.platform === 'linux' ? <>
-      <p>启用会备份并更新此主机当前用户的工具配置，需要 Python 3。重连时会自动备份并更新已启用且未经修改的旧版通知脚本。卸载保留备份及其他规则。</p>
+      {health && <div className={'hook-health' + (health.problem ? ' problem' : '')} role="status">
+        {health.problem ? <CircleAlert size={16}/> : <CircleCheck size={16}/>}
+        <div><strong>{health.problem ? 'Hook 需要关注' : 'Hook 监听正常'}</strong>
+          <small>{health.problem || '脚本和规则检查通过'} · {activityTime(health.checkedAt)}</small></div>
+      </div>}
+      <p>启用会备份并更新此账号的工具配置，需要 Python 3。重连时自动更新未经修改的已知旧版。每个工具在主机保留近 7 天最多 100 条结束记录，不保存对话内容。卸载会清除对应记录，保留配置备份。</p>
       {!items.length && busy && <p>正在检测…</p>}
-      {items.map(({ tool, found, enabled, error, updateAvailable }) => <div className="integration" key={tool}>
-        <div><strong>{toolNames[tool]}</strong><small>{error || (updateAvailable ? '有新版通知脚本，更新前将备份原文件' : enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
+      {items.map(({ tool, found, enabled, error, updateAvailable, issue }) => <div className="integration" key={tool}>
+        <div><strong>{toolNames[tool]}</strong><small>{error || (updateAvailable ? '有新版通知脚本，更新前将备份原文件' : issue ? hookIssues[issue] : enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
         {updateAvailable && <button className="primary" title="仅备份并更新 Nohop 通知脚本，保留工具配置和标题" disabled={busy} onClick={() => void run('install', tool)}>更新脚本</button>}
         {enabled && <button className="secondary" title="从当前主机发送测试事件" disabled={busy || !active?.id || !!error} onClick={() => void run('test', tool)}>测试</button>}
         <button className={enabled ? 'secondary' : 'primary'} disabled={busy || (!!error && !enabled)} onClick={() => void run(enabled ? 'remove' : 'install', tool)}>{enabled ? '卸载' : '启用'}</button>
@@ -75,24 +83,32 @@ export function ActivityPanel({ feed, server, active, onReturn }: {
   const [visible, setVisible] = useState(false);
   const [page, setPage] = useState<'integrations' | 'settings' | 'records'>('integrations');
   const unread = feed.records.filter(n => n.unread).length;
+  const issues = Object.values(feed.health).filter(item => item.problem);
+  const offline = feed.records.filter(n => n.offline && n.unread).length;
   const close = () => { setVisible(false); onReturn(); };
   const { prefs, change } = feed;
   const muted = active ? prefs.muted.includes(active.key) : false;
   return <>
     <button className="feed-bell" aria-label="AI 工具集成与通知" title="AI 工具集成与通知" onClick={() => {
       setPage(unread ? 'records' : 'integrations'); setVisible(true);
-    }}><Bell size={16}/><small>通知</small>{unread > 0 && <b>{unread}</b>}</button>
+    }}><Bell size={16}/><small>通知</small>{unread > 0 && <b>{unread}</b>}
+      {issues.length > 0 && <i className="hook-warning" title={issues.map(item => item.server + ' · ' + item.problem).join('\n')}/>}
+    </button>
     {visible && <Dialog title="AI 工具集成与通知" close={close}>
       <div className="feed-tabs">
         {([['integrations','工具集成'],['records','通知记录'],['settings','提醒设置']] as const).map(([id,name]) =>
           <button key={id} data-guide={id} aria-pressed={page === id} onClick={() => setPage(id)}>{name}</button>)}
       </div>
-      {page === 'integrations' && server && <Integrations key={server.input.connectionId} server={server} active={active}/>}
+      {page === 'integrations' && server && <Integrations key={server.info?.instanceId ?? server.input.connectionId} server={server} active={active} feed={feed}/>}
       {page === 'records' && <div className="feed-list">
-        <div className="feed-title"><small>本次运行最近 50 条</small><button className="secondary" disabled={!feed.records.length} onClick={feed.clear}>清空</button></div>
+        <div className="feed-title"><small>{offline ? offline + ' 条离线补报未读' : '本次运行最近 300 条'}</small>
+          <button className="secondary" disabled={!unread} onClick={feed.readAll}>全部已读</button>
+          <button className="secondary" disabled={!feed.records.length} onClick={feed.clear}>清空</button>
+        </div>
         {!feed.records.length && <p>暂无通知</p>}
         {feed.records.map((n,i) => <button className={n.unread ? 'unread' : ''} key={i} onClick={() => { close(); feed.open(n.id); }}>
-          <time>{new Date(n.at).toLocaleTimeString()}</time><strong>{n.title}</strong><small>{n.body}</small>
+          <time dateTime={new Date(n.at).toISOString()}>{activityTime(n.at)}</time><strong>{n.title}</strong>
+          <small>{n.offline && <span className="offline-label">离线补报</span>}{n.body}</small>
         </button>)}
       </div>}
       {page === 'settings' && <div className="settings alerts">

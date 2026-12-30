@@ -1,5 +1,5 @@
 # Nohop Codex notification hook v1
-# Shared Codex routing v5
+# Shared Codex routing v6
 # Only bounded status metadata leaves this process. Never log stdin or return a decision.
 import fcntl
 import glob
@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -69,12 +70,15 @@ def codex_panes():
         yield pane, name, path, busy, waiting
 
 
-def send(paths, sessions, tool, phase, binding=None, observed=None):
+def send(paths, sessions, tool, phase, binding=None, observed=None, records=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
         sender.setblocking(False)
         for path in paths:
             try:
-                if binding and path.startswith("watch-v2-"):
+                if records and path.startswith("watch-v2-live-t-state-"):
+                    for record in records:
+                        sender.sendto(json.dumps(record, ensure_ascii=False).encode(), path)
+                elif binding and path.startswith("watch-v2-"):
                     sender.sendto(binding, path)
                 else:
                     # Older listeners blindly relay plain events over SSH.
@@ -91,6 +95,126 @@ def send(paths, sessions, tool, phase, binding=None, observed=None):
                         sender.sendto(json.dumps(event).encode(), path)
             except OSError:
                 pass
+
+
+def read_state(tool):
+    # Atomic replacement lets every device read the same snapshot, without
+    # consuming another device's notifications or locking out a writer.
+    try:
+        fd = os.open("status-" + tool + ".json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}, []
+    with os.fdopen(fd, "rb") as f:
+        data = json.loads(f.read(512 * 1024))
+    cutoff = int(time.time() * 1000) - 7 * 86400000
+    active, results = data["active"], data["results"]
+    if len(active) > 128 or len(results) > 100:
+        raise ValueError("invalid state size")
+    for name, row in active.items():
+        if name != row["sessionName"] or row["phase"] not in ("running", "waiting", "background"):
+            raise ValueError("invalid active state")
+    for row in results:
+        if row["phase"] not in ("done", "failed", "cancelled"):
+            raise ValueError("invalid result")
+    for row in [*active.values(), *results]:
+        if (row["tool"] != tool or not isinstance(row["at"], int) or not isinstance(row["sessionName"], str)
+                or len(row["sessionName"].encode()) > 256 or len(bytes.fromhex(row["eventId"])) != 16):
+            raise ValueError("invalid hook metadata")
+    active = {name: row for name, row in active.items() if row["at"] >= cutoff}
+    results = [row for row in results if row["at"] >= cutoff]
+    return active, results
+
+
+def write_state(tool, active, results):
+    while len(active) > 128:
+        del active[next(iter(active))]
+    with tempfile.NamedTemporaryFile(dir=".", delete=False) as f:
+        try:
+            f.write(json.dumps({"active": active, "results": results[-100:]}, ensure_ascii=False).encode())
+            f.flush()
+            os.replace(f.name, "status-" + tool + ".json")
+        finally:
+            if os.path.exists(f.name):
+                os.unlink(f.name)
+
+
+def shared_sessions(active, token, submit, panes):
+    # The listener may be gone when Stop arrives. Keep only a thread digest
+    # on active sessions, never the thread ID, cwd, title or tool payload.
+    previous = {name for name, row in active.items() if row.get("thread") == token}
+    if previous and not submit:
+        return previous
+    candidates = {name for _, name, same_dir, _ in panes if same_dir} or {row[1] for row in panes}
+    # Don't reserve candidates forever after a lost Stop or a reboot.
+    other = {name for name, row in active.items() if row.get("thread") != token
+             and 0 <= time.monotonic() - row["sample"] < 600}
+    available = candidates - other or candidates
+    return available & {name for _, name, _, busy in panes if busy} or available
+
+
+def remember(tool, phase, sessions, submit=False, shared=None, observed=None):
+    # Serialize the small read-modify-write across simultaneous CLI hooks.
+    # Never wait on a busy disk lock for the duration of the CLI timeout.
+    directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        deadline = time.monotonic() + 0.2
+        while True:
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        active, results = read_state(tool)
+        if shared:
+            sessions = shared_sessions(active, *shared)
+        now = int(time.time() * 1000)
+        records = []
+        for name in sorted(sessions)[:128]:
+            if not name or len(name.encode()) > 256 or any(ord(c) < 32 for c in name):
+                continue
+            old = active.get(name, {})
+            if observed is not None:
+                # Only clear the turn which owned this spinner. Inactivity
+                # does not create a completion or overwrite an explicit Stop.
+                if old and old["sample"] <= observed[name]:
+                    del active[name]
+                continue
+            active.pop(name, None)
+            row = {"sessionName": name, "tool": tool, "phase": phase, "at": now,
+                   "eventId": os.urandom(16).hex()}
+            if not submit and 0 < old.get("start", 0) <= now:
+                row["start"] = old["start"]
+            elif phase == "running":
+                row["start"] = now
+            records.append(row)
+            if phase in ("running", "waiting", "background"):
+                active[name] = dict(row, sample=time.monotonic())
+                if shared:
+                    active[name]["thread"] = shared[0]
+            else:
+                results.append(row)
+        write_state(tool, active, results)
+        return records
+    finally:
+        os.close(directory)
+
+
+def health(tool, problem=None):
+    # The marker is deliberately content-free apart from a fixed error code.
+    if tool not in ("codex", "claude", "agy"):
+        return
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "fault-" + tool)
+    try:
+        if problem:
+            with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as f:
+                f.write(problem.encode())
+            os.replace(f.name, path)
+        elif os.path.isfile(path):
+            os.unlink(path)
+    except OSError:
+        pass
 
 
 def watch_prompts():
@@ -138,6 +262,11 @@ def watch_prompts():
         idle_samples = {name: idle_samples.get(name, 0) + 1 for name in observed.keys() - active}
         stopped = {name for name, count in idle_samples.items() if count >= 4}
         if stopped:
+            if os.path.isfile("status-codex.json"):
+                try:
+                    remember("codex", "idle", stopped, observed=observed)
+                except Exception:
+                    health("codex", "storage")
             send(paths, stopped, "codex", "idle", observed=observed)
             for name in stopped:
                 del observed[name]
@@ -180,41 +309,54 @@ def main():
     if tool == "--watch-prompts":
         watch_prompts()
         return
-    paths = glob.glob("watch-*.sock")
-    if not paths:
+    if tool not in ("codex", "claude", "agy"):
         return
-    binding = None
+    paths = glob.glob("watch-*.sock")
     if len(sys.argv) == 3:
-        sessions, phase = {sys.argv[2]}, "test"
-    else:
-        data = json.load(sys.stdin)
-        phase = state(tool, data)
-        if (tool == "codex" and not data.get("agent_id") and not os.environ.get("STY")
-                and (phase == "running" or data.get("hook_event_name") == "PermissionRequest")):
-            try:
-                start_prompt_watch()
-            except OSError:
-                # A host without advisory locks can still deliver hook events.
-                pass
-        if not phase:
-            return
-        session = session_name()
-        if session:
-            sessions = {session}
-        elif tool == "codex" and data.get("session_id"):
+        send(paths, {sys.argv[2]}, tool, "test")
+        return
+    data = json.load(sys.stdin)
+    phase = state(tool, data)
+    if (paths and tool == "codex" and not data.get("agent_id") and not os.environ.get("STY")
+            and (phase == "running" or data.get("hook_event_name") == "PermissionRequest")):
+        try:
+            start_prompt_watch()
+        except OSError:
+            # A host without advisory locks can still deliver hook events.
+            pass
+    if not phase:
+        return
+    binding = shared = None
+    submit = data.get("hook_event_name") == "UserPromptSubmit"
+    session = session_name()
+    if session:
+        sessions = {session}
+    elif tool == "codex" and data.get("session_id"):
+        try:
             panes = [[pane, name, path == data.get("cwd"), busy]
                      for pane, name, path, busy, _ in codex_panes()]
-            if not panes:
-                return
-            token = hashlib.sha256(data["session_id"].encode()).hexdigest()
-            submit = data.get("hook_event_name") == "UserPromptSubmit"
-            binding = json.dumps([token, phase, submit, panes]).encode()
-            # Older clients on the same host can only receive plain status events.
-            candidates = [row for row in panes if row[2]] or panes
-            sessions = {row[1] for row in candidates if row[3]} or {row[1] for row in candidates}
-        else:
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            # A CLI started outside tmux is normal. A bound Stop can still
+            # be routed from disk if the last pane exited before its hook.
+            panes = []
+        if not panes and (submit or not os.path.isfile("status-codex.json")):
             return
-    send(paths, sessions, tool, phase, binding)
+        token = hashlib.sha256(data["session_id"].encode()).hexdigest()
+        shared = (token, submit, panes)
+        binding = json.dumps([token, phase, submit, panes]).encode()
+        # Older clients on the same host can only receive plain status events.
+        candidates = [row for row in panes if row[2]] or panes
+        sessions = {row[1] for row in candidates if row[3]} or {row[1] for row in candidates}
+    else:
+        return
+    records = None
+    try:
+        records = remember(tool, phase, sessions, submit, shared)
+        health(tool)
+    except Exception:
+        health(tool, "storage")
+    # A new listener may have bound its socket during the disk update.
+    send(glob.glob("watch-*.sock"), sessions, tool, phase, binding, records=records)
 
 
 if __name__ == "__main__":
@@ -222,4 +364,5 @@ if __name__ == "__main__":
         main()
     except Exception:
         # A closed terminal or old CLI payload must not interrupt the agent.
-        pass
+        if len(sys.argv) > 1:
+            health(sys.argv[1], "runtime")

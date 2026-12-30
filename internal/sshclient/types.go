@@ -64,8 +64,31 @@ type TerminalOpened struct {
 	Backend     string `json:"backend"`
 }
 
+// AIStatus is the allowlist for a retained event. Times are Unix milliseconds
+// from the same host as the hook.
+type AIStatus struct {
+	SessionName string `json:"sessionName"`
+	Tool        string `json:"tool"`
+	Phase       string `json:"phase"`
+	EventID     string `json:"eventId"`
+	At          int64  `json:"at"`
+	Start       int64  `json:"start,omitempty"`
+}
+
+// Keep the additional fields off the high-frequency terminal data path.
+type AIUpdate struct {
+	InstanceID  string            `json:"instanceId,omitempty"`
+	SessionName string            `json:"sessionName,omitempty"`
+	EventID     string            `json:"eventId,omitempty"`
+	At          int64             `json:"at,omitempty"`
+	Start       int64             `json:"start,omitempty"`
+	Snapshot    []AIStatus        `json:"snapshot,omitempty"`
+	Health      map[string]string `json:"health,omitempty"`
+}
+
 // Data is base64 encoded so byte boundaries never corrupt UTF-8 terminal output.
 type TerminalEvent struct {
+	*AIUpdate
 	View         string `json:"view,omitempty"`
 	Through      uint64 `json:"through,omitempty"`
 	MoreReplay   bool   `json:"moreReplay,omitempty"`

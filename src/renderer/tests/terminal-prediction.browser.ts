@@ -8,6 +8,8 @@ import { runCopyTests } from './terminal-copy.browser';
 import { runAttachmentTests } from './terminal-attachments.browser';
 import { runConnectionTests } from './connections.browser';
 import { runActivityTests } from './activity.browser';
+import { runAIRecoveryTests } from './ai-recovery.browser';
+import { runComposerTests } from './composer.browser';
 import { runGuideTests } from './guide.browser';
 import { runTerminalThroughput } from './terminal-throughput.browser';
 
@@ -18,6 +20,8 @@ function check(value: unknown, message: string): asserts value { if (!value) thr
 window.runPredictionTests = async () => {
   const surface = document.querySelector<HTMLElement>('#term')!;
   const scenarios = await runActivityTests();
+  scenarios.push(...await runAIRecoveryTests());
+  scenarios.push(...await runComposerTests());
   scenarios.push(...await runCopyTests(surface));
   scenarios.push(...await runAttachmentTests());
   scenarios.push(...await runConnectionTests());

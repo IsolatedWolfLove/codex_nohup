@@ -431,6 +431,7 @@ export async function runConnectionTests() {
       'Close other tabs from a background tab, expire hidden tabs and disable the timeout in settings',
       'Ctrl+Tab toggles recent sessions across hosts without consuming IME, repeats or dialog shortcuts',
       'Cycle through live AI prompts from the island and remove resolved prompts',
+      'Jump by keyboard, retire resolved prompts, and mark all read without losing live waits',
       'Search and reopen a labelled session after restart without renaming the remote session',
       'Recover the first free default name after a remote exit and preserve manual edits during the check',
       'Shared theme preference and system appearance', 'Independent surface and button preferences, accessible connection effects',

@@ -31,11 +31,12 @@ export async function runActivityTests() {
   const send = (terminalId: string, phase: AIPhase | 'idle', tool: AITool = 'codex') => flushSync(() => emit({
     type: 'ai', tool, phase, terminalId, connectionId: tabs.find(tab => tab.id === terminalId)!.connectionId,
   }));
-  function Sidebar({ folded = false }: { folded?: boolean }) {
+  function Sidebar({ folded = false, reconnecting = false }: { folded?: boolean; reconnecting?: boolean }) {
     const [name, open] = useState('work');
-    const feed = useActivity(servers, tabs, 'dev-' + name, noop, noop);
+    const connections = reconnecting ? [{ ...servers[0], info: null }, servers[1]] : servers;
+    const feed = useActivity(connections, tabs, 'dev-' + name, noop, noop);
     return <><ActivityPanel feed={feed} server={servers[0]} active={tabs[0]} onReturn={noop}/>
-      <WorkspaceSidebar servers={servers} sessions={sessions} terminals={tabs} highlights={feed.highlights} signals={feed.signals}
+      <WorkspaceSidebar servers={connections} sessions={sessions} terminals={tabs} highlights={feed.highlights} signals={feed.signals}
       grouping={{ collapsed: folded ? ['jobs'] : [], toggle: noop, edit: noop }}
       selected="dev" activeName={name} refreshing={false} inert={false} canCreate selectServer={noop} close={noop}
       onConnect={noop} disconnect={noop} retry={noop} refresh={noop} create={noop} open={open} kill={noop}/></>;
@@ -143,7 +144,9 @@ export async function runActivityTests() {
     if (find('.session-card.selected .session-highlight')) throw Error('Reading the session should clear its border');
     send('other-work', 'running');
     flushSync(() => emit({ type: 'disconnected', connectionId: 'other', terminalId: '' }));
-    if (find('.server-row .session-highlight, .server-row .ai-working')) throw Error('Disconnecting should clear server activity');
+    if (find('.server-row .session-highlight, .server-row .ai-working') || !find('.server-row .ai-stale')) {
+      throw Error('Disconnecting should preserve a muted badge and retire live alerts');
+    }
     tabs = tabs.map(tab => tab.id === 'dev-work' ? { ...tab, parked: true } : tab);
     flushSync(() => root.render(<Sidebar/>));
     send('dev-work', 'running');
@@ -160,7 +163,19 @@ export async function runActivityTests() {
     flushSync(() => root.render(<Sidebar/>));
     await frame();
     if (actions.join(',') !== 'dev/sync/') throw Error('Sync only integrations enabled on this device');
-    return ['AI notifications survive sleep and reconnect, enabled hosts sync managed hooks',
+    for (const connectionId of ['dev', 'dev', 'other']) {
+      flushSync(() => emit({ type: 'ai-offline', connectionId, terminalId: '' }));
+    }
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    if (actions.join(',') !== 'dev/sync/,dev/probe/') throw Error('Retry only the enabled listener once');
+    send('resumed', 'running');
+    flushSync(() => root.render(<Sidebar reconnecting/>));
+    await frame();
+    if (!find('.session-card .ai-stale') || find('.session-card .ai-working') || !find('.hook-warning')) {
+      throw Error('A manual reconnect must invalidate a badge even without a disconnect event');
+    }
+    return ['Manual reconnect retains grey badges when the old transport closes silently',
+      'AI notifications survive sleep and reconnect, enabled hosts sync managed hooks',
       'AI sidebar highlights across servers, running, waiting, completion, reading and disconnect',
       'AI working badges on sessions, folded groups and other servers with motion preferences',
       'Three-second active flash and persistent background notification animation',

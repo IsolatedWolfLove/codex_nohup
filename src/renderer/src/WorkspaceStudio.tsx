@@ -5,7 +5,7 @@ import { guideAction } from './guide/events';
 import { usePracticeFields } from './guide/fields';
 import { trackLight } from './button-effects';
 import type { OpenTerminal, ServerConnection, useWorkspace } from './use-workspace';
-import { activityLabel, type Activity } from './activity';
+import { activityKey, activityLabel, type Activity } from './activity';
 import { leaves, type PaneView } from './panes';
 import { tabLabel } from './workspace';
 import { mergePreset, readPresets, snapshot, writePresets, type Preset } from './workspace-presets';
@@ -56,7 +56,7 @@ function SessionCard({ tab, host, signal, hidden, selected, disabled, choose, pa
   const warning = !hidden && /\b(error|failed|exception|fatal)\b|报错|失败/i.test(preview);
   const state = signal ? activityLabel(signal) : tab.restoreError ? '恢复失败' : !tab.id ? '恢复中'
     : tab.parked ? '休眠' : disabled ? '独立窗口' : warning ? '检测到错误' : progress || '已连接';
-  const tone = signal?.phase ?? (warning || tab.restoreError ? 'failed' : progress ? 'running' : 'idle');
+  const tone = signal?.stale ? 'idle' : signal?.phase ?? (warning || tab.restoreError ? 'failed' : progress ? 'running' : 'idle');
   return <button className={'studio-card' + (over ? ' over' : '')} draggable={!disabled} aria-pressed={selected}
     data-tone={tone} onPointerMove={trackLight} onClick={choose} onDragStart={e => {
       e.dataTransfer.setData('application/x-nohop-tab', tab.key); e.dataTransfer.effectAllowed = 'move';
@@ -84,7 +84,7 @@ function Overview(props: Props) {
   const [axis, setAxis] = useState<'columns' | 'rows'>(() => window.innerWidth < 720 ? 'rows' : 'columns');
   const [choosing, setChoosing] = useState(false);
   const [attention, filter] = useState(false);
-  const filtered = attention ? terminals.filter(t => t.restoreError || ['attention','failed','waiting'].includes(signals[t.id]?.phase)) : terminals;
+  const filtered = attention ? terminals.filter(t => t.restoreError || ['attention','failed','waiting'].includes(signals[activityKey(t)]?.phase)) : terminals;
   const [first, pick] = useState<string>();
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(filtered.length / 8));
@@ -112,7 +112,7 @@ function Overview(props: Props) {
     {attention && !filtered.length && <p>目前没有需要处理的会话。</p>}
     <div className="studio-grid">{filtered.slice(offset, offset + 8).map(tab =>
       <SessionCard key={tab.key} tab={tab} host={servers.find(s => s.input.connectionId === tab.connectionId)}
-        signal={signals[tab.id]} hidden={hidden} selected={first === tab.key} disabled={detached.has(tab.key)}
+        signal={signals[activityKey(tab)]} hidden={hidden} selected={first === tab.key} disabled={detached.has(tab.key)}
         pair={a => pair(a, tab.key)} choose={() => {
           if (!choosing) { visit(tab); if (!detached.has(tab.key)) revealSession(); }
           else if (!detached.has(tab.key)) {

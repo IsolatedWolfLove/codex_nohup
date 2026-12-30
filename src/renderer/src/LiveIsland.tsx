@@ -10,6 +10,7 @@ import { useLatency } from './latency';
 import { inProgress, transferName, type TransferQueue } from './transfers';
 import type { ConnectionOutcome, PendingConnection } from './PendingConnections';
 import type { useActivity } from './use-activity';
+import { IslandAI } from './IslandAI';
 
 const loadStats = () => import('./IslandStats').then(m => m.IslandStats);
 function Stats({ id }: { id: string }) {
@@ -168,7 +169,7 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
           <ChevronDown className="island-arrow" size={14}/>
         </button>
         {waiting && !(expanded && current) && <button type="button" className="island-waiting"
-          title="前往下一个等待确认或输入的 AI 会话" aria-label={waiting.count + ' 个等待确认，前往下一个 AI 会话'}
+          title="前往下一个等待确认或输入的 AI 会话 (Ctrl+Shift+J)" aria-keyshortcuts="Control+Shift+J" aria-label={waiting.count + ' 个等待确认，前往下一个 AI 会话'}
           onClick={() => { close(); waiting.next(); }}>
           <span>{waiting.count} 个等待确认</span><ChevronDown size={13}/>
         </button>}
@@ -188,7 +189,9 @@ export function LiveIsland({ pending, outcome, summary, expandedSummary, autoExp
 export function WorkspaceIsland({ pending, outcome, server, serverId, session, panes, message, online, queue, transfers, activity, switchSession, connect, overview, focus, files, monitor, logs, recoveredAt, failed }: {
   pending: PendingConnection[]; outcome?: ConnectionOutcome; server: string; serverId?: string; session?: string; panes: number;
   files?: () => void; monitor?: () => void; logs?: () => void; recoveredAt?: number; failed?: boolean;
-  message: string; online: boolean; queue: TransferQueue; transfers: () => void; activity: Pick<ReturnType<typeof useActivity>, 'toast' | 'open'> & Pick<Props, 'waiting'>;
+  message: string; online: boolean; queue: TransferQueue; transfers: () => void;
+  activity: { toast?: { id: string; title: string; body: string } } & Pick<ReturnType<typeof useActivity>, 'open'> &
+    Partial<Pick<ReturnType<typeof useActivity>, 'tasks' | 'health' | 'retry' | 'waiting'>>;
   switchSession: () => void; connect: () => void; overview?: () => void; focus?: () => void;
 }) {
   const [confirmed, confirm] = useState(false);
@@ -210,6 +213,12 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
   const rate = speed > 0 ? bytes(speed) + '/s' : '';
   const fileSpeed = progress?.bytesPerSecond ? bytes(progress.bytesPerSecond) + '/s' : '';
   const { toast } = activity;
+  const ai = activity.tasks ?? [];
+  const health = Object.values(activity.health ?? {});
+  const offline = ai.filter(t => t.offline && t.unread).length;
+  const problems = health.filter(item => item.problem).length;
+  const working = ai.filter(t => !t.event.stale && (t.event.phase === 'running' || t.event.phase === 'background')).length;
+  const aiDetail = offline ? offline + ' 条离线补报' : problems ? problems + ' 台 Hook 异常' : working ? working + ' 个工作中' : '';
   const transferLabel = running.length > 1 ? running.length + ' 项传输' : task?.state === 'cancelling' ? '正在停止'
     : task?.state === 'saving' ? '正在保存' : progress?.stage === 'packing' ? '打包中' : task?.kind === 'upload' ? '上传中' : '下载中';
   const stats = [panes > 1 && panes + ' 分屏', ms !== undefined && ms + ' ms'].filter(Boolean).join(' · ');
@@ -219,7 +228,8 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
       detail: running.length === 1 && percent !== undefined ? percent + '%' : rate, tone: 'transfer',
       percent: running.length === 1 ? percent : undefined }
     : confirmed && online && !failed ? { ...workspace, icon: Check, detail: '已连接 · 恢复成功', tone: 'success' }
-    : { ...workspace, detail: message === '已连接' && stats ? stats : message, tone: failed ? 'error' : online ? 'online' : 'alert' };
+    : { ...workspace, detail: online && !failed && aiDetail ? aiDetail : message === '已连接' && stats ? stats : message,
+      tone: failed ? 'error' : online && !problems ? 'online' : 'alert' };
   return <LiveIsland pending={pending} outcome={outcome} summary={summary} waiting={activity.waiting}
     dropAlert={toast ? slot => activity.open(toast.id, slot) : undefined}
     expandedSummary={{ ...workspace, detail: session ? server : undefined, tone: summary.tone }}>
@@ -228,6 +238,7 @@ export function WorkspaceIsland({ pending, outcome, server, serverId, session, p
         <Bell size={16}/><span>{toast.title} · {toast.body}</span><b>前往</b>
       </button>}
       <div className="island-info"><Wifi size={14}/><span>{message}</span>{stats && <b>{stats}</b>}</div>
+      {expanded && <IslandAI tasks={ai} health={health} open={id => { close(); activity.open(id); }} retry={activity.retry}/>}
       {expanded && monitor && serverId && <Stats key={serverId} id={serverId}/>}
       {task && <button className="island-file" onClick={() => { close(); transfers(); }}>
         <span>{transferLabel} · {transferName(task)}</span><b>{[fileSpeed, percent !== undefined && percent + '%'].filter(Boolean).join(' · ')}</b>

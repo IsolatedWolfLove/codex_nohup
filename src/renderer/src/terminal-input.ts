@@ -1,5 +1,16 @@
 import type { Terminal } from '@xterm/xterm';
 
+export type DraftAction = 'fill' | 'send' | 'queue';
+
+export function pasteDraft(terminal: Terminal, text: string, action: DraftAction) {
+  // Only queue an explicitly confirmed paste. Without bracketed paste, a
+  // newline in the draft could submit the current input before Tab arrives.
+  if (action === 'queue' && (!terminal.modes.bracketedPasteMode || terminal.options.ignoreBracketedPasteMode)) return false;
+  terminal.paste(text);
+  if (action !== 'fill') terminal.input(action === 'queue' ? '\t' : '\r', true);
+  return true;
+}
+
 // xterm 6 schedules a textarea diff for each Process key (229) and another
 // read at compositionend. Overlapping reads can send the same suffix twice.
 // Let the browser edit the textarea, but give each IME edit one sender.

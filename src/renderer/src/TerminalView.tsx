@@ -6,6 +6,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { TerminalEvent, TerminalScrollState } from '../../shared/contracts';
 import { desktop } from './desktop-api';
+import type { Activity } from './activity';
+import { pasteDraft } from './terminal-input';
 import { errorMessage } from './error-message';
 import { MobileKeys } from './MobileKeys';
 import { registerPreview } from './terminal-previews';
@@ -43,6 +45,7 @@ function terminalTheme(light: boolean, solid: boolean, oled: boolean) {
 
 interface TerminalViewProps {
   item: OpenTerminal;
+  codexRun?: Activity;
   server: string;
   scope: string;
   active: boolean;
@@ -58,7 +61,7 @@ interface TerminalViewProps {
 }
 
 export function TerminalView({
-  item, server, scope, active, focused, fontSize = 14, lowLatency = true,
+  item, server, scope, active, focused, codexRun, fontSize = 14, lowLatency = true,
   renderer = 'auto', predictionEnabled, onFocus, onFile, onToggleFocus, onRetry,
 }: TerminalViewProps) {
   const { light, glassActive, oled } = useTerminalAppearance();
@@ -246,12 +249,13 @@ export function TerminalView({
       data-drop-label={'松开以' + (item.local ? '插入本地路径' : '上传文件并插入路径') + ' · ' + server + ' · ' + tabDescription(item)} />
     {!item.ended && !practicing && import.meta.env.MODE !== 'android' && <TerminalDrop id={item.id} backend={item.backend} terminal={terminal} reset={resetPrediction}/>}
     {active && !item.ended && <MobileKeys draft={draft} target={server + ' · ' + tabDescription(item)}
-      submit={(value, enter) => {
+      codexRun={inputReady && focused ? codexRun : undefined}
+      submit={(value, action) => {
         const instance = terminal.current;
         if (!instance || !activeRef.current || !focused || closed.current) return false;
-        resetPrediction(); instance.paste(value);
-        if (enter) instance.input('\r', true);
-        return true;
+        if (action === 'queue' && (!inputReady || !codexRun)) return false;
+        resetPrediction();
+        return pasteDraft(instance, value, action);
       }} send={clipboard.send} paste={clipboard.paste} copy={clipboard.copy}>
       <TerminalAttachments terminalId={item.id} target={server + ' · ' + tabDescription(item)} focused={focused}
         local={!!item.local} mobile={mobile} ready={inputReady} disabled={!!imageProgress}

@@ -118,7 +118,11 @@ func TestAIIntegration(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
 	t.Setenv("STY", "123.work")
 	events := make(chan TerminalEvent, 20)
-	c := New(func(e TerminalEvent) { events <- e }, nil, nil, nil, nil)
+	c := New(func(e TerminalEvent) {
+		if e.Type != "ai-snapshot" {
+			events <- e
+		}
+	}, nil, nil, nil, nil)
 	c.conn = &connection{local: true, info: ConnectionInfo{Platform: "linux", Backend: "screen"}, done: make(chan struct{})}
 	c.terminals["term"] = &terminal{id: "term", name: "123.work"}
 	defer func() { c.mu.Lock(); delete(c.terminals, "term"); c.mu.Unlock(); c.Disconnect() }()
@@ -242,7 +246,7 @@ func TestAIEventsOverSSH(t *testing.T) {
 	}
 	conn, _ := client.current()
 	conn.aiMu.Lock()
-	err = client.startAIListener(conn)
+	err = client.startAIListener(conn, "claude")
 	conn.aiMu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +297,11 @@ fi
 cat "$HOME/panes"
 `)
 	ch := make(chan TerminalEvent, 32)
-	c := New(func(e TerminalEvent) { ch <- e }, nil, nil, nil, nil)
+	c := New(func(e TerminalEvent) {
+		if e.Type != "ai-snapshot" {
+			ch <- e
+		}
+	}, nil, nil, nil, nil)
 	c.conn = &connection{local: true, info: ConnectionInfo{Platform: "linux", Backend: "tmux"}, done: make(chan struct{})}
 	for _, name := range []string{"one", "two", "other", "shell"} {
 		c.terminals[name] = &terminal{id: name, name: name}
@@ -632,5 +640,43 @@ func TestHookSync(t *testing.T) {
 	run("sync", "")
 	if read(agy) != legacy || read(claude) != legacy {
 		t.Fatal("followed a symlink")
+	}
+}
+
+func TestCodexReconnectSnapshot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux hooks")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required")
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "codex.py"), []byte(aiHook), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener, _, _ := strings.Cut(aiListener, "\nos.chdir(")
+	cmd := exec.Command("python3", "-I", "-c", listener+`
+from unittest.mock import patch
+with open("codex.py", "rb") as script:
+    expected = hashlib.sha256(script.read().replace(b"\r\n", b"\n")).hexdigest()
+rows = "%0\tllmtry\tcodex\t/project\t⠋ work\n%1\tidle\tcodex\t/project\tidle\n"
+with patch("subprocess.check_output", return_value=rows.encode()), patch("subprocess.Popen") as observer:
+    recover_turns(expected, initial=True)
+    observer.assert_called_once()
+    assert set(recovering) == {"llmtry"}
+    recover_turns(expected)
+    recover_turns(expected)  # tab attached after the first snapshot
+    assert running["llmtry"] == recovering["llmtry"]
+    dispatch('["llmtry", "codex", "done"]')
+    recover_turns(expected)  # stale spinner cannot undo Stop
+    assert not running
+`)
+	cmd.Dir = home
+	const want = `["llmtry", "codex", "running"]
+["llmtry", "codex", "running"]
+["llmtry", "codex", "done"]
+`
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+		t.Fatalf("unexpected reconnect sequence: %v\n%s", err, out)
 	}
 }

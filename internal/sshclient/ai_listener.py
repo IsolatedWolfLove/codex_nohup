@@ -1,9 +1,8 @@
-# One private listener per Nohop connection. Only [session, tool, phase]
-# reaches the client. Bindings live here on the host, never on disk.
-import json
-import os
+# ai_checks.py is embedded first. One private listener per connection.
+# Never forward tmux metadata, thread digests or arbitrary hook payloads.
 import select
 import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -11,6 +10,13 @@ import uuid
 bindings = {}
 running = {}
 waiting = set()
+rechecks = []
+recovering = {}
+recovering_prompts = set()
+recent = set()
+snapshot_times = {}
+watched = set()
+heartbeat = 25
 # Bound stale indicators even on screen, older hooks and custom titles
 # without a spinner. Active tmux turns renew this on the host.
 stale_after = 600
@@ -39,7 +45,9 @@ def codex_sessions(token, phase, submit, panes):
     return {name for pane, name, _, _ in panes if pane in selected}
 
 
-def status(name, tool, phase, observed_at=None):
+def status(name, tool, phase, observed_at=None, record=None):
+    if watched and tool not in watched:
+        return
     if tool == "codex" and phase != "test":
         now = time.monotonic()
         if observed_at is None:
@@ -71,6 +79,8 @@ def status(name, tool, phase, observed_at=None):
                         bindings[token] = remaining
                     else:
                         del bindings[token]
+        recovering.pop(name, None)
+        recovering_prompts.discard(name)
         if phase == "waiting":
             waiting.add(name)
         else:
@@ -79,11 +89,22 @@ def status(name, tool, phase, observed_at=None):
             running[name] = observed_at
         else:
             running.pop(name, None)
-    print(json.dumps([name, tool, phase]), flush=True)
+    # SSH logins can have an ASCII locale. Keep the wire format portable.
+    print(json.dumps(record or [name, tool, phase]), flush=True)
+
+
+def public_record(row):
+    return {k: row[k] for k in ("sessionName", "tool", "phase", "at", "start", "eventId") if k in row}
 
 
 def dispatch(data):
     event = json.loads(data)
+    if isinstance(event, dict):
+        # A hook can commit before the snapshot and send after socket bind.
+        key = (event["tool"], event["sessionName"])
+        if event["eventId"] not in recent and event["at"] >= snapshot_times.get(key, 0):
+            status(event["sessionName"], event["tool"], event["phase"], record=public_record(event))
+        return
     if not isinstance(event, list):
         return
     if len(event) == 3 and all(isinstance(field, str) for field in event):
@@ -102,6 +123,110 @@ def dispatch(data):
             status(name, "codex", phase)
 
 
+def verified_hook(tool, expected):
+    script = Path(tool + ".py")
+    if script.is_symlink() or not script.is_file():
+        return
+    with script.open("rb") as f:
+        source = f.read(65537).replace(b"\r\n", b"\n")
+    if digest(source) != expected:
+        return
+    hook = {"__name__": "nohop_hook", "__file__": str(script.absolute())}
+    exec(source, hook)
+    return hook
+
+
+def recover_turns(expected, initial=False):
+    try:
+        hook = verified_hook("codex", expected)
+        if not hook:
+            return
+        sampled = time.monotonic()
+        panes = list(hook["codex_panes"]())
+        busy = {name for _, name, _, spinning, _ in panes if spinning}
+        prompts = {name for _, name, _, _, prompt in panes if prompt}
+        if initial:
+            recovering.update(dict.fromkeys(busy - prompts, sampled))
+            recovering_prompts.update(prompts)
+            if recovering or prompts:
+                hook["start_prompt_watch"]()
+            return {row[1] for row in panes} - prompts
+        # Another device may already own the shared observer. In that case
+        # it has notified the previous socket and will not repeat the prompt.
+        for name in list(recovering_prompts):
+            recovering_prompts.discard(name)
+            if name in prompts:
+                status(name, "codex", "waiting")
+            elif name in busy:
+                status(name, "codex", "running", sampled)
+        for name in list(recovering):
+            if name not in busy or name in prompts:
+                del recovering[name]
+                continue
+            # Replaying a badge must not invalidate the observer's last spinner.
+            running.setdefault(name, recovering[name])
+            print(json.dumps([name, "codex", "running"]), flush=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def check_health():
+    result = {}
+    for tool in watched:
+        item = integration_status(tool)
+        result[tool] = item.get("issue") or ("ok" if item["enabled"] else "rules")
+    return result
+
+
+def initial_snapshot(expected, tmux):
+    running.clear()
+    waiting.clear()
+    recovering.clear()
+    recovering_prompts.clear()
+    recent.clear()
+    snapshot_times.clear()
+    live = recover_turns(expected, initial=True) if tmux and "codex" in watched else None
+    health = check_health()
+    rows = []
+    now = time.time()
+    for tool in watched:
+        try:
+            hook = verified_hook(tool, expected)
+            if not hook:
+                continue
+            active, results = hook["read_state"](tool)
+            rows.extend(public_record(row) for row in results[-100:])
+            if tool == "codex":
+                for row in results:
+                    name = row["sessionName"]
+                    # The title may still show the final spinner while the
+                    # terminal is painting an already committed result.
+                    if name not in active and now - row["at"] / 1000 < 10:
+                        recovering.pop(name, None)
+                        recovering_prompts.discard(name)
+            for name, row in active.items():
+                age = max(0, now - row["at"] / 1000)
+                # Slow PTY reattachment must not lose an active session. Old
+                # Codex tasks require independent confirmation from tmux.
+                if tool == "codex":
+                    if live is not None and name not in live:
+                        continue
+                    if name in recovering:
+                        age = 0
+                    if age >= stale_after:
+                        continue
+                    running[name] = recovering.get(name, time.monotonic() - age)
+                elif age >= (86400 if row["phase"] in ("waiting", "background") else stale_after):
+                    continue
+                rows.append(public_record(row))
+        except Exception:
+            health[tool] = "storage"
+    rows.sort(key=lambda row: row["at"])
+    recent.update(row["eventId"] for row in rows)
+    snapshot_times.update({(row["tool"], row["sessionName"]): row["at"] for row in rows})
+    return {"snapshot": rows, "health": health}
+
+
 def next_timeout():
     if not running:
         return None
@@ -109,26 +234,75 @@ def next_timeout():
     for name, last in list(running.items()):
         if now - last >= stale_after:
             status(name, "codex", "idle")
-    return min(running.values()) + stale_after - now if running else None
+    return max(0, min(running.values()) + stale_after - now) if running else None
 
 
-os.chdir(os.path.expanduser("~/.local/share/nohop-codex/hooks"))
+def send_snapshot(first=False):
+    snapshot = initial_snapshot(expected, backend == "tmux")
+    if first:
+        print("ready", flush=True)
+    print(json.dumps(snapshot), flush=True)
+    rechecks.clear()
+    if recovering or recovering_prompts:
+        started = time.monotonic()
+        rechecks.extend(started + delay for delay in (1, 3, 9))
+    return snapshot["health"]
+
+
+def owns_socket(path, identity):
+    try:
+        return os.path.samestat(identity, os.stat(path, follow_symlinks=False))
+    except OSError:
+        return False
+
+
+os.chdir(root)
 os.umask(0o077)
-# Advertise timestamp support while retaining the older live/binding prefixes.
-path = "watch-v2-live-t-" + uuid.uuid4().hex + ".sock"
+expected, enabled, backend = sys.argv[1:4]
+watched = set(enabled.split(",")) & configs.keys()
+# Retain the older live/binding prefixes during mixed-version upgrades.
+path = "watch-v2-live-t-state-" + uuid.uuid4().hex + ".sock"
 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
     sock.bind(path)
+    identity = os.stat(path)
     try:
-        print("ready", flush=True)
+        # The socket is bound first, so concurrent writes are either in the
+        # snapshot or in the datagram queue. Signal ready after sampling tmux.
+        health = send_snapshot(first=True)
+        next_check = time.monotonic() + heartbeat
         while True:
-            inputs, _, _ = select.select([sock, sys.stdin], [], [], next_timeout())
+            now = time.monotonic()
+            if now >= next_check:
+                if not owns_socket(path, identity):
+                    break
+                current = check_health()
+                if any(health[t] != "ok" and current[t] == "ok" for t in watched):
+                    # Reconcile after a script repair, including any turns that
+                    # finished while the listener was running with a bad hook.
+                    health = send_snapshot()
+                else:
+                    health = current
+                    print(json.dumps({"health": health}), flush=True)
+                next_check = now + heartbeat
+            if rechecks and now >= rechecks[0]:
+                rechecks.pop(0)
+                recover_turns(expected)
+                if not rechecks:
+                    recovering.clear()
+                    recovering_prompts.clear()
+            timeout = next_timeout()
+            wake_at = min(next_check, rechecks[0]) if rechecks else next_check
+            delay = max(0, wake_at - time.monotonic())
+            timeout = delay if timeout is None else min(delay, timeout)
+            inputs, _, _ = select.select([sock, sys.stdin], [], [], timeout)
             if sys.stdin in inputs:
                 break
             if not inputs:
                 continue
             try:
                 dispatch(sock.recv(65536))
-            except (ValueError, TypeError, RecursionError):
+            except (ValueError, KeyError, TypeError, RecursionError):
                 continue
     finally:
-        os.unlink(path)
+        if owns_socket(path, identity):
+            os.unlink(path)

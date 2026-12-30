@@ -3,6 +3,7 @@
 .ai-indicator.waiting, .ai-indicator.attention { background: #ffad42; }
 .ai-indicator.failed { background: #ff7989; }
 .ai-indicator.done { background: #55ddb0; }
+.ai-indicator.stale { background: #8794a5; box-shadow: inset 0 0 0 2px #667384; }
 .ai-indicator.unread { outline: 1px solid currentColor; outline-offset: 2px; }
 .ai-working {
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; flex: none;
@@ -23,6 +24,14 @@
   display: block; writing-mode: vertical-rl; text-orientation: upright; white-space: nowrap;
   font-size: 10px; line-height: 1.2; font-weight: 550;
 }
+.ai-stale {
+  flex: none; display: inline-flex; flex-direction: column; align-items: center; gap: 1px;
+  color: var(--muted); border-radius: 10px; padding: 3px 4px; background: #8592a41f;
+}
+.row-main > .ai-stale { margin-left: auto; }
+.ai-stale > span { display: none; }
+.session-card .ai-stale { margin-block: -6px; }
+.session-card .ai-stale > span { display: block; writing-mode: vertical-rl; font-size: 10px; line-height: 1.2; white-space: nowrap; }
 .session-group { position: relative; border-radius: 9px; }
 .session-highlight {
   position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
@@ -39,12 +48,21 @@
   :root[data-effects] .session-highlight { animation: session-highlight-pulse 1s ease-in-out infinite; }
 }
 .feed-bell { position: relative; }
+.feed-bell .hook-warning { position: absolute; left: 2px; top: 3px; width: 7px; height: 7px; background: #ffad42; border-radius: 50%; }
+.hook-health { display: flex; gap: 9px; align-items: center; background: #47cc9a16; border-radius: 9px; padding: 10px 12px; font-size: 13px; }
+.hook-health svg { flex: none; color: #38c397; }
+.hook-health.problem { background: #f3a55719; }
+.hook-health.problem svg { color: #efa047; }
+.hook-health small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin-top: 2px; }
+.offline-label { display: inline-block; margin: 3px 6px 0 0; border-radius: 4px; padding: 1px 4px; color: var(--accent); background: var(--selected); }
 .feed-bell b { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 1px 3px; border-radius: 9px; color: var(--canvas); background: var(--accent); font: 600 10px/1.2 system-ui; }
 .feed-tabs { display: flex; border-radius: 8px; background: var(--canvas); padding: 4px; margin-bottom: 14px; }
 .feed-tabs button { flex: 1; padding: 7px 2px; font-size: 13px; color: var(--muted); border-radius: 6px; }
 .feed-tabs [aria-pressed=true] { color: var(--accent); background: var(--selected); }
 .feed-title, .integration, .history-search, .history-list section > div { display: flex; gap: 8px; align-items: center; }
 .feed-title { justify-content: space-between; overflow-wrap: anywhere; }
+.feed-list .feed-title { flex-wrap: wrap; }
+.feed-list .feed-title small { margin-right: auto; }
 .feed-title small, .integration small, .feed-list small, .feed-tabs + section > small { font-size: 12px; display: block; color: var(--muted); }
 .integration { border-top: 1px solid var(--line); padding: 14px 0; flex-wrap: wrap; }
 .integration > div { margin-right: auto; }

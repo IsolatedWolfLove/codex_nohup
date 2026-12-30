@@ -77,14 +77,23 @@ export interface TerminalScrollState { lines: number; position: number; rows: nu
 
 export type AITool = 'codex' | 'claude' | 'agy';
 export type AIPhase = 'running' | 'background' | 'waiting' | 'failed' | 'done' | 'cancelled' | 'test';
-export interface AIIntegration { tool: AITool; found: boolean; enabled: boolean; updateAvailable?: boolean; updateError?: string; error?: string }
+export type AIIssue = 'missing' | 'modified' | 'rules' | 'outdated' | 'config' | 'storage' | 'runtime';
+export type AIHealth = Partial<Record<AITool, 'ok' | AIIssue>>;
+export interface AIStatus {
+  sessionName: string; tool: AITool; phase: Exclude<AIPhase, 'test'>; eventId: string; at: number; start?: number;
+}
+export interface AIIntegration {
+  tool: AITool; found: boolean; enabled: boolean; updateAvailable?: boolean; updateError?: string; error?: string; issue?: AIIssue;
+}
 export interface TerminalDrop { id: string; request: string; file: string; number: number; count: number; size: number; sent: number; done: boolean; paths?: string[]; error?: string }
 
 export type TerminalEvent =
   | { type: 'latency'; terminalId: string; connectionId: string; latencyMs: number }
-  | { type: 'ai'; terminalId: string; connectionId: string; tool: AITool; phase: AIPhase | 'idle' }
+  | { type: 'ai'; terminalId: string; connectionId: string; instanceId?: string; tool: AITool; phase: AIPhase | 'idle';
+      sessionName?: string; eventId?: string; at?: number; start?: number }
+  | { type: 'ai-snapshot' | 'ai-health'; terminalId: string; connectionId: string; instanceId?: string; health: AIHealth; snapshot?: AIStatus[] }
   | { type: 'resource-error'; connectionId: string; terminalId: string; message: string }
-  | { type: 'ai-offline'; terminalId: string; connectionId: string }
+  | { type: 'ai-offline'; terminalId: string; connectionId: string; instanceId?: string }
   | { type: 'disconnected'; connectionId: string; terminalId: string }
   | { type: 'data'; terminalId: string; data: string; replay?: boolean; moreReplay?: boolean; through?: number; view?: string }
   | { type: 'parked'; terminalId: string }

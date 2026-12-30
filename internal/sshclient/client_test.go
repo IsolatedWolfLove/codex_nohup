@@ -324,7 +324,7 @@ func (f *fakeServer) handle(channel ssh.Channel, requests <-chan *ssh.Request) {
 				scrollStream(channel)
 			case resourceStream != nil && cmd == linuxResourceCommand(linuxResources):
 				resourceStream(channel)
-			case stream != nil && cmd == "exec python3 -I -u -c "+quoteSh(aiListener):
+			case stream != nil && strings.HasPrefix(cmd, "exec python3 -I -u -c "+quoteSh(aiListener)):
 				stream(channel)
 			case strings.HasPrefix(cmd, "python3 -I -c "+quoteSh(aiConfig)):
 				io.WriteString(channel, `[{"tool":"codex","enabled":true}]`)
@@ -366,7 +366,14 @@ func TestCommandCancellationKeepsSSHAlive(t *testing.T) {
 	f.mu.Lock()
 	f.resourceStream = func(ch ssh.Channel) {
 		close(entered)
-		_, _ = io.Copy(io.Discard, ch)
+		// session.Run with nil stdin sends EOF immediately. Keep this fake
+		// command alive until cancellation actually closes the SSH channel.
+		for {
+			if _, err := io.WriteString(ch, "sample\n"); err != nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
 	}
 	f.mu.Unlock()
 	c := New(func(TerminalEvent) {}, nil, ssh.InsecureIgnoreHostKey(), nil, nil)
