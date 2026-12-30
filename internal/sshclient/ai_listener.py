@@ -39,13 +39,21 @@ def codex_sessions(token, phase, submit, panes):
     return {name for pane, name, _, _ in panes if pane in selected}
 
 
-def status(name, tool, phase):
+def status(name, tool, phase, observed_at=None):
     if tool == "codex" and phase != "test":
         now = time.monotonic()
-        if phase == "keepalive":
-            if name in running:
-                running[name] = now
+        if observed_at is None:
+            observed_at = now
+        elif not 0 <= observed_at <= now:
             return
+        # The shared observer can still be counting idle samples from a
+        # previous turn. Its last spinner must belong to this running turn.
+        if phase in ("idle", "keepalive"):
+            if name not in running or observed_at < running[name]:
+                return
+            if phase == "keepalive":
+                running[name] = observed_at
+                return
         if phase == "resumed":
             # A previous question may have been dismissed and stopped
             # between samples. Don't resurrect it after a result or abort.
@@ -54,7 +62,7 @@ def status(name, tool, phase):
             phase = "running"
         if phase == "idle":
             # Don't replace an explicit result, a question or a newer turn.
-            if name not in running or now - running[name] < 1.5:
+            if now - running[name] < 1.5:
                 return
             for token, panes in list(bindings.items()):
                 if name in panes.values():
@@ -68,7 +76,7 @@ def status(name, tool, phase):
         else:
             waiting.discard(name)
         if phase == "running":
-            running[name] = now
+            running[name] = observed_at
         else:
             running.pop(name, None)
     print(json.dumps([name, tool, phase]), flush=True)
@@ -79,6 +87,9 @@ def dispatch(data):
     if not isinstance(event, list):
         return
     if len(event) == 3 and all(isinstance(field, str) for field in event):
+        status(*event)
+    elif (len(event) == 4 and isinstance(event[0], str) and event[1] == "codex"
+          and event[2] in ("idle", "keepalive", "resumed") and type(event[3]) in (int, float)):
         status(*event)
     elif len(event) == 4:
         token, phase, submit, panes = event
@@ -103,7 +114,8 @@ def next_timeout():
 
 os.chdir(os.path.expanduser("~/.local/share/nohop-codex/hooks"))
 os.umask(0o077)
-path = "watch-v2-live-" + uuid.uuid4().hex + ".sock"
+# Advertise timestamp support while retaining the older live/binding prefixes.
+path = "watch-v2-live-t-" + uuid.uuid4().hex + ".sock"
 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
     sock.bind(path)
     try:

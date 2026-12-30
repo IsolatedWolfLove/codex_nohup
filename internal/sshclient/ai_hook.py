@@ -1,5 +1,5 @@
 # Nohop Codex notification hook v1
-# Shared Codex routing v4
+# Shared Codex routing v5
 # Only bounded status metadata leaves this process. Never log stdin or return a decision.
 import fcntl
 import glob
@@ -69,7 +69,7 @@ def codex_panes():
         yield pane, name, path, busy, waiting
 
 
-def send(paths, sessions, tool, phase, binding=None):
+def send(paths, sessions, tool, phase, binding=None, observed=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
         sender.setblocking(False)
         for path in paths:
@@ -85,7 +85,10 @@ def send(paths, sessions, tool, phase, binding=None):
                         if phase == "resumed":
                             value = "running"
                     for name in sessions:
-                        sender.sendto(json.dumps([name, tool, value]).encode(), path)
+                        event = [name, tool, value]
+                        if observed is not None and path.startswith("watch-v2-live-t-"):
+                            event.append(observed[name])
+                        sender.sendto(json.dumps(event).encode(), path)
             except OSError:
                 pass
 
@@ -94,7 +97,7 @@ def watch_prompts():
     # The TUI displays both Questions and manual approvals after hooks return.
     # Both carry a pane-local marker, so never broadcast waiting by directory.
     previous, notified = set(), set()
-    observed, idle_samples = set(), {}
+    observed, idle_samples = {}, {}
     next_keepalive = 0
     script = os.stat(__file__)
     idle_since = time.monotonic()
@@ -113,6 +116,9 @@ def watch_prompts():
             else:
                 return
         try:
+            # The listener compares this host-local monotonic timestamp to
+            # hook events. A slow poll must not claim a newer turn's spinner.
+            sampled_at = time.monotonic()
             panes = list(codex_panes())
         except (OSError, subprocess.SubprocessError):
             # A failed probe is never evidence that a turn stopped.
@@ -127,15 +133,17 @@ def watch_prompts():
             idle_since = time.monotonic()
         # Some interrupted turns never run Stop. Only infer inactivity after
         # seeing a spinner, then four good samples without any active pane.
-        observed.update(running)
-        idle_samples = {name: idle_samples.get(name, 0) + 1 for name in observed - active}
+        for name in running:
+            observed[name] = sampled_at
+        idle_samples = {name: idle_samples.get(name, 0) + 1 for name in observed.keys() - active}
         stopped = {name for name, count in idle_samples.items() if count >= 4}
         if stopped:
-            send(paths, stopped, "codex", "idle")
-            observed.difference_update(stopped)
+            send(paths, stopped, "codex", "idle", observed=observed)
+            for name in stopped:
+                del observed[name]
         if running and time.monotonic() >= next_keepalive:
             # Host-local only. The listener never forwards keepalives over SSH.
-            send(paths, running, "codex", "keepalive")
+            send(paths, running, "codex", "keepalive", observed=observed)
             next_keepalive = time.monotonic() + 30
         if not panes:
             previous.clear()
@@ -147,7 +155,7 @@ def watch_prompts():
             send(paths, confirmed - notified, "codex", "waiting")
         resumed = (notified - waiting) & running
         if resumed:
-            send(paths, resumed, "codex", "resumed")
+            send(paths, resumed, "codex", "resumed", observed=observed)
         notified = (notified & waiting) | confirmed
         previous = waiting
         time.sleep(0.5)

@@ -435,6 +435,84 @@ cat "$HOME/panes"
 	run("e", "Stop", "done", "two")
 }
 
+func TestCodexIdleFromPreviousTurn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux hooks")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required")
+	}
+	// Replay the observer and listener together without relying on the timing
+	// of tmux, Python startup or the CI scheduler.
+	listener, _, _ := strings.Cut(aiListener, "\nos.chdir(")
+	hook, _, _ := strings.Cut(aiHook, "\nif __name__")
+	cmd := exec.Command("python3", "-I", "-c", listener+"\n"+hook+`
+from unittest.mock import MagicMock
+
+__file__ = sys.executable
+now = 0
+time.monotonic = lambda: now
+glob.glob = lambda _: ["watch-v2-live-t-test.sock"] if now <= 2 else []
+socket.socket = MagicMock()
+socket.socket.return_value.__enter__.return_value.sendto.side_effect = lambda data, path: dispatch(data)
+
+def turn(token, phase, busy=False):
+    panes = [["%0", "one", True, busy], ["%1", "two", True, False]]
+    dispatch(json.dumps([token, phase, phase == "running", panes]))
+
+def codex_panes():
+    if now == 1:
+        return []  # transient empty poll
+    return [("%0", "one", "/", now == 0, False), ("%1", "two", "/", False, now >= 1.5)]
+
+def advance(seconds):
+    global now
+    if now == 0:
+        # A new, ambiguous submit follows the old spinner. Its question
+        # becomes confirmed on the same poll as the old turn's idle event.
+        now = 0.1
+        turn("old", "done")
+        now = 0.45
+        turn("new", "running")
+        now = 0.5
+    else:
+        now += seconds
+
+time.sleep = advance
+turn("old", "running", True)
+watch_prompts()
+assert waiting == {"two"} and set(running) == {"one"}, (waiting, running)
+assert set(bindings["new"].values()) == {"one", "two"}, bindings
+turn("new", "done")
+assert not running and not waiting
+
+# A delayed keepalive cannot renew a newer turn. An in-order one must
+# still allow that same spinner's idle notification after a dropped Stop.
+now = 3
+dispatch('["one", "codex", "running"]')
+now = 4
+dispatch('["one", "codex", "keepalive", 0.2]')
+assert running["one"] == 3
+dispatch('["one", "codex", "keepalive", 3.9]')
+assert running["one"] == 3.9
+now = 6
+dispatch('["one", "codex", "idle", 3.9]')
+assert not running
+
+# The spinner that resumed a question may also be the last one seen.
+dispatch('["two", "codex", "waiting"]')
+now = 7.1
+send(["watch-v2-live-t-test.sock"], ["two"], "codex", "resumed", observed={"two": 7})
+assert running == {"two": 7}
+now = 9
+dispatch('["two", "codex", "idle", 7]')
+assert not running and not waiting
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("previous turn interfered with the current question: %v\n%s", err, out)
+	}
+}
+
 func TestCodexStatusTimeout(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 required")
