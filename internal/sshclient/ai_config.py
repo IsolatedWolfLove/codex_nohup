@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 
-def atomic(path, content, previous=None):
+def atomic(path, content, previous=None, create_only=False):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         try:
@@ -13,7 +13,11 @@ def atomic(path, content, previous=None):
             f.flush()
             if previous is not None and (path.is_symlink() or path.read_bytes() != previous):
                 raise ValueError("通知脚本已变化，请重新检测")
-            os.replace(f.name, path)
+            if create_only:
+                # A file created after the probe must never be overwritten.
+                os.link(f.name, path)
+            else:
+                os.replace(f.name, path)
         finally:
             if os.path.exists(f.name):
                 os.unlink(f.name)
@@ -24,43 +28,48 @@ def backup(path, original):
         raise ValueError("配置已变化，请重试")
     with tempfile.NamedTemporaryFile(prefix=path.name + ".nohop-", suffix=".bak", dir=path.parent, delete=False) as f:
         f.write(original)
+        f.flush()
+        os.fsync(f.fileno())
+        return Path(f.name).name
 
 
-def sync_script(tool, content):
+def sync_script(tool, content, confirmed=None):
     script = root / (tool + ".py")
-    if root.resolve() != root or script.is_symlink() or not script.is_file():
-        return
+    if digest(content) != releases[-1] or root.resolve() != root or script.is_symlink():
+        raise ValueError("通知脚本或目录不安全，请检查路径后重新检测")
+    if confirmed == "missing" and integration_status(tool).get("repairToken") == confirmed:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Two clients may reconnect at the same time. Re-read under the lock so
     # the second client doesn't back up or replace the same version again.
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
         item = integration_status(tool)
-        if not item["enabled"] or item.get("error") or script.is_symlink():
+        if confirmed is None and not item.get("updateAvailable"):
             return
+        if not item["enabled"] or not item.get("repairToken") or (confirmed is not None and item["repairToken"] != confirmed):
+            raise ValueError("通知脚本或配置已变化，请重新检测")
         if tool == "agy" and load(configs[tool])[0].get(key) != {e: [entry(tool)] for e in events[tool]}:
+            if confirmed is not None:
+                raise ValueError("同名 agy 配置已被修改，请手动检查")
+            return
+        if confirmed == "missing":
+            atomic(script, content, create_only=True)
             return
         previous = script.read_bytes()
-        if digest(previous) not in releases[:-1] or digest(content) != releases[-1]:
-            return
-        backup(script, previous)
+        if hashlib.sha256(previous).hexdigest() != item["repairToken"]:
+            raise ValueError("通知脚本已变化，请重新检测")
+        saved = backup(script, previous)
         atomic(script, content, previous)
+        return saved
     finally:
         os.close(directory)
 
 
-def change(tool, install, upgrade):
+def change(tool, install):
     script = root / (tool + ".py")
     if script.is_symlink():
         raise ValueError("通知脚本路径已被其他文件占用")
-    if upgrade:
-        # Keep hooks.json byte-for-byte intact, including trusted command paths.
-        previous = script.read_bytes()
-        if not needs_update(tool, previous):
-            raise ValueError("通知脚本已变化，请重新检测")
-        backup(script, previous)
-        atomic(script, base64.b64decode(sys.argv[3]), previous)
-        return
     path = configs[tool]
     cfg, original = load(path)
     if script.exists() and not script.read_bytes().replace(b"\r\n", b"\n").startswith(marker):
@@ -101,12 +110,18 @@ def change(tool, install, upgrade):
 
 try:
     action, tool = sys.argv[1:3]
+    saved = None
     if action in ("install", "remove"):
         item = integration_status(tool)
-        upgrade = action == "install" and item.get("updateAvailable")
-        if item["enabled"] != (action == "install") or upgrade:
-            change(tool, action == "install", upgrade)
+        if action == "install" and item.get("updateAvailable"):
+            saved = sync_script(tool, base64.b64decode(sys.argv[3], validate=True), item["repairToken"])
+        elif item["enabled"] != (action == "install"):
+            change(tool, action == "install")
+    if action == "repair":
+        saved = sync_script(tool, base64.b64decode(sys.argv[3], validate=True), sys.argv[4])
     items = [integration_status(name) for name in configs]
+    if saved:
+        next(item for item in items if item["tool"] == tool)["backupName"] = saved
     if action == "sync":
         content = base64.b64decode(sys.argv[3], validate=True)
         for item in items:

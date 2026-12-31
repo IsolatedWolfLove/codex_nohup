@@ -66,6 +66,9 @@
 .feed-title small, .integration small, .feed-list small, .feed-tabs + section > small { font-size: 12px; display: block; color: var(--muted); }
 .integration { border-top: 1px solid var(--line); padding: 14px 0; flex-wrap: wrap; }
 .integration > div { margin-right: auto; }
+.hook-confirm { width: 100%; background: var(--canvas); padding: 10px; border-radius: 9px; }
+.hook-confirm p { margin: 0 0 10px; }
+.hook-confirm button + button { margin-left: 8px; }
 .integration button { flex: none; }
 .settings.alerts input[type=checkbox] { flex: none; width: 18px; height: 18px; }
 .feed-list > button { width: 100%; text-align: left; border-bottom: 1px solid var(--line); padding: 12px 4px; overflow-wrap: anywhere; }

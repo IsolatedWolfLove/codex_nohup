@@ -8,7 +8,7 @@ import { errorMessage } from './error-message';
 import type { ServerConnection } from './use-workspace';
 
 export const hookIssues: Record<AIIssue, string> = {
-  missing: '通知脚本缺失', modified: '脚本与内置版本不一致，已跳过自动替换', outdated: '通知脚本需要更新',
+  missing: '通知脚本缺失，请在「工具集成」修复', modified: '脚本与此客户端版本不一致，请在「工具集成」检查并修复', outdated: '通知脚本需要更新，请打开「工具集成」',
   config: '工具配置不可读', rules: '通知规则缺失或已更改', storage: '离线记录读写异常，请检查目录权限和磁盘',
   runtime: '上次 Hook 执行异常，请检查 CLI 和脚本',
 };
@@ -20,9 +20,9 @@ type Monitor = {
 };
 type Action = Parameters<typeof desktop.configureAI>[1];
 
-function optedIn(s: ServerConnection) {
-  try { return localStorage.getItem(monitorKey(s)) === '1' || localStorage.getItem(legacyMonitorKey(s)) === '1'; }
-  catch { return false; }
+function preference(s: ServerConnection) {
+  try { return localStorage.getItem(monitorKey(s)) ?? localStorage.getItem(legacyMonitorKey(s)); }
+  catch { return null; }
 }
 
 export function useAIMonitor(servers: ServerConnection[], report: (message: string) => void,
@@ -66,7 +66,7 @@ export function useAIMonitor(servers: ServerConnection[], report: (message: stri
     const info = server.info;
     if (!info || info.platform !== 'linux') return [];
     const id = server.input.connectionId;
-    const entry: Monitor = entries.current.get(info) ?? { enabled: optedIn(server), revision: 0, issues: {} };
+    const entry: Monitor = entries.current.get(info) ?? { enabled: preference(server) === '1', revision: 0, issues: {} };
     entries.current.set(info, entry);
     window.clearTimeout(entry.timer);
     entry.timer = undefined;
@@ -76,7 +76,7 @@ export function useAIMonitor(servers: ServerConnection[], report: (message: stri
     try {
       items = await desktop.configureAI(connectionHandle(id, info.instanceId), action, tool, session);
     } catch (e) {
-      if (current() && (entry.enabled || action === 'install')) {
+      if (current() && (entry.enabled || action === 'install' || action === 'repair')) {
         publish(server, entry, '监听异常 · ' + errorMessage(e));
         schedule(info, entry, attempt);
       }
@@ -84,6 +84,7 @@ export function useAIMonitor(servers: ServerConnection[], report: (message: stri
     }
     if (!current()) return items;
     const enabled = items.filter(i => i.enabled);
+    if (action === 'discover' && !enabled.length) return items;
     entry.issues = Object.fromEntries(items.filter(i => i.enabled || i.error).map(i => [i.tool, i.issue || (i.error ? 'config' : 'ok')]));
     if (!enabled.length && entry.enabled && action !== 'remove') {
       publish(server, entry, '找不到已启用的 Hook，请检查配置');
@@ -136,10 +137,12 @@ export function useAIMonitor(servers: ServerConnection[], report: (message: stri
     });
     for (const server of servers) {
       if (server.info?.platform !== 'linux' || seen.has(server.info)) continue;
-      const enabled = optedIn(server);
+      const setting = preference(server);
+      const enabled = setting === '1';
       seen.set(server.info, { enabled, revision: 0, issues: {} });
       // Only initial connection may update known unmodified managed scripts.
       if (enabled) void configure(server, 'sync').catch(() => {});
+      else if (setting !== '0') void configure(server, 'discover').catch(() => {});
     }
   }, [servers]);
   function retry(connectionId: string) {

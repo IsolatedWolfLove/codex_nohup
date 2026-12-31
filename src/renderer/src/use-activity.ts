@@ -8,6 +8,7 @@ import { activity, activityKey, activityLabel, activePhase, liveWait, preference
   type Activity, type Phase, type Preferences, type SessionActivity, type Tool } from './activity';
 import { ReceivedResults, monitorKey } from './ai-history';
 import { useAIMonitor } from './use-ai-monitor';
+import { useSSHKeepAlive } from './use-ssh-keepalive';
 
 export { monitorKey };
 export type AITask = { id: string; title: string; event: SessionActivity; offline?: boolean; unread?: boolean };
@@ -35,6 +36,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
   visit: (tab: OpenTerminal, target?: number) => void, report: (message: string) => void,
   attach?: (connectionId: string, name: string) => void) {
   const [prefs, setPrefs] = useState(preferences);
+  const keepAlive = useSSHKeepAlive(servers);
   const [records, setRecords] = useState<Notice[]>([]);
   const [signals, setSignals] = useState<Record<string, SessionActivity>>({});
   const [toast, setToast] = useState<Notice>();
@@ -253,9 +255,13 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
         if (event.type === 'ai-snapshot') snapshot(server, event.snapshot ?? [], event.health);
       }
     });
-    const click = window.runtime.EventsOn('ai:open', (id: string) => open(id));
-    const permission = window.runtime.EventsOn('ai:permission', (allowed: boolean) => {
-      change({ android: allowed === true });
+    const click = window.runtime.EventsOn('ai:open', (payload: { id: string } | string) => {
+      const id = typeof payload === 'string' ? payload : payload?.id;
+      if (id) open(id);
+    });
+    const permission = window.runtime.EventsOn('ai:permission', (payload: { granted: boolean }) => {
+      const allowed = payload?.granted === true;
+      change({ android: allowed });
       if (!allowed) live.current.report('未授予通知权限，仍可查看应用内提醒');
     });
     const channel = practicing || typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nohop:activity');
@@ -309,7 +315,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
       }
     },
   } : undefined;
-  return { prefs, change, records, signals, highlights, open, toast, waiting, tasks, sessionKilled,
+  return { prefs, change, records, signals, highlights, open, toast, waiting, tasks, sessionKilled, keepAlive,
     health: monitor.health, configure: monitor.configure, retry: monitor.retry,
     readAll: () => readNotices(), clear: () => { setRecords([]); setToast(undefined); },
     enableAndroid(enabled: boolean) {

@@ -33,6 +33,8 @@ type AIIntegration struct {
 	Issue           string `json:"issue,omitempty"`
 	UpdateError     string `json:"updateError,omitempty"`
 	UpdateAvailable bool   `json:"updateAvailable,omitempty"`
+	RepairToken     string `json:"repairToken,omitempty"`
+	BackupName      string `json:"backupName,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 
@@ -46,8 +48,8 @@ var aiListenerBody string
 var aiListener = aiChecks + "\n" + aiListenerBody
 var screenWithPID = regexp.MustCompile(`^\d+\.`)
 
-// ConfigureAI serializes configuration changes per connection. A probe reads only
-// installation flags, never the user's hook commands, prompts or server credentials.
+// ConfigureAI serializes configuration changes per connection. The final
+// argument is a session for test, or the last probe's file token for repair.
 func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error) {
 	conn, err := c.current()
 	if err != nil {
@@ -58,18 +60,34 @@ func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error)
 	}
 	conn.aiMu.Lock()
 	defer conn.aiMu.Unlock()
-	if action != "probe" && action != "sync" && !validTool(tool) {
+	if action != "probe" && action != "discover" && action != "sync" && !validTool(tool) {
 		return nil, errors.New("未知的 AI 工具")
 	}
 	cmd := "python3 -I -c " + quoteSh(aiConfig) + " " + quoteSh(action) + " " + quoteSh(tool)
 	switch action {
-	case "install", "sync":
+	case "discover":
+		// Most new logins have no integration. Do not upload the installer,
+		// require Python, or reclaim a terminal channel just to check.
+		cmd = `if [ -d "$HOME/.local/share/nohop-codex/hooks" ] && command -v python3 >/dev/null 2>&1; then python3 -I -c ` +
+			quoteSh(aiChecks+"\nprint(json.dumps([item for item in map(integration_status, configs) if item['enabled']]))") + "; else echo '[]'; fi"
+	case "install", "sync", "repair":
 		cmd += " " + quoteSh(base64.StdEncoding.EncodeToString([]byte(aiHook)))
+		if action == "repair" {
+			if _, err := hex.DecodeString(name); name != "missing" && (len(name) != 64 || err != nil) {
+				return nil, errors.New("请先重新检测通知脚本")
+			}
+			cmd += " " + quoteSh(name)
+		}
 	case "remove", "probe", "test":
 	default:
 		return nil, errors.New("未知的 AI 工具操作")
 	}
-	result, err := checked(execConnectionCommand(conn, cmd))
+	var result commandResult
+	if action == "discover" && !conn.local {
+		result, err = checked(execCommandContext(context.Background(), conn.client, cmd))
+	} else {
+		result, err = checked(execConnectionCommand(conn, cmd))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -82,13 +100,13 @@ func (c *Client) ConfigureAI(action, tool, name string) ([]AIIntegration, error)
 	for _, i := range items {
 		if i.Enabled && i.Error == "" && validTool(i.Tool) {
 			enabled = append(enabled, i.Tool)
-			if i.Tool == tool {
+			if i.Tool == tool && i.Issue != "modified" {
 				testable = true
 			}
 		}
 	}
 	tools := strings.Join(enabled, ",")
-	if conn.aiCancel != nil && (tools != conn.aiTools || action == "install") {
+	if conn.aiCancel != nil && (tools != conn.aiTools || action == "install" || action == "repair") {
 		conn.aiCancel()
 		conn.aiCancel = nil
 	}

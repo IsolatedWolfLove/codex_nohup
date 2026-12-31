@@ -84,6 +84,7 @@ export interface AIStatus {
 }
 export interface AIIntegration {
   tool: AITool; found: boolean; enabled: boolean; updateAvailable?: boolean; updateError?: string; error?: string; issue?: AIIssue;
+  repairToken?: string; backupName?: string;
 }
 export interface TerminalDrop { id: string; request: string; file: string; number: number; count: number; size: number; sent: number; done: boolean; paths?: string[]; error?: string }
 

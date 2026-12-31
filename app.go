@@ -344,7 +344,7 @@ func (a *App) TerminalSnapshot(id string, joinWrapped bool) (string, error) {
 }
 
 func (a *App) ConfigureAI(id, action, tool, session string) ([]sshclient.AIIntegration, error) {
-	c, err := a.client(id)
+	c, err := a.boundClient(id)
 	if err != nil {
 		return nil, err
 	}

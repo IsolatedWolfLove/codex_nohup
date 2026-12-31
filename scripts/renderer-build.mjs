@@ -11,7 +11,7 @@ export async function buildRenderer(target) {
   const root = 'out/renderer';
   const excluded = android
     ? ['main.App.DetachTerminal', 'main.App.SyncDetached', 'terminal:drop', 'terminal:docked', 'terminal:updated']
-    : ['nohopCamera', 'nohopDownloads', 'nohopAlerts', 'nohop:photo', 'nohop:download-', 'UploadCameraPhoto',
+    : ['nohopCamera', 'nohopDownloads', 'nohopAlerts', 'nohopKeepAlive', 'nohop:photo', 'nohop:download-', 'UploadCameraPhoto',
       'ListSSHKeys', 'GenerateSSHKey', 'ImportSSHKey', 'DeleteSSHKey'];
   const files = await readdir(root, { recursive: true });
   if (!files.includes('practice.html')) throw Error('缺少离线练习页面');

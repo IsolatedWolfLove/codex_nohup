@@ -9,6 +9,7 @@ import { workspaceKey } from '../src/workspace';
 export async function runAIRecoveryTests() {
   const saved = { ...desktop };
   const runtime = window.runtime;
+  const savedNative = window.nohopKeepAlive;
   const storage = new Map(Object.entries(localStorage));
   const mount = document.body.appendChild(document.createElement('div'));
   const root = createRoot(mount);
@@ -32,12 +33,15 @@ export async function runAIRecoveryTests() {
   const notifications: string[] = [];
   const opened: string[] = [];
   const probes: string[] = [];
+  const online: boolean[] = [], switches: boolean[] = [];
+  let status!: (payload: { enabled: boolean; state: string }) => void;
   let generation = 1;
   let reconnect!: () => void;
   let attached!: () => void;
   try {
     localStorage.clear();
-    window.runtime = { EventsOn: () => () => {} };
+    window.nohopKeepAlive = { setConnected: value => online.push(value), setEnabled: value => switches.push(value) };
+    window.runtime = { EventsOn: (name, cb) => { if (name === 'ssh:keepalive') status = cb; return () => {}; } };
     desktop.appVersion = async () => 'fixture';
     desktop.checkForUpdate = async () => { throw Error('offline'); };
     desktop.listSSHHosts = desktop.listSSHKeys = desktop.listPortForwards = async () => [];
@@ -62,12 +66,27 @@ export async function runAIRecoveryTests() {
     desktop.setTerminalBackground = desktop.closeTerminal = desktop.readyTerminalView = desktop.resizeTerminal = async () => {};
     desktop.terminalDirectory = async () => '/tmp';
     desktop.getTerminalScrollState = async () => ({ lines: 0, position: 0, rows: 24 });
-    for (const input of servers) localStorage.setItem(monitorKey({ input, info: info(input.connectionId, 1), status: '' }), '1');
+    localStorage.setItem(monitorKey({ input: servers[1], info: info('beta', 1), status: '' }), '1');
     localStorage.setItem(workspaceKey, JSON.stringify({ servers, selected: 'alpha', active: 'alpha-work',
       tabs: servers.map(({ connectionId }) => ({ connectionId, key: connectionId + '-work', name: 'work', cwd: '' })) }));
     flushSync(() => root.render(<App/>));
     await wait(() => probes.length === 2 && opened.length === 2 && count('.session-card') === 3, 'Cannot restore AI workspace');
-    hook('alpha', 'running'); hook('beta', 'waiting');
+    if (!probes.includes('alpha:login-1/discover') || !probes.includes('beta:login-1/sync')) throw Error('New device must discover existing Hooks read-only');
+    snapshot(1, [{ eventId: 'a'.repeat(32), tool: 'codex', phase: 'running', sessionName: 'work', at: Date.now() }]);
+    if (!find('.session-card .ai-working') || online.join(',') !== 'false,true' || switches.length) throw Error('No first-login running badge or unwanted service opt-in');
+    click('.feed-bell'); click('dialog [data-guide="settings"]');
+    const keepAlive = find('.settings.alerts input') as HTMLInputElement;
+    if (keepAlive.checked || !keepAlive.parentElement?.textContent?.includes('SSH 后台保活')) throw Error('Keep-alive must default off');
+    click('.settings.alerts input');
+    flushSync(() => status({ enabled: false, state: 'permission' }));
+    if (keepAlive.checked || !find('.settings.alerts')?.textContent?.includes('允许通知')) throw Error('Rejected notification permission must be actionable');
+    click('.settings.alerts input');
+    flushSync(() => status({ enabled: true, state: 'running' }));
+    if (!keepAlive.checked || switches.join(',') !== 'true,true') throw Error('Keep-alive did not reflect native status');
+    flushSync(() => status({ enabled: false, state: 'off' }));
+    if (keepAlive.checked) throw Error('Stopping from the notification did not clear the setting');
+    click('dialog [aria-label="关闭"]');
+    hook('beta', 'waiting');
     if (!find('.session-card .ai-working') || !find('.island-waiting')) throw Error('Missing live signal');
     generation = 2;
     send({ type: 'disconnected', connectionId: 'alpha', terminalId: '' });
@@ -133,6 +152,7 @@ export async function runAIRecoveryTests() {
     click('.island-toggle');
     if (count('.island-ai-row[data-phase="done"][aria-label^="beta · work"]') !== 2) throw Error('Quick outcomes must be deduplicated only by their IDs');
     flushSync(() => root.render(null));
+    if (online.join(',') !== 'false,true,false') throw Error('Keep-alive must span individual reconnects and stop on teardown');
     flushSync(() => root.render(<App/>));
     await wait(() => probes.includes('alpha:login-3/sync') && probes.includes('beta:login-3/sync'), 'No listener after restart');
     snapshot(3, rows);
@@ -141,12 +161,15 @@ export async function runAIRecoveryTests() {
     snapshot(3, [...rows, row(10, 'done')]);
     if (find('.feed-bell b')?.textContent !== '1') throw Error('A new outcome was suppressed after restarting');
     return ['Stale session badges through SSH disconnect, absent PTY, new login and delayed reattach',
+      'Fresh-device discovery restores a running session with no prior notification settings',
+      'Opt-in SSH keep-alive, permission denial, notification stop, multi-host disconnect and shutdown',
       'Independent catch-up by server and event ID across restarts with no native notification flood',
       'Separate AI results, state filters, cross-server navigation and existing-only reattach from the island',
       'Listener and script health, stale approval suppression and authoritative empty snapshots',
       'Independent hook failure recovery and consecutive outcomes under the legacy debounce interval'];
   } finally {
     root.unmount(); mount.remove(); window.runtime = runtime; Object.assign(desktop, saved);
+    window.nohopKeepAlive = savedNative;
     localStorage.clear();
     for (const [key, value] of storage) localStorage.setItem(key, value);
   }

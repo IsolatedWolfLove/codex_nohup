@@ -20,7 +20,6 @@ events = {
 key = "nohop-codex-notifications"
 # Older clients check the first line before uninstalling a managed hook.
 marker = b"# Nohop Codex notification hook v1\n"
-shared = marker + b"# Shared Codex routing v6\n"
 # Released scripts in order, newest last. A marker alone doesn't establish
 # that the user hasn't edited the script. Unknown/newer versions are left alone.
 releases = (
@@ -37,12 +36,6 @@ releases = (
 
 def digest(content):
     return hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
-
-
-def needs_update(tool, content):
-    normalized = content.replace(b"\r\n", b"\n")
-    return digest(content) in releases[:-1] or (
-        tool == "codex" and normalized.startswith(marker) and not normalized.startswith(shared))
 
 
 def command(tool):
@@ -84,16 +77,24 @@ def integration_status(tool):
         if not registered:
             return item
         script = root / (tool + ".py")
-        if not script.is_file():
-            item["issue"] = "missing"
-            item["error"] = "通知脚本缺失，请卸载后重新启用"
-        elif script.is_symlink() or script.stat().st_size > 65536:
+        if root.resolve() != root or script.is_symlink() or (script.exists() and not script.is_file()):
             item["issue"] = "modified"
+            item["error"] = "脚本路径包含链接或非普通文件，请先手动移开后重新检测"
+        elif not script.exists():
+            item["issue"] = "missing"
+            item["error"] = "通知脚本缺失，可直接修复"
+            item["repairToken"] = "missing"
+        elif script.stat().st_size > 65536:
+            item["issue"] = "modified"
+            item["error"] = "脚本超过 64 KiB，请先手动备份并移开后重新检测"
         else:
             source = script.read_bytes()
-            item["updateAvailable"] = needs_update(tool, source)
-            if digest(source) != releases[-1]:
-                item["issue"] = "outdated" if digest(source) in releases else "modified"
+            version = digest(source)
+            if version != releases[-1]:
+                item["updateAvailable"] = version in releases
+                item["issue"] = "outdated" if version in releases else "modified"
+                # Bind explicit consent to the exact bytes shown as mismatched.
+                item["repairToken"] = hashlib.sha256(source).hexdigest()
             elif not complete:
                 item["issue"] = "rules"
             elif not os.access(root, os.W_OK | os.X_OK):

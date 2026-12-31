@@ -5,7 +5,7 @@ export interface DesktopApi {
   appVersion(): Promise<string>;
   checkForUpdate(): Promise<UpdateInfo>;
   openUpdate(tag: string, name: string): Promise<void>;
-  configureAI(id: string, action: 'sync' | 'probe' | 'install' | 'remove' | 'test', tool: AITool | '', session: string): Promise<AIIntegration[]>;
+  configureAI(id: string, action: 'discover' | 'sync' | 'probe' | 'install' | 'repair' | 'remove' | 'test', tool: AITool | '', sessionOrToken: string): Promise<AIIntegration[]>;
   notifyTerminal(id: string, title: string, body: string, sound: string): Promise<void>;
   connect(input: ConnectInput): Promise<ConnectionInfo>;
   onConnectionProgress(callback: (event: ConnectionProgress) => void): () => void;

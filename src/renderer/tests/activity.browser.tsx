@@ -22,6 +22,8 @@ export async function runActivityTests() {
   const sessions = ['work', 'build'].map(name => ({ name, group: 'jobs', attached: true, backend: 'tmux' as const }));
   const key = monitorKey(servers[0]);
   const savedMonitor = localStorage.getItem(key);
+  const otherKey = monitorKey(servers[1]);
+  const savedOther = localStorage.getItem(otherKey);
   let tabs = servers.flatMap(({ input: { connectionId } }) => sessions.map(({ name, backend }) => {
     const id = connectionId + '-' + name;
     return { key: id, id, connectionId, name, backend, cwd: '' };
@@ -46,24 +48,47 @@ export async function runActivityTests() {
     document.documentElement.toggleAttribute('data-effects', true);
     localStorage.removeItem(prefKey);
     localStorage.removeItem(key);
+    localStorage.removeItem(otherKey);
     window.runtime = { EventsOn(name, callback) { if (name === 'terminal:event') emit = callback; return noop; } };
     desktop.notifyTerminal = async () => {};
     const actions: string[] = [];
-    desktop.configureAI = async (id, action, tool) => {
+    let issue: 'outdated' | 'modified' | 'missing' = 'outdated';
+    desktop.configureAI = async (id, action, tool, token) => {
       actions.push([id, action, tool].join('/'));
-      return [{ tool: 'codex', enabled: true, found: true, updateAvailable: action === 'probe' }];
+      if (id === 'other') return [];
+      const repairToken = issue === 'missing' ? 'missing' : 'a'.repeat(64);
+      if (action === 'repair' && token !== repairToken) throw Error('Unexpected repair token');
+      return [{ tool: 'codex', enabled: true, found: true, ...(action === 'probe'
+        ? { updateAvailable: issue === 'outdated', issue, repairToken }
+        : action === 'repair' && issue !== 'missing' ? { backupName: 'codex.py.nohop-old.bak' } : {}) }];
     };
     flushSync(() => root.render(<Sidebar/>));
     const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await frame();
+    if (actions.join(',') !== 'dev/discover/,other/discover/' || localStorage.getItem(key) !== '1' || localStorage.getItem(otherKey)) {
+      throw Error('First login must discover without installing or remembering an empty server');
+    }
+    actions.length = 0;
     flushSync(() => find('.feed-bell')!.click());
     await frame();
     const upgrade = find('.integration .primary');
     if (upgrade?.textContent !== '更新脚本') throw Error('A legacy Codex hook needs an upgrade action');
     flushSync(() => upgrade.click());
     await frame();
-    if (actions.join(',') !== 'dev/probe/,dev/install/codex' || find('.integration .primary') || !find('.message')?.textContent?.includes('已备份')) {
+    if (actions.join(',') !== 'dev/probe/,dev/repair/codex' || find('.integration .primary') || !find('.message')?.textContent?.includes('已备份')) {
       throw Error('Updating a legacy hook should leave the integration installed');
     }
+    const click = (selector: string) => flushSync(() => find(selector)!.click());
+    issue = 'modified';
+    click('[aria-label="重新检测"]'); await frame();
+    if (find('.integration .primary')?.textContent !== '修复脚本') throw Error('No repair action');
+    click('.integration .primary'); click('.hook-confirm .secondary');
+    if (find('.hook-confirm') || actions.at(-1) !== 'dev/probe/') throw Error('Cancelled repair wrote to host');
+    click('.integration .primary'); click('.hook-confirm .primary'); await frame();
+    if (actions.at(-1) !== 'dev/repair/codex' || find('.hook-warning') || !find('.message')?.textContent?.includes('codex.py.nohop-old.bak')) throw Error('Missing backup or stale warning');
+    issue = 'missing';
+    click('[aria-label="重新检测"]'); await frame(); click('.integration .primary'); await frame();
+    if (!find('.message')?.textContent?.includes('恢复缺失') || actions.some(a => a.includes('remove'))) throw Error('Missing script required uninstall');
     flushSync(() => find('dialog button[aria-label="关闭"]')!.click());
     const animated = matchMedia('(prefers-reduced-motion: no-preference)').matches;
     send('other-work', 'running');
@@ -171,12 +196,12 @@ export async function runActivityTests() {
     actions.length = 0;
     flushSync(() => root.render(<Sidebar/>));
     await frame();
-    if (actions.join(',') !== 'dev/sync/') throw Error('Sync only integrations enabled on this device');
+    if (actions.join(',') !== 'dev/sync/,other/discover/') throw Error('Sync only previously enabled integrations');
     for (const connectionId of ['dev', 'dev', 'other']) {
       flushSync(() => emit({ type: 'ai-offline', connectionId, terminalId: '' }));
     }
     await new Promise(resolve => setTimeout(resolve, 1100));
-    if (actions.join(',') !== 'dev/sync/,dev/probe/') throw Error('Retry only the enabled listener once');
+    if (actions.join(',') !== 'dev/sync/,other/discover/,dev/probe/') throw Error('Retry only the enabled listener once');
     send('resumed', 'running');
     flushSync(() => root.render(<Sidebar reconnecting/>));
     await frame();
@@ -184,6 +209,8 @@ export async function runActivityTests() {
       throw Error('A manual reconnect must invalidate a badge even without a disconnect event');
     }
     return ['Manual reconnect retains grey badges when the old transport closes silently',
+      'New devices discover only installed hooks, with no settings recorded for empty hosts',
+      'Modified hook confirmation and cancellation, backup name, missing script recovery without uninstall',
       'Closing a tab retains its tmux session badge until the host reports idle',
       'AI notifications survive sleep and reconnect, enabled hosts sync managed hooks',
       'AI sidebar highlights across servers, running, waiting, completion, reading and disconnect',
@@ -198,6 +225,8 @@ export async function runActivityTests() {
     desktop.configureAI = configureAI;
     if (savedMonitor === null) localStorage.removeItem(key);
     else localStorage.setItem(key, savedMonitor);
+    if (savedOther === null) localStorage.removeItem(otherKey);
+    else localStorage.setItem(otherKey, savedOther);
     document.documentElement.toggleAttribute('data-effects', effects);
     if (savedPrefs !== null) localStorage.setItem(prefKey, savedPrefs);
   }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { run } from './wails.mjs';
 import { buildRenderer } from './renderer-build.mjs';
 import { installAndroidDownloads } from './android-downloads.mjs';
-import { installAndroidNotifications } from './android-notifications.mjs';
+import { installAndroidNotifications, installAndroidKeepAlive } from './android-notifications.mjs';
 import { installAndroidCamera } from './android-camera.mjs';
 import { installAndroidIcons } from './android-icons.mjs';
 import { configureAndroidBuild } from './android-project.mjs';
@@ -47,9 +47,9 @@ await edit('app/src/main/res/values/strings.xml', text => text.replace('Wails Ap
 await edit('app/src/main/res/layout/activity_main.xml', text => text.replace('android:id="@+id/main_container"', 'android:id="@+id/main_container" android:fitsSystemWindows="true"'));
 await edit('app/src/main/AndroidManifest.xml', text => text
   .replace('android:allowBackup="true"', 'android:allowBackup="false"')
-  .replace(/^.*<uses-permission android:name="android.permission.(?:VIBRATE|USE_BIOMETRIC|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA|FOREGROUND_SERVICE|FOREGROUND_SERVICE_DATA_SYNC)" \/>\s*$/gm, '')
-  .replace(/\s*<queries>[\s\S]*?<\/queries>/, '')
-  .replace(/\s*<service[\s\S]*?\/>/, ''));
+  .replace(/^.*<uses-permission android:name="android.permission.(?:VIBRATE|USE_BIOMETRIC|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA)" \/>\s*$/gm, '')
+  .replace(/\s*<queries>[\s\S]*?<\/queries>/, ''));
+await installAndroidKeepAlive(project);
 await installAndroidCamera(project);
 await installAndroidIcons(project);
 await writeFile(path.join(project, 'local.properties'), `sdk.dir=${sdk}\n`);

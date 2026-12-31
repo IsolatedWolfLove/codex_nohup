@@ -539,3 +539,101 @@ func TestAISnapshotValidation(t *testing.T) {
 		t.Fatal(string(wire))
 	}
 }
+
+func TestAIDiscoverAndRepair(t *testing.T) {
+	root := aiHome(t)
+	ch := make(chan TerminalEvent, 20)
+	client := New(func(e TerminalEvent) { ch <- e }, nil, nil, nil, nil)
+	client.conn = &connection{local: true, info: ConnectionInfo{Platform: "linux", Backend: "screen"}, done: make(chan struct{})}
+	defer client.Disconnect()
+	configure := func(action, token string) []AIIntegration {
+		t.Helper()
+		items, err := client.ConfigureAI(action, "claude", token)
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		return items
+	}
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if len(configure("discover", "")) != 0 {
+		t.Fatal("discovered a nonexistent hook")
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatal("discovery created a directory")
+	}
+	installHook(t, "claude")
+	t.Setenv("STY", "317.net")
+	runHook(t, root, "claude", `{"hook_event_name":"UserPromptSubmit"}`)
+	path := filepath.Join(root, "claude.py")
+	settings := filepath.Join(os.Getenv("HOME"), ".claude/settings.json")
+	state := filepath.Join(root, "status-claude.json")
+	config, history := read(settings), read(state)
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkSnapshot := func(health string) {
+		t.Helper()
+		select {
+		case e := <-ch:
+			if e.Type != "ai-snapshot" || e.Health["claude"] != health || (health == "ok" && (len(e.Snapshot) != 1 || e.Snapshot[0].Phase != "running" || e.Snapshot[0].SessionName != "net")) {
+				t.Fatalf("unexpected snapshot: %+v", e.AIUpdate)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing snapshot", health)
+		}
+	}
+	write(aiHook + "# custom\r\n")
+	items := configure("discover", "")
+	if len(items) != 1 || items[0].Tool != "claude" || items[0].Issue != "modified" || len(items[0].RepairToken) != 64 || items[0].UpdateAvailable {
+		t.Fatal(items)
+	}
+	checkSnapshot("modified")
+	const edited = "# another client changed this file\r\n"
+	write(edited)
+	if _, err := client.ConfigureAI("repair", "claude", items[0].RepairToken); err == nil {
+		t.Fatal("stale repair token accepted")
+	}
+	if _, err := client.ConfigureAI("test", "claude", "net"); err == nil {
+		t.Fatal("ran unrecognized script")
+	}
+	observed := configure("sync", "")[1]
+	if read(path) != edited {
+		t.Fatal("sync modified an unknown script")
+	}
+	fixed := configure("repair", observed.RepairToken)[1]
+	if fixed.Issue != "" || fixed.BackupName == "" || read(filepath.Join(root, fixed.BackupName)) != edited || read(path) != aiHook {
+		t.Fatal("repair failed", fixed)
+	}
+	checkSnapshot("ok")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	missing := configure("probe", "")[1]
+	if missing.RepairToken != "missing" {
+		t.Fatal(missing)
+	}
+	if err := os.Symlink(settings, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ConfigureAI("repair", "claude", missing.RepairToken); err == nil || configure("probe", "")[1].RepairToken != "" {
+		t.Fatal("accepted a symbolic link")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fixed = configure("repair", missing.RepairToken)[1]
+	if fixed.Issue != "" || fixed.BackupName != "" || read(path) != aiHook || read(settings) != config || read(state) != history {
+		t.Fatal("missing script or changed settings/history", fixed)
+	}
+	checkSnapshot("ok")
+}

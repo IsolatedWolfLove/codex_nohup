@@ -312,14 +312,15 @@ cat "$HOME/panes"
 		c.mu.Unlock()
 		c.Disconnect()
 	}()
-	configure := func(action string, upgrade bool) {
+	configure := func(action, token string) string {
 		t.Helper()
-		items, err := c.ConfigureAI(action, "codex", "")
-		if err != nil || len(items) != 3 || !items[0].Enabled || items[0].UpdateAvailable != upgrade {
+		items, err := c.ConfigureAI(action, "codex", token)
+		if err != nil || len(items) != 3 || !items[0].Enabled || items[0].UpdateAvailable {
 			t.Fatalf("unexpected %s result %v: %v", action, items, err)
 		}
+		return items[0].RepairToken
 	}
-	configure("install", false)
+	configure("install", "")
 	script := filepath.Join(home, ".local/share/nohop-codex/hooks/codex.py")
 	config := filepath.Join(home, ".codex/hooks.json")
 	toml := filepath.Join(home, ".codex/config.toml")
@@ -329,12 +330,12 @@ cat "$HOME/panes"
 	write(config, original)
 	write(toml, title)
 	write(script, old)
-	configure("probe", true)
+	token := configure("probe", "")
 	if read(script) != old {
 		t.Fatal("probe changed the installed hook")
 	}
-	configure("install", false)
-	configure("install", false)
+	configure("repair", token)
+	configure("install", "")
 	backups, _ := filepath.Glob(script + ".nohop-*.bak")
 	if len(backups) != 1 || read(backups[0]) != old || read(script) != aiHook || read(config) != original || read(toml) != title {
 		t.Fatal("script upgrade must back up once and preserve both Codex configs")

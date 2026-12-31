@@ -129,3 +129,47 @@ test('Android camera uses the private FileProvider and coexists with exports and
     await assert.rejects(installAndroidCamera(project), /already installed/);
   } finally { await rm(project, { recursive: true, force: true }); }
 });
+
+test('SSH keep-alive is an opt-in private foreground service with independent notification consent', async () => {
+  const { installAndroidKeepAlive, installAndroidNotifications } = await import('./android-notifications.mjs');
+  const project = await mkdtemp(path.join(os.tmpdir(), 'nohop-keep-alive-'));
+  const main = path.join(project, 'app/src/main');
+  const dir = path.join(main, 'java/com/wails/app');
+  try {
+    await mkdir(dir, { recursive: true });
+    const source = path.join(dir, 'MainActivity.java');
+    const manifest = path.join(main, 'AndroidManifest.xml');
+    await writeFile(source, [
+      '    @Override', '    protected void onCreate(Bundle state) {',
+      '        webView.addJavascriptInterface(new WailsJSBridge(bridge, webView), "wails");',
+      '    }', '        super.onRequestPermissionsResult(requestCode, permissions, grantResults);',
+      '        super.onResume();', '        super.onPause();', '        super.onDestroy();',
+    ].join('\n'));
+    await writeFile(manifest, [
+      '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+      '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
+      '<service android:name=".WailsForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />',
+    ].join('\n'));
+    await installAndroidNotifications(project);
+    await installAndroidKeepAlive(project);
+    const result = await readFile(source, 'utf8');
+    const xml = await readFile(manifest, 'utf8');
+    assert.match(result, /addJavascriptInterface\(keepAlive, "nohopKeepAlive"\)/);
+    assert.match(result, /keepAlive\.permission/);
+    assert.match(result, /keepAlive\.resume\(\)/);
+    assert.match(result, /keepAlive\.pause\(\)/);
+    assert.match(result, /keepAlive\.destroy\(\)/);
+    assert.match(result, /"ai:permission".*granted.*\+/);
+    assert.match(result, /"ai:open".*id.*JSONObject.quote/);
+    assert.match(xml, /FOREGROUND_SERVICE_SPECIAL_USE/);
+    assert.match(xml, /android:exported="false"/);
+    assert.match(xml, /android:stopWithTask="true"/);
+    assert.match(xml, /PROPERTY_SPECIAL_USE_FGS_SUBTYPE/);
+    assert.doesNotMatch(xml, /DATA_SYNC|dataSync/);
+    const service = await readFile(path.join(dir, 'WailsForegroundService.java'), 'utf8');
+    assert.match(service, /getBoolean\("keepAlive", false\)/);
+    assert.match(service, /START_NOT_STICKY/);
+    assert.match(service, /ACTION_STOP/);
+    await assert.rejects(installAndroidKeepAlive(project), /template changed/);
+  } finally { await rm(project, { recursive: true, force: true }); }
+});

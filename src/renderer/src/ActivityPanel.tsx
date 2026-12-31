@@ -37,16 +37,21 @@ function Integrations({ server, active, feed }: { server: ServerConnection; acti
   const [items, setItems] = useState<AIIntegration[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [confirm, setConfirm] = useState<AITool>();
   const health = feed.health[server.input.connectionId];
-  async function run(action: 'probe' | 'install' | 'remove' | 'test', tool: AITool | '' = '') {
+  async function run(action: 'probe' | 'install' | 'repair' | 'remove' | 'test', tool: AITool | '' = '') {
     if (!server.info || busy) return;
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); setConfirm(undefined);
     try {
-      const result = await feed.configure(server, action, tool, active?.name ?? '');
+      const previous = items.find(i => i.tool === tool);
+      const result = await feed.configure(server, action, tool, action === 'repair' ? previous?.repairToken : active?.name);
       setItems(result);
-      if (action === 'install') setMessage(items.some(item => item.tool === tool && item.updateAvailable)
-        ? '已备份并更新通知脚本。请在终端发送一条消息，完成后查看通知记录。'
-        : '已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
+      if (action === 'repair' || (action === 'install' && previous?.updateAvailable)) {
+        const updated = result.find(i => i.tool === tool);
+        if (!updated?.enabled || updated.repairToken) setMessage('脚本状态已变化，请重新检测。');
+        else setMessage((updated.backupName ? '已备份并替换脚本。备份位于 ~/.local/share/nohop-codex/hooks/' + updated.backupName : '已恢复缺失的脚本。') +
+          ' 工具配置和离线记录已保留。' + (updated.issue ? hookIssues[updated.issue] : '已重新启动监听。'));
+      } else if (action === 'install') setMessage('已安装。请重新启动对应的 CLI，并在 /hooks 中检查和信任新增的规则。');
       if (action === 'remove') setMessage('已移除通知脚本及对应规则，请重新启动该 CLI。');
       if (action === 'test') setMessage('已请求测试，请在通知记录中核对结果。');
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
@@ -65,10 +70,17 @@ function Integrations({ server, active, feed }: { server: ServerConnection; acti
       </div>}
       <p>启用会备份并更新此账号的工具配置，需要 Python 3。重连时自动更新未经修改的已知旧版。每个工具在主机保留近 7 天最多 100 条结束记录，不保存对话内容。卸载会清除对应记录，保留配置备份。</p>
       {!items.length && busy && <p>正在检测…</p>}
-      {items.map(({ tool, found, enabled, error, updateAvailable, issue }) => <div className="integration" key={tool}>
+      {items.map(({ tool, found, enabled, error, updateAvailable, issue, repairToken }) => <div className="integration" key={tool}>
         <div><strong>{toolNames[tool]}</strong><small>{error || (updateAvailable ? '有新版通知脚本，更新前将备份原文件' : issue ? hookIssues[issue] : enabled ? '已配置' : found ? '已检测到' : '未在 PATH 中找到')}</small></div>
-        {updateAvailable && <button className="primary" title="仅备份并更新 Nohop 通知脚本，保留工具配置和标题" disabled={busy} onClick={() => void run('install', tool)}>更新脚本</button>}
-        {enabled && <button className="secondary" title="从当前主机发送测试事件" disabled={busy || !active?.id || !!error} onClick={() => void run('test', tool)}>测试</button>}
+        {enabled && repairToken && (confirm === tool ? <div className="hook-confirm">
+          <p>主机上的 {toolNames[tool]} 脚本可能来自更新的客户端或包含自定义修改。确认后会先备份，再用此客户端的内置脚本替换。保留现有规则和离线记录。</p>
+          <button className="secondary" onClick={() => setConfirm(undefined)}>取消</button>
+          <button className="primary" onClick={() => void run('repair', tool)}>备份并替换</button>
+        </div> : <button className="primary" disabled={busy} onClick={() => {
+          if (issue === 'modified') { setMessage(''); setConfirm(tool); }
+          else void run('repair', tool);
+        }}>{updateAvailable ? '更新脚本' : '修复脚本'}</button>)}
+        {enabled && <button className="secondary" title="从当前主机发送测试事件" disabled={busy || !active?.id || !!error || issue === 'modified'} onClick={() => void run('test', tool)}>测试</button>}
         <button className={enabled ? 'secondary' : 'primary'} disabled={busy || (!!error && !enabled)} onClick={() => void run(enabled ? 'remove' : 'install', tool)}>{enabled ? '卸载' : '启用'}</button>
       </div>)}
       {message && <p className="message" role="status">{message}</p>}
@@ -112,6 +124,10 @@ export function ActivityPanel({ feed, server, active, onReturn }: {
         </button>)}
       </div>}
       {page === 'settings' && <div className="settings alerts">
+        {feed.keepAlive && <>
+          <label>SSH 后台保活<input type="checkbox" checked={feed.keepAlive.enabled} onChange={e => feed.keepAlive!.change(e.target.checked)}/></label>
+          <small role="status">{feed.keepAlive.message} 系统省电或网络变化仍可能导致断线。</small>
+        </>}
         {import.meta.env.MODE === 'android' && <label>Android 系统通知<input type="checkbox" checked={prefs.android} onChange={e => feed.enableAndroid(e.target.checked)}/></label>}
         <label>免打扰<input type="checkbox" checked={prefs.quiet} onChange={e => change({ quiet: e.target.checked })}/></label>
         <label>仅后台会话提醒<input type="checkbox" checked={prefs.background} onChange={e => change({ background: e.target.checked })}/></label>
