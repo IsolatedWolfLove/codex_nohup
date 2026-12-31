@@ -15,7 +15,7 @@ await buildRenderer(target);
 await mkdir('build/bin', { recursive: true });
 if (target === 'windows') wails(['generate', 'syso', '-arch', 'amd64', '-icon', 'build/windows/icon.ico', '-manifest', 'scripts/windows.manifest', '-out', 'rsrc_windows_amd64.syso']);
 run('go', ['build', '-trimpath', '-tags', target === 'linux' ? 'production,gtk3,purego' : 'production', '-ldflags', target === 'windows' ? '-s -w -H windowsgui' : '-s -w', '-o', target === 'windows' ? 'build/bin/nohop-codex.exe' : 'build/bin/nohop-codex', '.']);
-if (target === 'windows') run('makensis', [`/DPRODUCT_VERSION=${pkg.version}`, 'scripts/windows-installer.nsi']);
+if (target === 'windows') run('makensis', ['/INPUTCHARSET', 'UTF8', `/DPRODUCT_VERSION=${pkg.version}`, 'scripts/windows-installer.nsi']);
 await mkdir('release', { recursive: true });
 if (target === 'windows') {
   await cp('build/bin/nohop-codex.exe', `release/nohop-codex-${pkg.version}-windows-amd64.exe`);

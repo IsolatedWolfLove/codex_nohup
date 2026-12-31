@@ -2,6 +2,10 @@
 
 [返回使用说明](README.md) · [查看发布包](https://github.com/IsolatedWolfLove/codex_nohup/releases)
 
+## v3.6.24-beta.6（测试标签）
+
+- 修复 beta.5 的 Windows 安装包中关闭旧客户端的确认框和启动选项显示乱码的问题。构建时明确使用 UTF-8 读取安装脚本，并检查中文是否正确解码。使用 Windows 请直接安装此版本或更新版本。
+
 ## v3.6.24-beta.5（测试标签）
 
 - 修复 Codex 共享后台把多个会话的「工作中」都标到启动窗格的问题。同目录下无法确认归属时，跳过可能误发的结束提醒。

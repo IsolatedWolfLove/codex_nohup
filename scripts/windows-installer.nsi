@@ -1,4 +1,8 @@
 Unicode True
+; Unicode controls output only. Catch a wrong input code page before packaging.
+!if "启动" != "${U+542F}${U+52A8}"
+ !error "Read windows-installer.nsi with makensis /INPUTCHARSET UTF8"
+!endif
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
