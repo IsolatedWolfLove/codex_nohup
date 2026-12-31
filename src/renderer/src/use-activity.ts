@@ -76,11 +76,15 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
       identities.current.set(id, identity);
     }
     const open = new Set(tabs.map(activityKey));
-    const closed = new Set(previousTabs.current.map(activityKey).filter(id => !open.has(id)));
+    const closed = new Map(previousTabs.current.filter(tab => !open.has(activityKey(tab))).map(tab => [activityKey(tab), tab]));
     previousTabs.current = tabs;
     let changed = false;
     for (const [id, event] of Object.entries(states.current)) {
-      if (!hosts.has(event.connectionId) || replaced.has(event.connectionId) || closed.has(id)) {
+      // Closing a tab releases the PTY. The host listener still owns live
+      // tmux badges and may receive no further hook until the turn ends.
+      const tab = closed.get(id);
+      const keep = tab?.backend === 'tmux' && !tab.ended && event.tool !== 'terminal' && activePhase(event.phase);
+      if (!hosts.has(event.connectionId) || replaced.has(event.connectionId) || (tab && !keep)) {
         delete states.current[id];
         changed = true;
       }
@@ -91,6 +95,13 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
     setRecords(list => markRead(replaced.size ? list.filter(n => !replaced.has(n.event.connectionId)) : list,
       n => !hosts.has(n.event.connectionId) || (closed.has(n.id) && !n.offline)));
   }, [tabs, servers]);
+
+  function sessionKilled(connectionId: string, name: string, backend: string) {
+    const id = activityKey({ connectionId, name, backend });
+    delete states.current[id];
+    setSignals({ ...states.current });
+    readNotices(id);
+  }
 
   function readNotices(id?: string, auto = false) {
     // An automatically restored foreground PTY should not acknowledge last
@@ -298,7 +309,7 @@ export function useActivity(servers: ServerConnection[], tabs: OpenTerminal[], c
       }
     },
   } : undefined;
-  return { prefs, change, records, signals, highlights, open, toast, waiting, tasks,
+  return { prefs, change, records, signals, highlights, open, toast, waiting, tasks, sessionKilled,
     health: monitor.health, configure: monitor.configure, retry: monitor.retry,
     readAll: () => readNotices(), clear: () => { setRecords([]); setToast(undefined); },
     enableAndroid(enabled: boolean) {

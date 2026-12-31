@@ -437,6 +437,7 @@ export function App({ onGuide, coveredByPractice = false, sampleDownload }: {
       if (!isCurrentConnection(connectionId, info)) throw Error('连接已更换，请重新确认会话');
       await desktop.killSession(connectionHandle(connectionId, info.instanceId), name);
       if (!isCurrentConnection(connectionId, info)) return;
+      activity.sessionKilled(connectionId, name, info.backend);
       forgetLabel(connectionId, name);
       const closed = terminals.filter((item) => item.name === name && item.connectionId === connectionId);
       await Promise.all(closed.map((item) => desktop.closeTerminal(item.id).catch(() => undefined)));

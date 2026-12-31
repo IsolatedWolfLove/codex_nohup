@@ -72,7 +72,7 @@ function Integrations({ server, active, feed }: { server: ServerConnection; acti
         <button className={enabled ? 'secondary' : 'primary'} disabled={busy || (!!error && !enabled)} onClick={() => void run(enabled ? 'remove' : 'install', tool)}>{enabled ? '卸载' : '启用'}</button>
       </div>)}
       {message && <p className="message" role="status">{message}</p>}
-      <small>测试验证通知通道。Codex 的提问和手动审批提醒需要 tmux 标题显示 Action Required。回合结束时无法区分的会话会一起提醒。agy 的等待提示还需要终端转发状态信号。</small>
+      <small>测试验证通知通道。Codex 通过 tmux 标题的转圈动画补充运行状态，通过 Action Required 识别提问和手动审批。共享后台无法确认会话时可能跳过结束提醒。agy 的等待提示需要终端转发状态信号。</small>
     </> : <p>{server.info ? '自动安装目前支持 Linux 主机。可开启终端原生提醒。' : '连接后可检测工具。'}</p>}
   </section>;
 }

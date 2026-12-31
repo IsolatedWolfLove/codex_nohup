@@ -157,6 +157,15 @@ export async function runActivityTests() {
     if (!find('.session-card .ai-working')) throw Error('Reattaching lost the running indicator');
     send('resumed', 'done');
     if (find('.session-card .ai-working')) throw Error('Reattached session ignored AI completion');
+    send('resumed', 'running');
+    const attached = tabs;
+    tabs = tabs.filter(tab => tab.id !== 'resumed');
+    flushSync(() => root.render(<Sidebar/>));
+    await frame();
+    if (!find('.session-card .ai-working')) throw Error('Closing the tab hid a running tmux task');
+    flushSync(() => emit({ type: 'ai', tool: 'codex', phase: 'idle', terminalId: '', connectionId: 'dev', sessionName: 'work' }));
+    if (find('.session-card .ai-working')) throw Error('Idle signal missed a closed tab');
+    tabs = attached;
     flushSync(() => root.render(null));
     localStorage.setItem(key, '1');
     actions.length = 0;
@@ -175,6 +184,7 @@ export async function runActivityTests() {
       throw Error('A manual reconnect must invalidate a badge even without a disconnect event');
     }
     return ['Manual reconnect retains grey badges when the old transport closes silently',
+      'Closing a tab retains its tmux session badge until the host reports idle',
       'AI notifications survive sleep and reconnect, enabled hosts sync managed hooks',
       'AI sidebar highlights across servers, running, waiting, completion, reading and disconnect',
       'AI working badges on sessions, folded groups and other servers with motion preferences',

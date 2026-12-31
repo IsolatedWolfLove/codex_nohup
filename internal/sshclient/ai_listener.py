@@ -9,9 +9,12 @@ import uuid
 
 bindings = {}
 running = {}
+turn_started = {}
 waiting = set()
+ended = {}
 rechecks = []
 recovering = {}
+recovery_frames = {}
 recovering_prompts = set()
 recent = set()
 snapshot_times = {}
@@ -45,7 +48,7 @@ def codex_sessions(token, phase, submit, panes):
     return {name for pane, name, _, _ in panes if pane in selected}
 
 
-def status(name, tool, phase, observed_at=None, record=None):
+def status(name, tool, phase, observed_at=None, record=None, since=None):
     if watched and tool not in watched:
         return
     if tool == "codex" and phase != "test":
@@ -54,14 +57,16 @@ def status(name, tool, phase, observed_at=None, record=None):
             observed_at = now
         elif not 0 <= observed_at <= now:
             return
-        # The shared observer can still be counting idle samples from a
-        # previous turn. Its last spinner must belong to this running turn.
-        if phase in ("idle", "keepalive"):
-            if name not in running or observed_at < running[name]:
+        if phase == "spinning":
+            # Only fill a missing start. A delayed observer sample must not
+            # undo a prompt, explicit result or silent reset from this turn.
+            if name in running or name in waiting or observed_at <= ended.get(name, -1):
                 return
-            if phase == "keepalive":
+            phase = "running"
+        if phase == "keepalive":
+            if name in running and observed_at >= running[name]:
                 running[name] = observed_at
-                return
+            return
         if phase == "resumed":
             # A previous question may have been dismissed and stopped
             # between samples. Don't resurrect it after a result or abort.
@@ -69,8 +74,12 @@ def status(name, tool, phase, observed_at=None, record=None):
                 return
             phase = "running"
         if phase == "idle":
-            # Don't replace an explicit result, a question or a newer turn.
-            if now - running[name] < 1.5:
+            # Match the last spinner against the start of the turn. A tool
+            # refresh extends the timeout without starting another turn.
+            if name not in running:
+                return
+            started = turn_started.get(name, running[name])
+            if observed_at < started or now - started < 1.5:
                 return
             for token, panes in list(bindings.items()):
                 if name in panes.values():
@@ -86,9 +95,16 @@ def status(name, tool, phase, observed_at=None, record=None):
         else:
             waiting.discard(name)
         if phase == "running":
+            ended.pop(name, None)
             running[name] = observed_at
+            turn_started[name] = since if type(since) in (int, float) and 0 <= since <= observed_at else observed_at
         else:
             running.pop(name, None)
+            turn_started.pop(name, None)
+            if phase in ("done", "failed", "cancelled", "idle"):
+                if len(ended) >= 256:
+                    ended.pop(next(iter(ended)))
+                ended[name] = now
     # SSH logins can have an ASCII locale. Keep the wire format portable.
     print(json.dumps(record or [name, tool, phase]), flush=True)
 
@@ -103,14 +119,14 @@ def dispatch(data):
         # A hook can commit before the snapshot and send after socket bind.
         key = (event["tool"], event["sessionName"])
         if event["eventId"] not in recent and event["at"] >= snapshot_times.get(key, 0):
-            status(event["sessionName"], event["tool"], event["phase"], record=public_record(event))
+            status(event["sessionName"], event["tool"], event["phase"], record=public_record(event), since=event.get("since"))
         return
     if not isinstance(event, list):
         return
     if len(event) == 3 and all(isinstance(field, str) for field in event):
         status(*event)
     elif (len(event) == 4 and isinstance(event[0], str) and event[1] == "codex"
-          and event[2] in ("idle", "keepalive", "resumed") and type(event[3]) in (int, float)):
+          and event[2] in ("idle", "keepalive", "resumed", "spinning") and type(event[3]) in (int, float)):
         status(*event)
     elif len(event) == 4:
         token, phase, submit, panes = event
@@ -141,15 +157,18 @@ def recover_turns(expected, initial=False):
         hook = verified_hook("codex", expected)
         if not hook:
             return
+        if initial:
+            hook["start_prompt_watch"]()
         sampled = time.monotonic()
         panes = list(hook["codex_panes"]())
-        busy = {name for _, name, _, spinning, _ in panes if spinning}
+        frames = {(pane, name): frame for pane, name, _, frame, _ in panes if frame}
+        busy = {name for _, name in frames}
         prompts = {name for _, name, _, _, prompt in panes if prompt}
         if initial:
             recovering.update(dict.fromkeys(busy - prompts, sampled))
+            recovery_frames.clear()
+            recovery_frames.update(frames)
             recovering_prompts.update(prompts)
-            if recovering or prompts:
-                hook["start_prompt_watch"]()
             return {row[1] for row in panes} - prompts
         # Another device may already own the shared observer. In that case
         # it has notified the previous socket and will not repeat the prompt.
@@ -162,6 +181,11 @@ def recover_turns(expected, initial=False):
         for name in list(recovering):
             if name not in busy or name in prompts:
                 del recovering[name]
+                continue
+            # Another device's observer may already have announced this
+            # turn. Confirm movement independently on the same pane.
+            if name not in running and not any(key[1] == name and key in recovery_frames
+                                               and recovery_frames[key] != frame for key, frame in frames.items()):
                 continue
             # Replaying a badge must not invalidate the observer's last spinner.
             running.setdefault(name, recovering[name])
@@ -180,7 +204,9 @@ def check_health():
 
 def initial_snapshot(expected, tmux):
     running.clear()
+    turn_started.clear()
     waiting.clear()
+    ended.clear()
     recovering.clear()
     recovering_prompts.clear()
     recent.clear()
@@ -204,12 +230,18 @@ def initial_snapshot(expected, tmux):
                     if name not in active and now - row["at"] / 1000 < 10:
                         recovering.pop(name, None)
                         recovering_prompts.discard(name)
+                        ended[name] = time.monotonic()
             for name, row in active.items():
                 age = max(0, now - row["at"] / 1000)
                 # Slow PTY reattachment must not lose an active session. Old
                 # Codex tasks require independent confirmation from tmux.
                 if tool == "codex":
                     if live is not None and name not in live:
+                        continue
+                    if live is not None and not row.get("direct") and (name not in recovering or not row.get("thread")):
+                        # A shared server may have missed Stop while offline.
+                        # Its thread binding is for routing, not proof of work.
+                        # Old unbound launcher records also need live movement.
                         continue
                     if name in recovering:
                         age = 0
@@ -261,7 +293,8 @@ os.umask(0o077)
 expected, enabled, backend = sys.argv[1:4]
 watched = set(enabled.split(",")) & configs.keys()
 # Retain the older live/binding prefixes during mixed-version upgrades.
-path = "watch-v2-live-t-state-" + uuid.uuid4().hex + ".sock"
+observe = backend == "tmux" and "codex" in watched
+path = "watch-v2-live-t-state-" + ("panes-" if observe else "") + uuid.uuid4().hex + ".sock"
 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
     sock.bind(path)
     identity = os.stat(path)
@@ -281,6 +314,14 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
                     # finished while the listener was running with a bad hook.
                     health = send_snapshot()
                 else:
+                    if observe and current["codex"] == "ok":
+                        # Reacquire the shared lock if the observer exited.
+                        try:
+                            hook = verified_hook("codex", expected)
+                            if hook:
+                                hook["start_prompt_watch"]()
+                        except OSError:
+                            current["codex"] = "runtime"
                     health = current
                     print(json.dumps({"health": health}), flush=True)
                 next_check = now + heartbeat
@@ -289,6 +330,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
                 recover_turns(expected)
                 if not rechecks:
                     recovering.clear()
+                    recovery_frames.clear()
                     recovering_prompts.clear()
             timeout = next_timeout()
             wake_at = min(next_check, rechecks[0]) if rechecks else next_check

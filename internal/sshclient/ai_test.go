@@ -660,10 +660,11 @@ from unittest.mock import patch
 with open("codex.py", "rb") as script:
     expected = hashlib.sha256(script.read().replace(b"\r\n", b"\n")).hexdigest()
 rows = "%0\tllmtry\tcodex\t/project\t⠋ work\n%1\tidle\tcodex\t/project\tidle\n"
-with patch("subprocess.check_output", return_value=rows.encode()), patch("subprocess.Popen") as observer:
+with patch("subprocess.check_output", return_value=rows.encode()) as probe, patch("subprocess.Popen") as observer:
     recover_turns(expected, initial=True)
     observer.assert_called_once()
     assert set(recovering) == {"llmtry"}
+    probe.return_value = rows.replace("⠋", "⠸").encode()
     recover_turns(expected)
     recover_turns(expected)  # tab attached after the first snapshot
     assert running["llmtry"] == recovering["llmtry"]

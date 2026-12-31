@@ -168,6 +168,241 @@ func TestAICodexOfflineBinding(t *testing.T) {
 	}
 }
 
+func TestCodexManagedDaemonInheritedPane(t *testing.T) {
+	root := aiHome(t)
+	installHook(t, "codex")
+	home := os.Getenv("HOME")
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("TMUX_PANE", "%27")
+	// The daemon's original pane still exists, so display-message succeeds
+	// even when a hook belongs to a different terminal entirely.
+	tmux := `#!/bin/sh
+if [ "$1" = display-message ]; then echo vps; exit; fi
+case "$*" in
+  *session_activity*) sed "s/RECENT/$(date +%s)/g" "$HOME/panes" ;;
+  *) cut -f1-3,5- "$HOME/panes" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(home, "tmux"), []byte(tmux), 0700); err != nil {
+		t.Fatal(err)
+	}
+	panes := func(download, vps string) {
+		t.Helper()
+		data := "%25\tgit\tcodex\t0\t/repo\t⠋ secret\n" +
+			"%27\tvps\tcodex\t0\t/shared\t" + vps + "\n" +
+			"%28\tdownload\tcodex\tRECENT\t/shared\t" + download + "\n" +
+			"%33\tnet\tcodex\t0\t/net\t⠧ busy\n"
+		if err := os.WriteFile(filepath.Join(home, "panes"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(thread, cwd, event string) {
+		t.Helper()
+		// Use an actual parent process with the Codex 0.180 daemon flags.
+		parent := `import subprocess,sys; sys.exit(subprocess.call([sys.executable, "-I", sys.argv[1], "codex"]))`
+		cmd := exec.Command("python3", "-I", "-c", parent, filepath.Join(root, "codex.py"), "app-server", "--listen", "unix://", "--managed-daemon")
+		cmd.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":%q,"cwd":%q,"hook_event_name":%q}`, thread, cwd, event))
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatal(err, string(out))
+		}
+	}
+	panes("idle", "⠙ busy")
+	run("private-1", "/repo", "UserPromptSubmit")
+	run("private-2", "/shared", "UserPromptSubmit") // before download starts animating
+	panes("⠙ busy", "⠋ busy")
+	run("private-3", "/shared", "PostToolUse")
+	run("unrelated", "/outside-tmux", "Stop")
+	panes("idle", "⠸ busy")
+	run("private-2", "/shared", "Stop")
+	run("private-1", "/repo", "Interrupt")
+	run("unknown", "/shared", "Stop") // neither an identified turn nor a unique pane
+	data, err := os.ReadFile(filepath.Join(root, "status-codex.json"))
+	if err != nil || strings.Contains(string(data), "private") || strings.Contains(string(data), "secret") || strings.Contains(string(data), "/shared") {
+		t.Fatal("invalid managed daemon state", err)
+	}
+	var state struct {
+		Active  map[string]AIStatus
+		Results []AIStatus
+	}
+	if err := json.Unmarshal(data, &state); err != nil || len(state.Active) != 1 || state.Active["vps"].Phase != "running" || len(state.Results) != 2 ||
+		state.Results[0].SessionName != "download" || state.Results[0].Phase != "done" || state.Results[0].Start == 0 ||
+		state.Results[1].SessionName != "git" || state.Results[1].Phase != "cancelled" || state.Results[1].Start == 0 {
+		t.Fatalf("a shared daemon routed a turn to its launcher: %+v (%v)", state, err)
+	}
+	// A CLI running directly in its own pane still has an authoritative ID.
+	runHook(t, root, "codex", `{"session_id":"direct","cwd":"/repo","hook_event_name":"Stop"}`)
+	data, err = os.ReadFile(filepath.Join(root, "status-codex.json"))
+	if err != nil || json.Unmarshal(data, &state) != nil || len(state.Results) != 3 || state.Results[2].SessionName != "vps" {
+		t.Fatal("direct tmux hook lost its pane", err)
+	}
+	panes("idle", "idle")
+	run("private-4", "/net", "PostToolUse")
+	run("", "/shared", "UserPromptSubmit") // missing thread must not trust %27 either
+	data, err = os.ReadFile(filepath.Join(root, "status-codex.json"))
+	state.Active = nil
+	if err != nil || json.Unmarshal(data, &state) != nil || len(state.Active) != 1 || state.Active["net"].Phase != "running" {
+		t.Fatalf("net refreshed an idle launcher: %+v (%v)", state, err)
+	}
+}
+
+func TestCodexDaemonUpgrade(t *testing.T) {
+	root := aiHome(t)
+	installHook(t, "codex")
+	listener, _, _ := strings.Cut(aiListener, "\nos.chdir(")
+	cmd := exec.Command("python3", "-I", "-c", listener+`
+from unittest.mock import patch
+expected = releases[-1]
+hook = verified_hook("codex", expected)
+watched.add("codex")
+panes = [["%27", "vps", True, False], ["%28", "download", True, True]]
+choose = hook["shared_sessions"]
+assert not choose({}, "new", True, panes, set())  # old spinner predates this submit
+other = {"download": {"thread": "old", "sample": time.monotonic()}}
+assert not choose(other, "new", False, panes, set())  # only the idle launcher is unbound
+assert choose(other, "new", True, panes, {"%27"}) == {"vps"}
+assert not choose(other, "new", False, panes, set(), True)
+hook["remember"]("codex", "running", {"vps", "direct"})
+hook["remember"]("codex", "running", set(), True, ("bound", True, [["%28", "download", True, True]], set()))
+active, results = hook["read_state"]("codex")
+assert active["download"]["thread"] == "bound"
+del active["vps"]["direct"]  # beta.4 trusted a stale inherited pane
+hook["write_state"]("codex", active, results)
+rows = "%27\tvps\tcodex\t/shared\tidle\n%33\tnet\tcodex\t/net\t⠋ work\n%42\tdirect\tcodex\t/x\tcustom\n%28\tdownload\tcodex\t/shared\tidle\n"
+with patch("subprocess.check_output", return_value=rows.encode()) as probe, patch("subprocess.Popen"):
+    snap = initial_snapshot(expected, True)
+    assert [r["sessionName"] for r in snap["snapshot"]] == ["direct"], snap
+    assert "direct" not in snap["snapshot"][0]
+    assert set(recovering) == {"net"}, recovering
+    recover_turns(expected)
+    assert set(running) == {"direct"}, running  # static spinner, no live event
+    probe.return_value = rows.replace("⠋", "⠹").encode()
+    recover_turns(expected)
+    assert set(running) == {"net", "direct"}, running
+`)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != `["net", "codex", "running"]` {
+		t.Fatalf("stale launcher survived upgrade: %v\n%s", err, out)
+	}
+}
+
+func TestCodexDiscoveryAfterIdle(t *testing.T) {
+	root := aiHome(t)
+	installHook(t, "codex")
+	listener, _, _ := strings.Cut(aiListener, "\nos.chdir(")
+	cmd := exec.Command("python3", "-I", "-c", listener+`
+from unittest.mock import MagicMock
+hook = verified_hook("codex", releases[-1])
+now = 0
+time.monotonic = lambda: now
+new = "watch-v2-live-t-state-panes-test.sock"
+old = "watch-v2-live-t-state-older.sock"
+hook["glob"].glob = lambda _: [old, new] if now < 13 else [old]
+def receive(data, path):
+    event = json.loads(data)
+    if path == new:
+        dispatch(data)
+    else:
+        assert event[2] != "spinning", event
+sock = MagicMock()
+sock.return_value.__enter__.return_value.sendto.side_effect = receive
+socket.socket = sock
+
+def panes():
+    if now < 5 or now >= 10:
+        return
+    frame = "⠙" if now % 1 else "⠋"
+    yield "%1", "download", "/same", frame if now < 8 else "", False
+    yield "%2", "git", "/repo", frame if now < 7 else "", False
+    yield "%3", "vps", "/same", "⠋", False  # static for every sample
+    yield "%4", "prompt", "/same", frame, False
+    yield "%5", "prompt", "/same", "", True
+    if now == 5:
+        yield "%6", "switched", "/same", "⠋", False
+    elif now == 5.5:
+        yield "%7", "switched", "/same", "⠙", False
+hook["codex_panes"] = panes
+def advance(seconds):
+    global now
+    now += seconds
+    assert now < 17, "idle observer stayed alive with only a legacy listener"
+    if now == 6:
+        assert set(running) == {"download", "git"} and waiting == {"prompt"}, (running, waiting)
+        status("git", "codex", "done")
+        dispatch('["git", "codex", "spinning", 5.9]')
+        assert "git" not in running
+    if now == 10:
+        assert not running and waiting == {"prompt"}
+        status("download", "codex", "running")
+        dispatch('["download", "codex", "spinning", 7]')
+        assert running["download"] == 10
+        status("download", "codex", "cancelled")
+        dispatch('["download", "codex", "spinning", 9]')
+        assert not running
+time.sleep = advance
+hook["watch_prompts"]()
+assert now >= 13 and not running
+assert not Path("status-codex.json").exists()
+`)
+	cmd.Dir = root
+	want := `["download", "codex", "running"]
+["git", "codex", "running"]
+["prompt", "codex", "waiting"]
+["git", "codex", "done"]
+["download", "codex", "idle"]
+["download", "codex", "running"]
+["download", "codex", "cancelled"]
+`
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+		t.Fatalf("missing or spurious signal: %v\n%s", err, out)
+	}
+}
+
+func TestCodexLastToolAfterSpinner(t *testing.T) {
+	root := aiHome(t)
+	installHook(t, "codex")
+	listener, _, _ := strings.Cut(aiListener, "\nos.chdir(")
+	cmd := exec.Command("python3", "-I", "-c", listener+`
+hook = verified_hook("codex", releases[-1])
+now = 12
+time.monotonic = lambda: now
+time.time = lambda: 1700000000 + now
+def emit(submit):
+    row, = hook["remember"]("codex", "running", {"net"}, submit)
+    dispatch(json.dumps(row))
+
+def stopped(last_spinner):
+    hook["remember"]("codex", "idle", {"net"}, observed={"net": last_spinner})
+    dispatch(json.dumps(["net", "codex", "idle", last_spinner]))
+    active, results = hook["read_state"]("codex")
+    assert not results and set(active) == set(running), (active, results, running)
+
+emit(True)
+now = 21.3
+emit(False)  # PostToolUse lands between the final spinner and the first idle sample.
+now = 23
+stopped(21)
+assert not running, running
+
+now = 24
+emit(True)
+now = 31.3
+emit(True)  # A different turn in that same short interval must survive.
+now = 31.4
+emit(False)
+now = 33
+stopped(31)
+assert set(running) == {"net"}
+now = 35
+stopped(33)
+assert not running
+`)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.Count(string(out), `["net", "codex", "idle"]`) != 2 || strings.Contains(string(out), "since") {
+		t.Fatalf("last tool event interfered with idle detection: %v\n%s", err, out)
+	}
+}
+
 func TestAIHookBoundsAndHealth(t *testing.T) {
 	root := aiHome(t)
 	installHook(t, "claude")
